@@ -24,6 +24,10 @@ export function mockHs() {
 
             return this;
           },
+          // Like HS2: true once start() ran, whatever macOS did to the tap.
+          isEnabled() {
+            return this.started;
+          },
         };
 
         return hs.tap;

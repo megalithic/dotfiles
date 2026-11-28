@@ -141,10 +141,10 @@ function wired() {
   const hs = mockHs();
   const seams = createSeams(hs, { log: () => {} });
   const hud = createHud(hs, { rows: [{ key: 'n', label: 'Note' }], seams });
-  const { tap } = startHyper(hs, { seams, hud, bindings: [{ key: 'n', action: 'write' }], verb: 'write' });
+  const { tap, diag } = startHyper(hs, { seams, hud, bindings: [{ key: 'n', action: 'write' }], verb: 'write' });
   const sup = (...args) => hs.tasks.filter((task) => task.args.join(' ') === args.join(' '));
 
-  return { hs, hud, tap, sup };
+  return { hs, hud, tap, diag, sup };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -239,6 +239,21 @@ describe('wired to hs', () => {
     hs.press('keyUp', F19);
     expect(sup('show', 'hint', '--key', 'n=Note', '--hold')[0].terminated).toBe(true);
     expect(hud.isShowing()).toBe(false);
+  });
+
+  // bin/hyper-diag reads this over hs2 during a lockup: a lost key-up shows
+  // as held with hyper up, or a key left in consumed.
+  test('diag reports the last event and a key left stuck by a lost key-up', () => {
+    const { hs, diag } = wired();
+    expect(diag()).toMatchObject({ tapStarted: true, held: false, consumed: [], lastEvent: { at: 0 } });
+    hs.press('keyDown', F19);
+    hs.press('keyDown', RETURN); // its keyUp is lost
+    hs.press('keyUp', F19);
+    const d = diag();
+    expect(d.held).toBe(false);
+    expect(d.consumed).toEqual([RETURN]);
+    expect(d.lastEvent).toMatchObject({ type: 11, keyCode: F19 });
+    expect(d.lastEvent.at).toBeGreaterThan(0);
   });
 
   test('the HUD falls back to its own canvas when sup has no daemon', () => {

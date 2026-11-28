@@ -100,7 +100,11 @@ function createLayer({
     return true;
   }
 
-  return { handle, isHeld: () => held, isArmed: () => armed };
+  // For bin/hyper-diag: a key left in `consumed` after hyper's release, or
+  // `held` with hyper up, means a key-up was lost.
+  const state = () => ({ held, armed, hold, consumed: [...consumed], passed: [...passed] });
+
+  return { handle, state, isHeld: () => held, isArmed: () => armed };
 }
 
 // Wires a layer to a session event tap. trigger: a key name ("return");
@@ -119,14 +123,28 @@ function startLayer(hs, { trigger, bindings, chords: chordNames = [], ...callbac
   const { keyDown, keyUp } = hs.eventtap.eventTypes;
   const typeName = { [keyDown]: 'keyDown', [keyUp]: 'keyUp' };
 
+  // The last event the tap saw, for bin/hyper-diag: a stale one during a
+  // lockup means the tap gets no events. Kept to one assignment, since the
+  // callback runs on every key.
+  const last = { at: 0, type: null, keyCode: null };
+
   // emit (true) passes the event on, consume (false) drops it.
-  const tap = hs.eventtap.addWatcher([keyDown, keyUp], (event) =>
-    layer.handle(typeName[event.type], event.keyCode) ? hs.eventtap.emit : hs.eventtap.consume,
-  );
+  const tap = hs.eventtap.addWatcher([keyDown, keyUp], (event) => {
+    last.at = Date.now();
+    last.type = event.type;
+    last.keyCode = event.keyCode;
+
+    return layer.handle(typeName[event.type], event.keyCode) ? hs.eventtap.emit : hs.eventtap.consume;
+  });
 
   tap.start();
 
-  return { layer, tap };
+  // What bin/hyper-diag reads over hs2. tap.isEnabled() only says start() ran;
+  // HS2 re-enables a tap macOS disabled by itself, logging "was disabled by
+  // system", and can't report the OS-level state (the diag reads that).
+  const diag = () => ({ tapStarted: tap.isEnabled(), lastEvent: { ...last }, ...layer.state() });
+
+  return { layer, tap, diag };
 }
 
 module.exports = { F19, createLayer, startLayer };

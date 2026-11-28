@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Snapshot of everything hyper depends on; run it the moment hyper dies, before
+# reloading anything. Read-only. Prints the report and saves a copy under
+# ~/.local/state/hyper-diag/.
+#
+# Chain: kanata sends F19 -> Hammerspoon 1 owns F19 as a hotkey and its hyper
+# modal -> Hammerspoon 2's session event tap watches F19 and eats Return and
+# Escape while it's held (config/hammerspoon2/lib/hyper_layer.js).
+
+set -uo pipefail
+
+dir="$HOME/.local/state/hyper-diag"
+mkdir -p "$dir"
+out="$dir/$(date +%Y%m%d-%H%M%S).txt"
+
+section() { printf '\n== %s\n' "$1"; }
+
+{
+  printf 'hyper-diag %s on %s\n' "$(date '+%F %T %Z')" "$(hostname -s)"
+
+  section 'load and top CPU'
+  sysctl -n vm.loadavg
+  ps -axro pcpu,pid,comm | head -6
+
+  section 'kanata'
+  pgrep -lx kanata || echo 'kanata NOT running'
+
+  # avgUs/maxUs: how slowly each tap answers; enabled=false is macOS's own
+  # view, which HS2's tap.isEnabled() can't see.
+  section 'event taps (macOS view)'
+  /usr/bin/swift - <<'EOF' 2>&1
+import AppKit
+var n: UInt32 = 0
+CGGetEventTapList(0, nil, &n)
+var taps = [CGEventTapInformation](repeating: CGEventTapInformation(), count: Int(n))
+CGGetEventTapList(n, &taps, &n)
+for t in taps {
+  let name = NSRunningApplication(processIdentifier: t.tappingProcess)?.localizedName ?? "pid \(t.tappingProcess)"
+  let kind = t.options == .listenOnly ? "listen" : "filter"
+  print("\(name): enabled=\(t.enabled) \(kind) avgUs=\(Int(t.avgUsecLatency)) maxUs=\(Int(t.maxUsecLatency))")
+}
+EOF
+
+  # held=true with hyper up, or a key left in consumed, means a lost key-up;
+  # an old lastEvent.at means the tap gets no events.
+  section 'Hammerspoon 2 hyper layer'
+  app=$(ps -axo comm= | rg --no-config -m1 '/Hammerspoon 2\.app/Contents/MacOS/Hammerspoon 2$')
+  if [[ -z "$app" ]]; then
+    echo 'Hammerspoon 2 NOT running'
+  else
+    echo "$app"
+    echo 'JSON.stringify({ ...globalThis.hyper.diag(), now: Date.now() })' |
+      timeout 5 "$(dirname "$app")/hs2" --no-prompt 2>&1 || echo "hs2 failed ($?): is hs.ipc started and its broker allowed in Login Items?"
+  fi
+
+  section 'Hammerspoon 2 tap re-enables (last 2h)'
+  /usr/bin/log show --last 2h --style compact \
+    --predicate 'process == "Hammerspoon 2" AND eventMessage CONTAINS "disabled by system"' 2>&1 | tail -n +2 | tail -5
+
+  # The modal's keys are on only while hyper is held (or stuck entered).
+  section 'Hammerspoon 1 hyper'
+  timeout 5 hs -c '
+    local on = {}
+    for _, h in ipairs(hs.hotkey.getHotkeys()) do on[h.idx] = true end
+    local _, m = next(_G.Hypers)
+    if not m then return "no hyper registered" end
+    local n = 0
+    for _, k in ipairs(m.keys) do if on[k.idx] then n = n + 1 end end
+    return string.format("F19 hotkey %s; modal keys on %d/%d", on[m.hyper.idx] and "on" or "OFF", n, #m.keys)
+  ' 2>&1 || echo "hs failed ($?): Hammerspoon 1 hung or not running"
+
+  section 'secure input'
+  ioreg -l -w 0 | rg --no-config -o '"kCGSSessionSecureInputPID"=[0-9]+' | sort -u || echo 'none'
+} 2>&1 | tee "$out"
+
+printf '\nsaved %s\n' "$out"

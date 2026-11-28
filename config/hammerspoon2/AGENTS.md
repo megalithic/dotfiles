@@ -5,7 +5,9 @@ Hammerspoon 2 (cmsj/Hammerspoon2, JavaScript, experimental) runs beside v1
 glue goes here, not into v1.
 
 - App: `http:hammerspoon2` in `config/mise/config.toml`, pinned to 0.0.15, the
-  last build for macOS 26. The `com.megadots.hammerspoon2` LaunchAgent runs it
+  last build for macOS 26: 0.0.16 through 1.0.0-beta.4 declare
+  `LSMinimumSystemVersion` 27.0, so no bump until both Macs run macOS 27.
+  Their `HSEventTap.swift` is unchanged from 0.0.15. The `com.megadots.hammerspoon2` LaunchAgent runs it
   in place; a version bump also updates the agent's program path. Bundle id
   `net.tenshu.Hammerspoon-2`; Sparkle checks are off.
 - Config: this folder deploys per file to `~/.config/hammerspoon2/`, which the
@@ -15,6 +17,25 @@ glue goes here, not into v1.
 - API docs: https://cmsj.github.io/Hammerspoon2/ (pick 0.0.15). 0.0.15 has no
   `hs.socket`, so swifties apps are called through their CLIs (`lib/seams.js`),
   by their mise shims' absolute paths, never through PATH.
+- IPC: `init.js` runs `hs.ipc.start()`, so the `hs2` CLI inside the app bundle
+  (`Contents/MacOS/hs2`) evaluates JS in the running config. Its broker is a
+  login item (System Settings → General → Login Items & Extensions) and must
+  stay allowed.
+
+## Event taps
+
+`hs.eventtap.addWatcher` taps re-enable themselves (0.0.15 source,
+`HSEventTap.handleEvent`): when macOS disables one by timeout or user input,
+HS2 turns it straight back on and logs `hs.eventtap: tap … was disabled by
+system — re-enabled`. `tap.isEnabled()` only says `start()` ran; it can't see
+macOS's view, so a JS watchdog polling it never fires. Keep tap callbacks to
+lookups and assignments; anything slow goes through `hs.task`.
+
+When hyper dies, run `bin/hyper-diag` before reloading anything. It saves a
+snapshot to `~/.local/state/hyper-diag/`: the load, kanata, every event tap
+as macOS sees it (enabled, latency), the layer's `globalThis.hyper.diag()`
+over hs2 (held, consumed keys, last event the tap saw), HS2's re-enable
+log lines, v1's F19 hotkey and modal, and Secure Input.
 
 ## Hyper
 
