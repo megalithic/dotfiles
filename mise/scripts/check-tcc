@@ -58,16 +58,17 @@ granted() { # service, clients: an allowed row (auth_value 2) for any client in 
 }
 
 missing=0
+unknown=0
 opened=" "
 while IFS='|' read -r label grant service clients log line; do
   [[ -f $agents/dev.mise.$label.plist ]] || continue
   name="${label##*.}"
   if [[ $readable == 1 ]]; then
     granted "$service" "$clients" && continue
-  elif [[ -n $line ]]; then
-    tail -n 200 "$log" 2>/dev/null | grep -qF "$line" || continue
-  else
-    printf ' [??] %s: %s (unknown: its log never names it)\n' "$name" "$grant"
+  elif [[ -z $line ]] || ! tail -n 200 "$log" 2>/dev/null | grep -qF "$line"; then
+    # No log line proves nothing: the app may not have needed the grant yet.
+    printf ' [??] %s: %s unknown\n' "$name" "$grant"
+    unknown=1
     continue
   fi
   missing=1
@@ -81,8 +82,10 @@ while IFS='|' read -r label grant service clients log line; do
   fi
 done <<<"$checks"
 
-if [[ $missing == 0 ]]; then
+if [[ $missing == 0 && $unknown == 0 ]]; then
   echo " [ok] privacy grants for this Mac's agents"
+elif [[ $missing == 0 ]]; then
+  echo "      (run doctor from a terminal with Full Disk Access to check the unknown ones)"
 elif [[ $open == 0 ]]; then
   echo "      (mise run doctor --open opens these panes)"
 fi

@@ -63,7 +63,13 @@ out="$("$script")" || status=$?
 [[ $out == *"not readable here"* ]] || fail "fallback not announced"
 [[ $out == *"voxl: Screen Recording missing"* ]] || fail "voxl log line not reported"
 [[ $out == *"notiwatch: Full Disk Access missing"* ]] || fail "notiwatchd log line not reported"
-[[ $out == *"voxl: Accessibility (unknown"* ]] || fail "grant without a log line not shown as unknown"
-[[ $out != *"sup: Accessibility missing"* ]] || fail "sup reported without its log line"
+[[ $out == *"voxl: Accessibility unknown"* ]] || fail "grant without a log line not shown as unknown"
+[[ $out == *"sup: Accessibility unknown"* ]] || fail "sup without its log not shown as unknown"
+
+# Unreadable databases and no log lines: unknown, never reported healthy.
+trash "$HOME/Library/Logs/voxl/stderr.log" "$HOME/.cache/notiwatchd-stderr.log"
+out="$("$script")" || fail "unknown grants alone should exit 0"
+[[ $out == *"notiwatch: Full Disk Access unknown"* ]] || fail "grant with a missing log not unknown"
+[[ $out != *"[ok]"* ]] || fail "unknown grants reported healthy"
 
 echo "check-tcc tests passed"
