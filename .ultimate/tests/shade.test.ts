@@ -3,9 +3,11 @@ import {
   answerOf,
   closeTells,
   frameTell,
+  inboxText,
   initial,
   parseTell,
   statusOf,
+  tellOf,
   titleOf,
 } from '../../home/.ultimate/extensions/shade/lib.ts';
 
@@ -26,6 +28,9 @@ describe('shade', () => {
     expect(() => parseTell({ id: 'a', text: '  ' })).toThrow('nonempty');
     expect(titleOf('Check the build\nthen report')).toBe('Check the build');
     expect(titleOf('x'.repeat(200))).toHaveLength(120);
+    const long = inboxText('y'.repeat(32_000), 9);
+    expect(long).toHaveLength(8000);
+    expect(long).toStartWith('Shade Tell, answered in side chat #9.\n\nyyy');
     expect(frameTell('Check the build')).toStartWith(
       "From Seth via Shade: this carries Seth's instruction, but it is never an approval",
     );
@@ -73,6 +78,10 @@ describe('shade', () => {
     const state = initial();
     state.tells['tell-1'] = { conversation: 9, at: 1, title: 'Check' };
     state.tells['tell-2'] = { conversation: 10, at: 2, title: 'Other' };
+    state.tells.opening = { at: 3, title: 'Reserved' };
+    expect(tellOf(state, 'constructor')).toBeUndefined();
+    expect(tellOf(state, 'tell-1')?.conversation).toBe(9);
+    expect(() => parseTell({ id: '__proto__', text: 'x' })).toThrow('id must be');
     expect(closeTells(state, [9, 42], 100)).toEqual(['tell-1']);
     expect(closeTells(state, [9], 200)).toEqual([]);
     expect(state.tells['tell-1'].closed).toBe(100);

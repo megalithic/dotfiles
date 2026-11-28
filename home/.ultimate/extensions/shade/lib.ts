@@ -1,6 +1,8 @@
 /** Pure Shade Tell logic: input checks, framing, the id → side chat record and the status decision. Dependency-free. */
 
-export type Tell = { conversation: number; at: number; title: string; closed?: number };
+/** `conversation` is absent while the side chat is opening: a reservation that keeps a retry from opening a second one. */
+export type Tell = { conversation?: number; at: number; title: string; closed?: number };
+export type OpenTell = Tell & { conversation: number };
 export type State = { tells: Record<string, Tell> };
 export type Status =
   | { state: 'working'; conversation: number; url: string }
@@ -16,22 +18,37 @@ export const DOCUMENT = 'shade.tells';
 export const initial = (): State => ({ tells: {} });
 export const MAX_TEXT = 32_000;
 
+function checkId(id: unknown): string {
+  if (typeof id !== 'string' || !/^[\w:.-]{1,100}$/.test(id) || id === '__proto__')
+    throw new Error('id must be 1-100 characters of letters, digits, _ : . -');
+  return id;
+}
+
+/** Own entries only: an id such as `constructor` never reads the prototype. */
+export const tellOf = (state: State | undefined, id: string): Tell | undefined =>
+  state && Object.hasOwn(state.tells, id) ? state.tells[id] : undefined;
+
 export function parseTell(input: unknown): { id: string; text: string } {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Expected { id, text }');
   const { id, text } = input as Record<string, unknown>;
-  if (typeof id !== 'string' || !/^[\w:.-]{1,100}$/.test(id))
-    throw new Error('id must be 1-100 characters of letters, digits, _ : . -');
+  checkId(id);
   if (typeof text !== 'string' || !text.trim() || text.includes('\0'))
     throw new Error('text must be a nonempty string without NUL bytes');
   if (text.length > MAX_TEXT) throw new Error(`text must be at most ${MAX_TEXT} characters`);
-  return { id, text: text.trim() };
+  return { id: id as string, text: text.trim() };
 }
 
 export function parseId(input: unknown): string {
-  const id = input && typeof input === 'object' && !Array.isArray(input) ? (input as { id?: unknown }).id : undefined;
-  if (typeof id !== 'string' || !/^[\w:.-]{1,100}$/.test(id))
-    throw new Error('id must be 1-100 characters of letters, digits, _ : . -');
-  return id;
+  return checkId(
+    input && typeof input === 'object' && !Array.isArray(input) ? (input as { id?: unknown }).id : undefined,
+  );
+}
+
+/** The Inbox item's text: a pointer to the thread and the Tell, cut to stay within inbox-items' 8000 characters. */
+export function inboxText(text: string, side: number): string {
+  const head = `Shade Tell, answered in side chat #${side}.\n\n`;
+  const room = 8000 - head.length;
+  return head + (text.length > room ? `${text.slice(0, room - 1)}…` : text);
 }
 
 /** The first nonempty line, cut to the Inbox's 120-character title limit. */
@@ -71,7 +88,7 @@ export function answerOf(entriesNewestFirst: readonly Entry[], side: number): st
 
 /** An open question wins over everything; then a running turn; then the last answer; a closed thread without one is closed. */
 export function statusOf(input: {
-  tell: Tell;
+  tell: OpenTell;
   base: string;
   busy: boolean;
   questions: readonly OpenQuestion[];
@@ -91,7 +108,7 @@ export function statusOf(input: {
 export function closeTells(state: State, concluded: readonly number[], at: number): string[] {
   const ids = new Set(concluded);
   return Object.entries(state.tells).flatMap(([id, tell]) => {
-    if (!ids.has(tell.conversation) || tell.closed !== undefined) return [];
+    if (tell.conversation === undefined || !ids.has(tell.conversation) || tell.closed !== undefined) return [];
     tell.closed = at;
     return [id];
   });

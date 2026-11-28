@@ -26,8 +26,10 @@ Response:
 { "result": { "conversation": 112, "url": "http://127.0.0.1:4749/?conversation=112", "existing": false } }
 ```
 
-- A repeated `id` returns the same `conversation` and `url` with `existing: true` and opens nothing; retry freely after
-  a timeout or an unclear failure.
+- A repeated `id` (also one sent while the first is still opening) returns the same `conversation` and `url` with
+  `existing: true` and opens nothing; retry freely after a timeout or an unclear failure.
+- The id is reserved durably before the side chat opens. If the hub dies mid-open, a retry within a minute gets
+  `Tell <id> is still opening; retry shortly`; after that it opens a fresh side chat.
 - `url` opens the side chat in the browser. It shows as a row under @ultimate in the sidebar.
 - The Inbox item has key `shade:<id>`, the title above, and links `url`.
 - Error `@ultimate has no finished turn to fork yet` happens only on a brand-new hub; retry later.
@@ -48,8 +50,9 @@ Response:
 | `answered` | `text`            | the side chat's newest answer, in Markdown; it may change if Seth keeps talking in the thread |
 | `question` | `message`, `text` | an open question card from the side chat; `text` is its one-line gist                         |
 | `closed`   | none              | the side chat was discarded or injected before it answered                                    |
+| `opening`  | none (no url)     | `tell` is still opening the side chat; poll again                                             |
 
-Every result also has `conversation` and `url`; for `question`, `url` is
+Every result except `opening` also has `conversation` and `url`; for `question`, `url` is
 `http://127.0.0.1:4749/?conversation=<id>&message=<message>` and opens the card. An unknown `id` is an error
 (`No Shade Tell <id>`). `status` reads only and is cheap: poll it every 2–3 s while a Tell is pending, and once for each
 pending id when Shade starts.
@@ -75,7 +78,8 @@ curl --fail-with-body -sS "$U/api/extensions/shade/actions/status" -H "Origin: $
 - When a Tell's side chat is discarded or its summary injected, side-chat concludes it; the `close-tells` reactor on
   `conversations.concluded` marks the Tell closed and its Inbox item Done in the same commit.
 - The Inbox item is written straight into inbox-items' root document with its pure `lib.ts` (dedupe by key), as its
-  HTTP `add` would; inbox-items must be loaded.
+  HTTP `add` would; inbox-items must be loaded. Its text holds the Tell, cut to inbox-items' 8000 characters; the side
+  chat gets the whole Tell.
 - `tell` is user-only (codemode and agents cannot call it); `status` is a poll action.
 
 Core Bun tests: `bun test ./.ultimate/tests/shade.test.ts` (run by `mise run test:ts`). They import the dependency-free

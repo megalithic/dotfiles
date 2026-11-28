@@ -10,10 +10,12 @@ import {
   DOCUMENT,
   frameTell,
   inboxKey,
+  inboxText,
   initial,
   parseId,
   parseTell,
   statusOf,
+  tellOf,
   threadUrl,
   titleOf,
 } from './lib.ts';
@@ -75,22 +77,40 @@ async function lastAnswer(host: Host, side: number) {
   return undefined;
 }
 
-// One Tell per id at a time in this process, so a quick retry joins the first open instead of forking twice.
-const opening = new Map<string, Promise<JsonValue>>();
+// One Tell per id at a time in this process, so a concurrent retry joins the first open instead of forking twice.
+const opening = new Map<string, Promise<{ conversation: number; url: string }>>();
 
-async function tell(host: Host, args: JsonValue) {
-  const { id, text } = parseTell(args);
+async function tell(host: Host, id: string, text: string) {
   const base = await baseUrl(host);
-  const known = (await host.harness().snapshot(Tells, ROOT_CONVERSATION_ID, context))?.tells[id];
-  if (known) return { conversation: known.conversation, url: threadUrl(base, known.conversation), existing: true };
   const title = titleOf(text);
-  const { id: side } = await host.need<SideChat>({ name: 'side-chat' }).open(frameTell(text), { title }, context);
+  // Reserve the id before opening: side-chat opens in its own commits, so a crash in between must not let a retry
+  // fork again silently. A reservation from a run that died stays, and a retry opens anew only after a minute.
+  const reserved = await host.harness().commit(async (tx) => {
+    const state = await tx.doc(Tells, ROOT_CONVERSATION_ID);
+    const known = tellOf(state, id);
+    if (known?.conversation !== undefined) return known.conversation;
+    if (known && Date.now() - known.at < 60_000) throw new Error(`Tell ${id} is still opening; retry shortly`);
+    state.tells[id] = { at: Date.now(), title };
+    return undefined;
+  }, context);
+  if (reserved !== undefined) return { conversation: reserved, url: threadUrl(base, reserved), existing: true };
+  const { id: side } = await host
+    .need<SideChat>({ name: 'side-chat' })
+    .open(frameTell(text), { title }, context)
+    .catch(async (error: unknown) => {
+      // A refused open (no finished @ultimate turn yet) leaves nothing behind, so a retry may open at once.
+      await host.harness().commit(async (tx) => {
+        const state = await tx.doc(Tells, ROOT_CONVERSATION_ID);
+        if (tellOf(state, id)?.conversation === undefined) delete state.tells[id];
+      }, context);
+      throw error;
+    });
   const url = threadUrl(base, side);
   await host.harness().commit(async (tx) => {
     (await tx.doc(Tells, ROOT_CONVERSATION_ID)).tells[id] = { conversation: side, at: Date.now(), title };
     add(
       await tx.doc(inboxDoc(host), ROOT_CONVERSATION_ID),
-      { kind: 'link', key: inboxKey(id), title, text: `Shade Tell, answered in side chat #${side}.\n\n${text}`, url },
+      { kind: 'link', key: inboxKey(id), title, text: inboxText(text, side), url },
       // Like inbox-items' own HTTP add: the root, not the side chat, whose follow-up could not fork a side chat again.
       ROOT_CONVERSATION_ID,
       Date.now(),
@@ -102,25 +122,32 @@ async function tell(host: Host, args: JsonValue) {
 export const actions = {
   /** `{id, text}` → `{conversation, url, existing}`: open (or find) the Tell's side chat and its Inbox item. */
   async tell(args: JsonValue, { host }: { host: Host }) {
-    const id = parseTell(args).id;
+    const { id, text } = parseTell(args);
     const pending = opening.get(id);
-    if (pending) return pending;
-    const run = tell(host, args).finally(() => opening.delete(id));
-    opening.set(id, run);
-    return run;
+    if (pending) return { ...(await pending), existing: true };
+    const run = tell(host, id, text);
+    const shared = run.then(({ conversation, url }) => ({ conversation, url }));
+    shared.catch(() => {});
+    opening.set(id, shared);
+    try {
+      return await run;
+    } finally {
+      opening.delete(id);
+    }
   },
   /** `{id}` → `{state: 'working'|'answered'|'question'|'closed', conversation, url, text?, message?}`. */
   async status(args: JsonValue, { host }: { host: Host }) {
     const id = parseId(args);
-    const found = (await host.harness().snapshot(Tells, ROOT_CONVERSATION_ID, context))?.tells[id];
+    const found = tellOf(await host.harness().snapshot(Tells, ROOT_CONVERSATION_ID, context), id);
     if (!found) throw new Error(`No Shade Tell ${id}`);
+    if (found.conversation === undefined) return { state: 'opening' };
     const [base, questions, answer] = await Promise.all([
       baseUrl(host),
       host.need<Messages>({ name: 'messages' }).openQuestions(context),
       lastAnswer(host, found.conversation),
     ]);
     const busy = host.conversations().find((conversation) => conversation.id === found.conversation)?.busy ?? false;
-    return statusOf({ tell: found, base, busy, questions, answer });
+    return statusOf({ tell: { ...found, conversation: found.conversation }, base, busy, questions, answer });
   },
 };
 
