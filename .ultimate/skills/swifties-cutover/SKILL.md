@@ -37,8 +37,10 @@ config's shape changed: read the diff before you go on. Then update by hand:
 
 ## 2. Install
 
-From the branch worktree: `mise install -f <tool>@<version> …` for all seven (`-f` replaces a cached asset from a
-re-cut release). The postinstalls copy notiwatchd, pidewaved and avwatchd into `~/.local/bin`. Then run `check
+From the branch worktree: `mise install -f <tool>@<version>` for each of the seven, one call per tool (`-f` replaces a
+cached asset from a re-cut release). The repo is private: when the agent's env has no GitHub token, mise gets a 404 on
+the releases list, so prefix `MISE_GITHUB_TOKEN="$(gh auth token)"`. All seven share one `github:megalithic/swifties`
+backend, so a single call naming all seven installs only the first. The postinstalls copy notiwatchd, pidewaved and avwatchd into `~/.local/bin`. Then run `check
 <version>`: `sums`, `copies`, `appledbl` and `codesign` must be `ok` before anything restarts. Until landing, `pins`
 is `warn` (the deployed config still pins the old version) and the app agents' `launchd` lines fail on their old
 paths; both must be `ok` after step 3.
