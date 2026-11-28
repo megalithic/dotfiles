@@ -56,6 +56,30 @@ rex.action{
   end,
 }
 
+-- The inbox as a floating panel over this session, like rtm itself; the key
+-- closes it again. The phone has the `inbox` session (rtm_inbox below).
+local inbox_layers = {}
+
+rex.action{
+  name = "rtm_inbox_panel",
+  title = "rtm: Inbox Panel",
+  description = "What waits on you across every Ultimate hub, over this session.",
+  category = "Launcher",
+  run = function(ctx)
+    local session = ctx.session_id or ""
+    local open = inbox_layers[session]
+    inbox_layers[session] = nil
+    if open and is_open(ctx.session_id, open) then
+      rex.client.queue("client.mode.exit_all")
+      rex.session.close_layer{ session_id = ctx.session_id, layer_id = open }
+      return
+    end
+    local created = float(ctx, { 0.18, 0.06, 0.64, 0.88 }, { RTM, "inbox", "--panel" })
+    inbox_layers[session] = created and created.layer_id
+    return created
+  end,
+}
+
 -- Same prompt as ctrl+k in rtm: `kill <session>?`, y runs `rwt down`, which
 -- stops the session's processes and keeps its worktree.
 rex.action{
