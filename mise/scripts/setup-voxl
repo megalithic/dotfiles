@@ -20,6 +20,7 @@ password_file="$config_dir/password"
 tailscale=/usr/local/bin/tailscale # the app's CLI; a stale mise shim may shadow it on PATH
 [[ -x $tailscale ]] || die "$tailscale not found (Tailscale app)"
 command -v fnox >/dev/null || die "fnox not found"
+export MISE_ENV="${MISE_ENV:-$(hostname -s)}" # voxl is pinned in this host's overlay
 voxl="$(cd "$HOME" && mise which voxl 2>/dev/null)" || die "voxl is not installed; run mise install"
 
 umask 077

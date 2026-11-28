@@ -9,6 +9,8 @@ password_file="${XDG_CONFIG_HOME:-$HOME/.config}/voxl/password"
   echo "voxl-launchd: missing $password_file; run mise run setup:voxl" >&2
   exit 1
 }
+# launchd sets no MISE_ENV, and voxl is pinned in this host's overlay (config.<host>.toml).
+export MISE_ENV="${MISE_ENV:-$(hostname -s)}"
 mise="$(command -v mise || echo "$HOME/.local/bin/mise")"
 voxl="$(cd "$HOME" && "$mise" which voxl 2>/dev/null)" || {
   echo "voxl-launchd: voxl is not installed; run mise install" >&2
