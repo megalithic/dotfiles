@@ -44,13 +44,16 @@ EOF
   # held=true with hyper up, or a key left in consumed, means a lost key-up;
   # an old lastEvent.at means the tap gets no events.
   section 'Hammerspoon 2 hyper layer'
-  app=$(ps -axo comm= | rg --no-config -m1 '/Hammerspoon 2\.app/Contents/MacOS/Hammerspoon 2$')
-  if [[ -z "$app" ]]; then
+  # The pinned install only: never run an hs2 found through ps or PATH.
+  bin="$(mise where http:hammerspoon2 2>/dev/null)/Hammerspoon 2.app/Contents/MacOS"
+  if ! pgrep -qxu "$(id -u)" 'Hammerspoon 2'; then
     echo 'Hammerspoon 2 NOT running'
+  elif [[ ! -x "$bin/hs2" ]]; then
+    echo "no hs2 at $bin (mise where http:hammerspoon2 failed?)"
   else
-    echo "$app"
+    echo "$bin"
     echo 'JSON.stringify({ ...globalThis.hyper.diag(), now: Date.now() })' |
-      timeout 5 "$(dirname "$app")/hs2" --no-prompt 2>&1 || echo "hs2 failed ($?): is hs.ipc started and its broker allowed in Login Items?"
+      timeout 5 "$bin/hs2" --no-prompt 2>&1 || echo "hs2 failed ($?): is hs.ipc started and its broker allowed in Login Items?"
   fi
 
   section 'Hammerspoon 2 tap re-enables (last 2h)'
