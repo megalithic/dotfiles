@@ -12,8 +12,8 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "config/mise/config.toml"
 PHASES = [
-    "update:tools", "update:packages", "update:dotfiles", "setup:ultimate", "update:system",
-    "update:nvim", "update:fnox", "update:pi", "reload:hammerspoon",
+    "update:tools", "update:packages", "update:dotfiles", "setup:ultimate",
+    "setup:ultimate-settings", "setup:ultimate-app", "update:system", "update:nvim", "update:fnox", "update:pi", "reload:hammerspoon",
 ]
 
 
@@ -82,6 +82,13 @@ def main():
         assert status != 0, output
         assert "WARNING:" in output, output
         assert calls.read_text().splitlines() == PHASES[:2]
+        calls.write_text("")
+
+        # bootstrap.sh runs `up` this way: a failed step must not skip the agents.
+        env["FAIL_PHASE"] = "setup:ultimate-app"
+        status, output = run("--continue-on-error", "up")
+        assert status != 0, output
+        assert calls.read_text().splitlines() == PHASES
         calls.write_text("")
 
         status, output = run("--dry-run", "up")

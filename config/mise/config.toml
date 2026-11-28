@@ -1093,6 +1093,7 @@ run = '''
 set -eu
 export MISE_ENV="${MISE_ENV:-$(hostname -s)}"
 mise bootstrap macos launchd-agents apply --yes
+"${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/launchd-revive"
 mise bootstrap --only macos-defaults --yes
 '''
 

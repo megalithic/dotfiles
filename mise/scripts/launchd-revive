@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Reload every dev.mise.* LaunchAgent that launchd gave up on with EX_CONFIG (78).
+# launchd exits a job 78 when its program is missing ("Missing executable detected"),
+# e.g. an agent loaded before `mise install` put its app in place, and never tries
+# again. `launchd-agents apply` skips plists that haven't changed, and `kickstart`
+# hangs on such a job without starting it; bootout + bootstrap starts it.
+# Agents whose program is still missing are left alone. Run by `update:system`.
+set -euo pipefail
+
+agents="${LAUNCHD_REVIVE_DIR:-$HOME/Library/LaunchAgents}"
+domain="gui/$(id -u)"
+failed=0
+
+for plist in "$agents"/dev.mise.*.plist; do
+  [[ -f $plist ]] || continue
+  label="$(plutil -extract Label raw "$plist" 2>/dev/null)" || continue
+  state="$(launchctl print "$domain/$label" 2>/dev/null)" || continue
+  grep -q $'^\tlast exit code = 78:' <<<"$state" || continue
+  program="$(plutil -extract Program raw "$plist" 2>/dev/null ||
+    plutil -extract ProgramArguments.0 raw "$plist" 2>/dev/null)" || program=""
+  if [[ ! -x $program ]]; then
+    echo "launchd-revive: $label exited EX_CONFIG and $program is still missing; left alone"
+    continue
+  fi
+  echo "launchd-revive: $label exited EX_CONFIG; reloading it"
+  launchctl bootout "$domain/$label" 2>/dev/null || true
+  if ! launchctl bootstrap "$domain" "$plist"; then
+    echo "launchd-revive: $label: launchctl bootstrap failed" >&2
+    failed=1
+  fi
+done
+
+exit "$failed"
