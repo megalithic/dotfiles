@@ -6,9 +6,14 @@
 # Usage: signcode [-i identifier] <binary> [...]
 #   -i  codesign identifier (default: com.megadots.<basename>)
 # Env: SIGNCODE_IDENTITY overrides identity lookup.
+# Run it at the Mac, not over ssh: codesign reaches the key only from the logged-in
+# GUI session; over ssh it fails with errSecInternalComponent.
 set -euo pipefail
 
-usage() { echo "usage: signcode [-i identifier] <binary> [...]" >&2; exit 2; }
+usage() {
+  echo "usage: signcode [-i identifier] <binary> [...]" >&2
+  exit 2
+}
 
 IDENTIFIER=""
 while getopts "i:h" opt; do
@@ -22,8 +27,8 @@ shift $((OPTIND - 1))
 
 IDENTITY="${SIGNCODE_IDENTITY:-}"
 if [[ -z "$IDENTITY" ]]; then
-  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
-    | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)"
+  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null |
+    sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)"
 fi
 if [[ -z "$IDENTITY" ]]; then
   echo "signcode: no Developer ID Application identity in keychain" >&2
@@ -34,6 +39,10 @@ fi
 
 for bin in "$@"; do
   id="${IDENTIFIER:-com.megadots.$(basename "$bin")}"
-  codesign -f --timestamp --options runtime -i "$id" -s "$IDENTITY" "$bin"
+  codesign -f --timestamp --options runtime -i "$id" -s "$IDENTITY" "$bin" || {
+    [[ -z ${SSH_CONNECTION:-} ]] ||
+      echo "signcode: signing fails over ssh (errSecInternalComponent); run it at the Mac" >&2
+    exit 1
+  }
   echo "signed: $bin (identifier=$id)"
 done

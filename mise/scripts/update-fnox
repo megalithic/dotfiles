@@ -93,8 +93,12 @@ chmod 600 "$cache_key"
 cache_recipient="$(age-keygen -y "$cache_key")"
 [[ -n "$cache_recipient" ]] || fail "could not derive age recipient from $cache_key"
 
-op vault list &>/dev/null || fail "1Password CLI cannot access vaults. Enable 1Password CLI integration, then retry."
-ok "1Password CLI can access vaults"
+# The account fnox's onepass provider pins; a Mac signed into a second account may default to it.
+op_account="$(sed -n 's/^onepass = .*account = "\([^"]*\)".*/\1/p' "$shared_source")"
+[[ -n "$op_account" ]] || fail "no onepass account in $shared_source"
+op vault list --account "$op_account" &>/dev/null ||
+  fail "1Password CLI cannot access vaults in $op_account. Enable 1Password CLI integration, then retry."
+ok "1Password CLI can access vaults in $op_account"
 
 staged="$(mktemp "$fnox_dir/config.toml.sync.XXXXXX")"
 {
