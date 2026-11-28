@@ -463,7 +463,8 @@ strip_components = 0
 platforms.macos-arm64.url = "https://github.com/not-in-stock/kanata-bar/releases/download/v{{version}}/kanata-bar.app.zip"
 
 # Hammerspoon 2 (cmsj/Hammerspoon2, JavaScript, experimental), beside v1.
-# 0.0.15 is the last build for macOS 26 (0.0.16+ need macOS 27). Runs in place
+# 0.0.15 is the last build for macOS 26: 0.0.16 through 1.0.0-beta.4 declare
+# LSMinimumSystemVersion 27.0, so stay here until both Macs run 27. Runs in place
 # from the install dir via the com.megadots.hammerspoon2 agent; Sparkle checks
 # are off so this pin owns the version. A bump also updates the agent path.
 [tools."http:hammerspoon2"]

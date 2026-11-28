@@ -32,4 +32,9 @@ globalThis.hud = hud;
 // Reload from a shell: open -g hammerspoon2://reload
 hs.urlevent.bind('reload', () => hs.reload());
 
+// hs2 (inside the app bundle) evaluates JS here; bin/hyper-diag reads
+// globalThis.hyper.diag() through it. The first start registers HS2's IPC
+// broker as a login item; it must stay allowed in System Settings.
+hs.ipc.start();
+
 console.log('hammerspoon2 loaded');
