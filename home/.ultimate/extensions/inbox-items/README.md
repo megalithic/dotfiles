@@ -18,7 +18,7 @@ Items record the calling conversation. For a side chat, the server reads the reg
 - `done {id}` completes the stored item.
 - `open {id}` and `reveal {id}` open an artifact or reveal it in Finder, using macOS `open` and `open -R` through `execFile`, never a shell. Only the stored path is accepted; a leading `~` expands to the user's home directory.
 
-All four are user-only actions. The pane renders Markdown with `MessageResponse`, including highlighted, copyable code blocks; links open in a new tab, artifacts offer Open, Reveal in Finder and Copy path, and every item has Done. Failures stay visible in the pane.
+All four are user-only actions. The pane renders Markdown with `MessageResponse`, including highlighted, copyable code blocks; links open in a new tab, artifacts offer Open, Reveal in Finder and Copy path, and every item has Done. A `.md` or `.markdown` artifact also offers **Open in Reader** while the `reader` extension is loaded: it calls `reader/grant {path}` (the Reader then allows exactly that file, and its siblings outside home and temp folders), switches to the item's conversation so the file's thread branches from it, and emits `reader:open` with the granted real path. The Reader knows no Inbox ids. Failures stay visible in the pane.
 
 ## Document and Inbox point
 
