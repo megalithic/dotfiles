@@ -68,8 +68,13 @@ case "${1:-}" in
       terminal "$scripts/setup-ultimate"
     fi
     "$scripts/render-ultimate-settings" || true
-    # Skips itself when the installed app matches its sources.
-    "$scripts/setup-ultimate-app"
+    # Skips itself when the installed app matches its sources. Without a signing
+    # identity it fails; carry on with the independent steps and report it.
+    failed=0
+    "$scripts/setup-ultimate-app" || {
+      echo "ultimate-app: not built; rerun $scripts/setup-ultimate-app once a Developer ID identity is in the keychain" >&2
+      failed=1
+    }
     key_dir="${XDG_CONFIG_HOME:-$HOME/.config}/executor"
     if [[ ! -s "$key_dir/api_key" || ! -s "$key_dir/encryption_key" ]]; then
       terminal "$scripts/setup-executor"
@@ -83,6 +88,7 @@ case "${1:-}" in
       "$dotfiles/bin/llm-pull" all
       launchctl kickstart -k "gui/$(id -u)/dev.mise.com.megadots.llama-cpp"
     fi
+    exit "$failed"
     ;;
   update)
     [[ $# == 1 ]] || exit 2

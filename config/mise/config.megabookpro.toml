@@ -36,10 +36,14 @@ description = "voxl: password from 1Password, Developer ID signature, tailnet HT
 run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-voxl"
 
 # Run by the bootstrap task; voxl's password needs 1Password, so a terminal.
+# Done means all three setup-voxl steps: password, signature, tailnet serve.
 [tasks."setup:host"]
 description = "Initialize megabookpro-only integration"
 run = '''
-if [ ! -s "${XDG_CONFIG_HOME:-$HOME/.config}/voxl/password" ]; then
+voxl="$(cd "$HOME" && mise which voxl 2>/dev/null)"
+if [ ! -s "${XDG_CONFIG_HOME:-$HOME/.config}/voxl/password" ] ||
+  ! codesign -d -r- "$voxl" 2>&1 | grep -q 'identifier "com.megadots.voxl"' ||
+  ! /usr/local/bin/tailscale serve status 2>/dev/null | grep -q ':6902 '; then
   if [ -t 0 ]; then
     mise run setup:voxl
   else
