@@ -1,0 +1,62 @@
+import { realpath } from 'node:fs/promises'
+import type { IncomingHttpHeaders } from 'node:http'
+import { join } from 'node:path'
+
+export type HubMap = {
+  domain: string
+  hubs: Record<string, { root: string; port: number }>
+}
+
+async function existingRoot(path: string) {
+  try {
+    return await realpath(path)
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return undefined
+    throw error
+  }
+}
+
+export async function originForProject(map: HubMap, projectRoot: string, home: string, hostname: string) {
+  const project = await realpath(projectRoot)
+  for (const [name, hub] of Object.entries(map.hubs)) {
+    const root = hub.root === '~'
+      ? home
+      : hub.root.startsWith('~/') ? join(home, hub.root.slice(2)) : hub.root
+    if ((await existingRoot(root)) === project) {
+      return `https://${name}.${hostname.split('.')[0].toLowerCase()}.${map.domain}`
+    }
+  }
+  return undefined
+}
+
+export function ownerLogins(output: string): string[] | undefined {
+  const node = JSON.parse(output, (property: string, value: unknown, context?: { source?: string }) =>
+    property === 'UserID' && typeof value === 'number' ? context?.source : value,
+  ) as {
+    Self?: { UserID?: string }
+    User?: Record<string, { LoginName?: string }>
+  }
+  const login = node.Self?.UserID ? node.User?.[node.Self.UserID]?.LoginName : undefined
+  return typeof login === 'string' && login ? [login] : undefined
+}
+
+export function ownerVerifier(readOwner: () => Promise<string[] | undefined>) {
+  let owners: string[] | undefined
+  let pending: Promise<string[] | undefined> | undefined
+  return async ({ headers }: { headers: IncomingHttpHeaders }) => {
+    const login = headers['tailscale-user-login']
+    if (typeof login !== 'string') return undefined
+    try {
+      if (!owners) {
+        pending ??= Promise.resolve().then(readOwner).finally(() => {
+          pending = undefined
+        })
+        owners ??= await pending
+      }
+      return owners?.includes(login) ? { login } : undefined
+    } catch {
+      // Fail closed; the next request retries the owner lookup.
+      return undefined
+    }
+  }
+}

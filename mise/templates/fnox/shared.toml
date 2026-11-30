@@ -62,6 +62,9 @@ DO_SPACES_CAPS_CDN_URL = { provider = "onepass", value = "op://Crypt/do-spaces-c
 CF_ZONE_ID = { provider = "onepass", value = "op://Crypt/cloudflare/zone_id" }
 CF_ACCOUNT_ID = { provider = "onepass", value = "op://Crypt/cloudflare/account_id" }
 CF_API_TOKEN = { provider = "onepass", value = "op://Crypt/cloudflare/api_token" }
+# Zone DNS edit on mess.sh only: Caddy's wildcard certificates (com.megadots.caddy),
+# read from the 0600 caddy.env that update:fnox renders.
+CLOUDFLARE_MESS_DNS_TOKEN = { provider = "onepass", value = "op://Crypt/cloudflare-mess/dns_token", env = false }
 BRAVE_SEARCH_API_KEY = { provider = "onepass", value = "op://Crypt/brave-search/api_key" }
 BRAVE_API_KEY = { provider = "onepass", value = "op://Crypt/brave-search/api_key" }
 DEEPGRAM_API_KEY = { provider = "onepass", value = "op://Crypt/deepgram/api_key" }

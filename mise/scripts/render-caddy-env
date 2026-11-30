@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Render Caddy's 0600 env file (CLOUDFLARE_MESS_DNS_TOKEN) from fnox, so the
+# com.megadots.caddy LaunchAgent starts while 1Password is locked. Runs at the
+# end of `mise run update:fnox`; values come from the local age cache.
+# No-ops when unchanged.
+set -euo pipefail
+
+die() {
+  echo "render-caddy-env: $*" >&2
+  exit 1
+}
+
+config="${1:-}"
+output="${XDG_DATA_HOME:-$HOME/.local/share}/fnox/generated/caddy.env"
+command -v fnox &>/dev/null || die "fnox not found. Run 'mise install' first."
+
+args=(get CLOUDFLARE_MESS_DNS_TOKEN)
+[[ -z $config ]] || args+=(--config "$config" --no-daemon)
+token="$(fnox "${args[@]}")" || die "fnox get CLOUDFLARE_MESS_DNS_TOKEN failed (1Password Crypt/cloudflare-mess, field dns_token)"
+[[ $token =~ ^[A-Za-z0-9_-]{20,}$ ]] || die "CLOUDFLARE_MESS_DNS_TOKEN is empty or malformed"
+
+umask 077
+mkdir -p "$(dirname "$output")"
+tmp="$(mktemp "$output.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+printf 'CLOUDFLARE_MESS_DNS_TOKEN=%s\n' "$token" >"$tmp"
+chmod 0600 "$tmp"
+if [[ -f $output ]] && cmp -s "$tmp" "$output"; then
+  echo "render-caddy-env: unchanged $output"
+  exit 0
+fi
+mv -f "$tmp" "$output"
+echo "render-caddy-env: rendered $output"

@@ -834,6 +834,18 @@ keep_alive = true
 stdout_path = "~/Library/Logs/syncthing.log"
 stderr_path = "~/Library/Logs/syncthing.log"
 
+# Caddy: mess.sh names for this Mac's Ultimate hubs (https://<hub>.<host>.mess.sh),
+# tailnet only, as its own tailnet device <host>-mess. Hubs come from
+# home/.ultimate/extensions/mess/hubs.json. Needs `mise run caddy:build`, the
+# Cloudflare token env file from `mise run update:fnox`, and a one-time tailnet
+# sign-in (the auth link is in the log on first start).
+[bootstrap.macos.launchd.agents."com.megadots.caddy"]
+program = "~/.dotfiles/mise/scripts/caddy-launchd"
+run_at_load = true
+keep_alive = true
+stdout_path = "~/Library/Logs/caddy.log"
+stderr_path = "~/Library/Logs/caddy.log"
+
 [bootstrap.macos.launchd.agents."com.megadots.ultimate-hub"]
 program = "~/Applications/Ultimate.app/Contents/MacOS/Ultimate"
 run_at_load = true
