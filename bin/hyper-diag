@@ -45,11 +45,11 @@ EOF
   # an old lastEvent.at means the tap gets no events.
   section 'Hammerspoon 2 hyper layer'
   # The pinned install only: never run an hs2 found through ps or PATH.
-  bin="$(mise where http:hammerspoon2 2>/dev/null)/Hammerspoon 2.app/Contents/MacOS"
+  bin='/Applications/Hammerspoon 2.app/Contents/MacOS'
   if ! pgrep -qxu "$(id -u)" 'Hammerspoon 2'; then
     echo 'Hammerspoon 2 NOT running'
   elif [[ ! -x "$bin/hs2" ]]; then
-    echo "no hs2 at $bin (mise where http:hammerspoon2 failed?)"
+    echo "no hs2 at $bin (run: mise install --force http:hammerspoon2@0.0.15)"
   else
     echo "$bin"
     echo 'JSON.stringify({ ...globalThis.hyper.diag(), now: Date.now() })' |

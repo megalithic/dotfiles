@@ -7,9 +7,15 @@ glue goes here, not into v1.
 - App: `http:hammerspoon2` in `config/mise/config.toml`, pinned to 0.0.15, the
   last build for macOS 26: 0.0.16 through 1.0.0-beta.4 declare
   `LSMinimumSystemVersion` 27.0, so no bump until both Macs run macOS 27.
-  Their `HSEventTap.swift` is unchanged from 0.0.15. The `com.megadots.hammerspoon2` LaunchAgent runs it
-  in place; a version bump also updates the agent's program path. Bundle id
-  `net.tenshu.Hammerspoon-2`; Sparkle checks are off.
+  Their `HSEventTap.swift` is unchanged from 0.0.15. The tool's postinstall
+  copies the app to `/Applications/Hammerspoon 2.app` (beside v1); the
+  `com.megadots.hammerspoon2` LaunchAgent runs it from there at login and
+  restarts it only after a crash, so a menu Quit stays quit until
+  `launchctl kickstart gui/$(id -u)/dev.mise.com.megadots.hammerspoon2` or
+  the next login. Reinstall the same pin with
+  `mise install --force http:hammerspoon2@0.0.15`. Bundle id
+  `net.tenshu.Hammerspoon-2`; Sparkle checks are off. Accessibility is
+  granted to the `/Applications` path.
 - Config: this folder deploys per file to `~/.config/hammerspoon2/`, which the
   app reads as its default `~/.config/Hammerspoon2/init.js` (case-insensitive
   disk). `tests/` does not deploy.
