@@ -1,0 +1,8 @@
+{
+  "domain": "mess.sh",
+  "hubs": {
+    "dotfiles": { "root": "~/.dotfiles", "port": 4749 },
+    "provider-portal": { "root": "~/code/work/strive/provider_portal", "port": 4747 },
+    "swifties": { "root": "~/code/swifties", "port": 4748 }
+  }
+}

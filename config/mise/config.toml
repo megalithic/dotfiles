@@ -1240,6 +1240,10 @@ run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-ultimate"
 description = "Render ~/.ultimate/settings.json from mise/templates/ultimate with this tailnet's DNS suffix"
 run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/render-ultimate-settings"
 
+[tasks."caddy:build"]
+description = "Build Caddy with the Cloudflare DNS and Tailscale plugins into ~/.local/share/caddy/bin (skips when current)"
+run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/caddy-build"
+
 [tasks."setup:ultimate-app"]
 description = "Build and sign ~/Applications/Ultimate.app, the hub LaunchAgent's program (skips when current)"
 run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-ultimate-app"

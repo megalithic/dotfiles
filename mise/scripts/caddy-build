@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Build Caddy with the Cloudflare DNS and Tailscale plugins into
+# ~/.local/share/caddy/bin/caddy (mise run caddy:build). The registry's
+# aqua:caddyserver/caddy has no plugins, so xcaddy builds it, run through mise's
+# go: backend without a global install. Skips when the binary already matches
+# the pins below; bump a pin, then rerun and restart com.megadots.caddy.
+set -euo pipefail
+
+caddy_version=v2.11.9
+xcaddy_version=0.4.7
+cloudflare_version=v0.2.4
+# caddy-tailscale has no tags; pin a commit.
+tailscale_version=de41b249af4f
+
+die() {
+  echo "caddy-build: $*" >&2
+  exit 1
+}
+
+bin_dir="${XDG_DATA_HOME:-$HOME/.local/share}/caddy/bin"
+caddy="$bin_dir/caddy"
+stamp="$bin_dir/caddy.pins"
+pins="caddy=$caddy_version cloudflare=$cloudflare_version tailscale=$tailscale_version"
+
+if [[ -x $caddy && -f $stamp && "$(<"$stamp")" == "$pins" ]]; then
+  echo "caddy-build: current ($pins)"
+  exit 0
+fi
+
+mkdir -p "$bin_dir"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+(
+  cd "$work"
+  MISE_AUTO_INSTALL=true mise exec "go:github.com/caddyserver/xcaddy/cmd/xcaddy@$xcaddy_version" -- \
+    xcaddy build "$caddy_version" \
+    --with "github.com/caddy-dns/cloudflare@$cloudflare_version" \
+    --with "github.com/tailscale/caddy-tailscale@$tailscale_version" \
+    --output "$work/caddy"
+)
+modules="$("$work/caddy" list-modules)"
+for module in dns.providers.cloudflare http.authentication.providers.tailscale tailscale; do
+  grep -qx "$module" <<<"$modules" || die "built binary lacks $module"
+done
+mv -f "$work/caddy" "$caddy"
+printf '%s\n' "$pins" >"$stamp"
+echo "caddy-build: built $caddy ($pins)"
