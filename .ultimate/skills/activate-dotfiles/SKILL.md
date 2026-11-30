@@ -106,7 +106,7 @@ ssh <host> bash -s -- --pull < ~/.dotfiles/.ultimate/skills/activate-dotfiles/ac
 `bash -s` avoids the remote login shell (it may be fish); the script puts `~/.local/share/mise/shims` on `PATH`.
 An unreachable host is a result to report, not a reason to retry.
 
-Anything that signs code (`mise run setup:ultimate-app`, `bin/signcode`, `setup:voxl`) must run at that Mac, never
+Anything that signs code (`mise/scripts/setup-ultimate-app`, `bin/signcode`, `setup:voxl`) must run at that Mac, never
 over ssh: the keychain fails there with `errSecInternalComponent`. When a landing needs one, put the command in
 Seth's Inbox with the machine name, and report that Mac not active until it ran.
 
