@@ -52,8 +52,8 @@ function createHud(hs, { rows, seams }) {
 
   function showCanvas() {
     const h = PAD * 2 + rows.length * ROW;
-    // Centred on the main screen; centring makes AppKit's bottom-up window
-    // origin and the screen's top-down frame agree.
+    // Centred on the main screen (canvas and screen frames are both top-down
+    // since beta.3).
     const f = hs.screen.main().fullFrame;
     canvas = hs.canvas.create({ x: f.x + (f.w - WIDTH) / 2, y: f.y + (f.h - h) / 2, w: WIDTH, h });
     canvas

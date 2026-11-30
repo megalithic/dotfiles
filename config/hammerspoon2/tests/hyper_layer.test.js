@@ -252,7 +252,7 @@ describe('wired to hs', () => {
     const d = diag();
     expect(d.held).toBe(false);
     expect(d.consumed).toEqual([RETURN]);
-    expect(d.lastEvent).toMatchObject({ type: 11, keyCode: F19 });
+    expect(d.lastEvent).toMatchObject({ code: 11, keyCode: F19 });
     expect(d.lastEvent.at).toBeGreaterThan(0);
   });
 

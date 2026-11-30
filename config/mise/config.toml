@@ -462,19 +462,18 @@ os = ["macos"]
 strip_components = 0
 platforms.macos-arm64.url = "https://github.com/not-in-stock/kanata-bar/releases/download/v{{version}}/kanata-bar.app.zip"
 
-# Hammerspoon 2 (cmsj/Hammerspoon2, JavaScript, experimental), beside v1.
-# 0.0.15 is the last build for macOS 26: 0.0.16 through 1.0.0-beta.4 declare
-# LSMinimumSystemVersion 27.0, so stay here until both Macs run 27. postinstall
-# copies the app to /Applications/Hammerspoon 2.app (beside v1), a path that
-# survives bumps, so the com.megadots.hammerspoon2 agent and its Accessibility
-# grant stay put; Sparkle checks are off so this pin owns the version. To
-# reinstall the same pin: `mise install --force http:hammerspoon2@0.0.15`.
+# Hammerspoon 2 (Hammerspoon/Hammerspoon2, JavaScript, experimental), beside v1.
+# Needs macOS 27. postinstall copies the app to /Applications/Hammerspoon 2.app
+# (beside v1), a path that survives bumps, so the com.megadots.hammerspoon2
+# agent and its Accessibility grant stay put; Sparkle checks are off so this pin
+# owns the version. To reinstall the same pin:
+# `mise install --force http:hammerspoon2@1.0.0-beta.5`.
 [tools."http:hammerspoon2"]
-version = "0.0.15"
-checksum = "sha256:b55447ea332c51abf40689ff65b7c3d65df8d2c4872dfcc291f8e0793c7dbc70"
+version = "1.0.0-beta.5"
+checksum = "sha256:b5e008ad0a26b9ca634e685a362ab383d36a9b17320d7bdf4ade7b1523870854"
 os = ["macos"]
 strip_components = 0
-platforms.macos-arm64.url = "https://github.com/cmsj/Hammerspoon2/releases/download/{{version}}/Hammerspoon-2-{{version}}.zip"
+platforms.macos-arm64.url = "https://github.com/Hammerspoon/Hammerspoon2/releases/download/{{version}}/Hammerspoon-2-{{version}}.zip"
 postinstall = '''
 set -eu
 app="/Applications/Hammerspoon 2.app"
@@ -925,7 +924,9 @@ stderr_path = "~/.cache/sup-stderr.log"
 # Hammerspoon 2, beside v1 (config/hammerspoon2). Restarted only after a crash,
 # so quitting it from its menu keeps it quit. lib/seams.js calls the shade and
 # sup mise shims by absolute path, not through PATH.
-# Needs a one-time Accessibility grant.
+# Needs a one-time Accessibility grant. This agent is HS2's only launcher: keep
+# the app's own Settings → Launch at login off and Hammerspoon 2 out of System
+# Settings → Open at Login, or a second copy starts beside it.
 [bootstrap.macos.launchd.agents."com.megadots.hammerspoon2"]
 program = "/Applications/Hammerspoon 2.app/Contents/MacOS/Hammerspoon 2"
 environment = { PATH = "{{ env.HOME }}/.local/bin:{{ env.HOME }}/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" }

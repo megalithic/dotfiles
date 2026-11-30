@@ -63,7 +63,7 @@ globalThis.hud = hud;
 globalThis.e2eWatch = hs.eventtap.addWatcher(
   [hs.eventtap.eventTypes.keyDown, hs.eventtap.eventTypes.keyUp],
   (event) => {
-    log(`tap saw type ${event.type} key ${event.keyCode}`);
+    log(`tap saw type ${event.code} key ${event.keyCode}`);
 
     return hs.eventtap.emit;
   },

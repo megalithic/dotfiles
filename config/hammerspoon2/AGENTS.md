@@ -1,37 +1,47 @@
 # Hammerspoon 2
 
-Hammerspoon 2 (cmsj/Hammerspoon2, JavaScript, experimental) runs beside v1
+Hammerspoon 2 (Hammerspoon/Hammerspoon2, JavaScript, experimental) runs beside v1
 (`config/hammerspoon/`). It is migrating in one piece at a time; new swifties
 glue goes here, not into v1.
 
-- App: `http:hammerspoon2` in `config/mise/config.toml`, pinned to 0.0.15, the
-  last build for macOS 26: 0.0.16 through 1.0.0-beta.4 declare
-  `LSMinimumSystemVersion` 27.0, so no bump until both Macs run macOS 27.
-  Their `HSEventTap.swift` is unchanged from 0.0.15. The tool's postinstall
-  copies the app to `/Applications/Hammerspoon 2.app` (beside v1); the
+- App: `http:hammerspoon2` in `config/mise/config.toml`, pinned to
+  1.0.0-beta.5 (needs macOS 27). The tool's postinstall copies the app to
+  `/Applications/Hammerspoon 2.app` (beside v1); the
   `com.megadots.hammerspoon2` LaunchAgent runs it from there at login and
   restarts it only after a crash, so a menu Quit stays quit until
   `launchctl kickstart gui/$(id -u)/dev.mise.com.megadots.hammerspoon2` or
   the next login. Reinstall the same pin with
-  `mise install --force http:hammerspoon2@0.0.15`. Bundle id
+  `mise install --force http:hammerspoon2@1.0.0-beta.5`. Bundle id
   `net.tenshu.Hammerspoon-2`; Sparkle checks are off. Accessibility is
   granted to the `/Applications` path.
+- One launcher: the agent above. Keep HS2's own Settings → Configuration →
+  Launch at login off (beta.5+, `SMAppService.mainApp`; no defaults key, so
+  config can't pin it) and Hammerspoon 2 out of System Settings → General →
+  Login Items & Extensions → Open at Login. Either one starts a second copy
+  beside the agent's (2026-11-30, workbookpro: an Open at Login entry did).
+  `osascript -e 'tell application "System Events" to get the name of every
+  login item'` must not list it; `sfltool dumpbtm` shows only the legacy
+  agent `8.dev.mise.com.megadots.hammerspoon2`.
 - Config: this folder deploys per file to `~/.config/hammerspoon2/`, which the
   app reads as its default `~/.config/Hammerspoon2/init.js` (case-insensitive
   disk). `tests/` does not deploy.
 - Reload: `open -g hammerspoon2://reload`.
-- API docs: https://cmsj.github.io/Hammerspoon2/ (pick 0.0.15). 0.0.15 has no
-  `hs.socket`, so swifties apps are called through their CLIs (`lib/seams.js`),
-  by their mise shims' absolute paths, never through PATH.
-- IPC: don't call `hs.ipc.start()` on 0.0.15. It registers the IPC broker
+- API docs: https://www.hammerspoon.org/2/. Swifties apps are called through
+  their CLIs (`lib/seams.js`), by their mise shims' absolute paths, never
+  through PATH. Tap events carry their CGEventType as `event.code` (beta.5
+  renamed it from `type`).
+- IPC: `hs.ipc.start()` stays off. On 0.0.15 it registers the IPC broker
   through `SMAppService.status`, which hung on `smd` forever at startup
   (2026-11-30, workbookpro): the main thread never left init.js, so the event
-  tap stayed disabled and hyper keys were dead. Without it the `hs2` CLI can't
-  reach the running config, and `bin/hyper-diag` skips the `hyper.diag()` read.
+  tap stayed disabled and hyper keys were dead. beta.4 changed only its
+  failure handling (re-registers, logs), not that synchronous status call, so
+  re-enable it only after a real start proves it safe. Without it the `hs2` CLI
+  can't reach the running config, and `bin/hyper-diag` skips the `hyper.diag()`
+  read.
 
 ## Event taps
 
-`hs.eventtap.addWatcher` taps re-enable themselves (0.0.15 source,
+`hs.eventtap.addWatcher` taps re-enable themselves (beta.5 source,
 `HSEventTap.handleEvent`): when macOS disables one by timeout or user input,
 HS2 turns it straight back on and logs `hs.eventtap: tap … was disabled by
 system — re-enabled`. `tap.isEnabled()` only says `start()` ran; it can't see

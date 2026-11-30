@@ -1,5 +1,5 @@
-// Calls into swifties apps through their CLIs. HS2 0.0.15 (the last build for
-// macOS 26) has no hs.socket; once on macOS 27 these become socket calls.
+// Calls into swifties apps through their CLIs. HS2 has had hs.socket since
+// 0.0.17; these can become socket calls once the apps listen on one.
 //
 // The CLIs run through their mise shims by absolute path, never through PATH:
 // ~/.local/bin/shade was the retired old Shade. A shim execs the real binary,
