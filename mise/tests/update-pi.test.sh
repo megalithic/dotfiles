@@ -131,7 +131,7 @@ test_helper_failure() {
   [ "$status" -eq 73 ]
   [[ "$output" == *'FAILED: Install pinned helpers (exit 73)'* ]]
   [[ "$output" != *'OK: Install pinned helpers'* ]]
-  [[ "$output" != *'update:pi done.'* ]]
+  [[ "$output" != *'Pi update done.'* ]]
   [ -L "$runtime" ]
   cmp "$managed" "$test_dir/before.json"
   [ ! -L "$HOME/.pi/agent/SYSTEM.md" ]
@@ -192,7 +192,7 @@ test_progress_and_command_order() {
       remaining="${remaining#*"$marker"}"
     done
   done
-  [[ "$remaining" == *'update:pi done.'* ]]
+  [[ "$remaining" == *'Pi update done.'* ]]
   [[ "$output" == *'pi stdout: update --extensions'* ]]
   [[ "$output" == *'pi stderr: update --extensions'* ]]
   [[ "$output" != *$'\033[2J'* ]]
@@ -214,7 +214,7 @@ test_step_failures_stop_updates() {
     [ "$status" -eq 37 ]
     [[ "$output" == *"FAILED: $step (exit 37)"* ]]
     [[ "$output" != *"OK: $step"* ]]
-    [[ "$output" != *'update:pi done.'* ]]
+    [[ "$output" != *'Pi update done.'* ]]
     case "$failure" in
       SESSIONS_STATUS) [ ! -s "$CALLS" ] ;;
       MISE_STATUS | BUN_STATUS) [[ "$(<"$CALLS")" != *'pi update'* ]] ;;

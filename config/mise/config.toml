@@ -124,7 +124,7 @@ up = "cd $HOME/.dotfiles && mise run up"
 # Sources mirror their destinations: config/<path> -> ~/.config/<path> and
 # home/<path> -> ~/<path>, each as a per-file link from a Git-indexed tree.
 # `manifest = "git"` deploys only files in Git's index: untracked or ignored
-# files (secrets, runtime state, fish_variables, mise conf.d/) never deploy.
+# files (secrets, runtime state, fish_variables) never deploy.
 # Targets become real directories holding per-file links, so unmanaged
 # neighbours (fnox/config.toml, jj/repos, Pi sessions, SSH keys) stay in place.
 # Apply with `mise run update:dotfiles`, never --force: through a directory
@@ -191,12 +191,9 @@ pidewaved = "github:megalithic/swifties"
 avwatchd = "github:megalithic/swifties"
 shade = "github:megalithic/swifties"
 sup = "github:megalithic/swifties"
-executor = "github:UsefulSoftwareCo/executor"
-atlas = "github:InsaneArts/atlas"
 tmux = "http:tmux"
 
 [tools]
-"aqua:openai/codex" = "latest"
 "aqua:derailed/k9s" = "latest"
 "aqua:helm/helm" = "latest"
 "aqua:kubie-org/kubie" = "latest"
@@ -205,42 +202,31 @@ tmux = "http:tmux"
 "aqua:remoteoss/dexter" = "latest"              # super fast elixir ls
 "aqua:artempyanykh/marksman" = "latest"
 "aqua:astral-sh/ruff" = "latest"
-"aqua:tidewave-ai/tidewave_app" = "latest"
 
 "pipx:s3cmd" = "latest"
-"pipx:huggingface-hub" = "latest"
 
 "github:str4d/age-plugin-yubikey" = "latest"
 "github:EmmyLuaLs/emmylua-analyzer-rust" = "latest"
-"github:nicknisi/fleet" = "latest"
 "github:Feel-ix-343/markdown-oxide" = "latest"
-"github:nicknisi/sessions" = "latest"
 # "github:noworrieseh/macdisp" = "latest"
 "github:radiosilence/fastmail-cli" = "latest"
-"github:rtk-ai/rtk" = "latest"
 # "github:steipete/imsg" = "latest"
 # "github:umputun/revdiff" = "latest"
 
 "cargo:bacon" = "latest"
 "cargo:emmylua_check" = "latest"
 "cargo:emmylua_ls" = "latest"
-"cargo:plannotator-tui" = "latest"
-# Rex launcher (config/rex/rtm.lua); built from main
-"cargo:https://github.com/megalithic/rtm" = "branch:main"
 
 "go:golang.org/x/tools/gopls" = "latest"
 
-"npm:agent-desktop" = "latest"
 "npm:basedpyright" = "latest"
 "npm:bash-language-server" = "latest"
-"npm:chrome-devtools-mcp" = "latest"
 "npm:hunkdiff" = "latest"
 # @vercel/detect-agent moved to OIDC trusted publishing at 1.2.4 and dropped provenance; 1.2.7 reviewed against vercel/vercel main
 "npm:lat.md" = { version = "latest", trust_policy_excludes = [
   "@vercel/detect-agent@1.2.7",
 ] }
 # "npm:httpyac" = "latest"
-"npm:@earendil-works/pi-coding-agent" = "latest"
 "npm:pyright" = "latest"
 "npm:trash-cli" = "latest"
 "npm:tailwindcss-language-server" = "latest"
@@ -263,7 +249,6 @@ biome = "latest"
 bun = "latest"
 cargo-binstall = "latest"
 clang-format = "latest"
-claude = "latest"
 cmake = "latest"
 delta = "latest"
 difftastic = "latest"
@@ -294,12 +279,10 @@ jjui = "latest"
 jq = "latest"
 just = "latest"
 lazydocker = "latest"
-"llama.cpp" = "latest"
 lua = "latest"
 lua-language-server = "latest"
 neovim = "nightly"                                                                   # latest, nightly, stable, tags
 node = "latest"
-ollama = "latest"
 pnpm = "latest"
 pipx = "latest"
 pitchfork = "latest"
@@ -396,31 +379,6 @@ os = ["macos"]
 asset_pattern = "sup-{{ version }}-macos26-arm64.zip"
 bin_path = "Sup.app/Contents/MacOS"
 
-# Executor v2 (executor.sh) local MCP gateway, run by the com.megadots.executor
-# LaunchAgent. v2 ships only as GitHub prereleases ("latest" release is still
-# v1), so follow the newest beta; executor-launchd backs up its data on each
-# version change.
-[tools.executor]
-version = "latest"
-prerelease = true
-os = ["macos"]
-asset_pattern = "executor-{{ version }}-darwin-arm64.tgz"
-
-# Atlas (atlas.insanearts.io): hidden helper desktop for agents. Not in the
-# mise registry (`atlas` there is ariga's) or brew casks. The vendor installer
-# owns /Applications/Atlas.app (the helper account runs it), signature checks
-# and `atlas update` for a set-up helper; mise pins the version. System PATH
-# because the installer's `ln -sfh` breaks under GNU coreutils' ln.
-[tools.atlas]
-version = "0.1.3"
-os = ["macos"]
-asset_pattern = "Atlas-{{ version }}-macos.zip"
-postinstall = '''
-set -eu
-curl -fsSL https://atlas.insanearts.io/install.sh |
-  env PATH=/usr/bin:/bin:/usr/sbin:/sbin ATLAS_VERSION="${MISE_TOOL_INSTALL_PATH##*/}" ATLAS_NO_OPEN=1 sh
-'''
-
 [tools.tmux]
 version = "3.8"
 os = ["macos"]
@@ -444,16 +402,6 @@ version = "latest"
 os = ["macos"]
 asset_pattern = "helium_{{version}}_arm64-macos.dmg"
 postinstall = "$DOTFILES_DIR/mise/scripts/install-app && $DOTFILES_DIR/mise/scripts/setup-helium"
-
-# Rex Beta from Superlogical's public preview appcast (the app's SUFeedURL). The
-# pin only bootstraps a Mac: Sparkle updates the app itself, so install-app keeps
-# an installed copy. setup-rex then gets its rex CLI and connects rexd.
-[tools."http:rex-beta"]
-version = "0.1.0-1996"
-checksum = "sha256:74790729dce59a3e48e14b9589b68dca6b3da7604af4c3b252895677a7e9e143"
-os = ["macos"]
-platforms.macos-arm64.url = "https://blob.superlogical.com/public/rex-app/preview-arm64/Rex-{{version}}.dmg"
-postinstall = "INSTALL_APP_IF_MISSING=1 $DOTFILES_DIR/mise/scripts/install-app && $DOTFILES_DIR/mise/scripts/setup-rex"
 
 [tools."http:kanata-bar"]
 version = "1.1.10"
@@ -517,7 +465,7 @@ adopt = true
 "brew:mosh" = "latest"
 "brew:ncurses" = "latest"
 "brew:openssl@3" = "latest"    # required by Python (ssl module) and networking Rust crates
-"brew:pam-reattach" = "latest" # Touch ID for sudo inside tmux; wired into sudo_local by setup:touchid-sudo
+"brew:pam-reattach" = "latest" # Touch ID inside tmux; bootstrap.files owns sudo_local
 "brew:pgcli" = "latest"
 "brew:pinentry-mac" = "latest"
 "brew:pkgconf" = "latest"      # helps compilers locate openssl and other libs when building from source
@@ -790,41 +738,6 @@ AutomaticDownload = 1
 CriticalUpdateInstall = 1
 ScheduleFrequency = 1
 
-[bootstrap.macos.launchd.agents."com.megadots.llama-cpp"]
-program = "~/.dotfiles/mise/scripts/llama-server-launchd"
-run_at_load = true
-keep_alive = true
-stdout_path = "~/Library/Logs/llama-cpp/stdout.log"
-stderr_path = "~/Library/Logs/llama-cpp/stderr.log"
-
-# Rex golden-ratio pane sizing: resizes splits as focus moves. Toggle with
-# ctrl+space then = (config/rex/golden.lua).
-[bootstrap.macos.launchd.agents."com.megadots.rex-golden"]
-program = "~/.dotfiles/mise/scripts/rex-golden-launchd"
-run_at_load = true
-keep_alive = true
-stdout_path = "/dev/null"
-stderr_path = "~/Library/Logs/rex-golden.log"
-
-# Executor v2 on http://127.0.0.1:4312/mcp (loopback only). Keys come from
-# 1Password: run `mise run setup:executor` once per machine before loading it.
-# Clients connect with ?elicitation_mode=browser, so approvals are answered in
-# the browser, never by the agent.
-[bootstrap.macos.launchd.agents."com.megadots.executor"]
-program = "~/.dotfiles/mise/scripts/executor-launchd"
-run_at_load = true
-keep_alive = true
-stdout_path = "~/Library/Logs/executor/stdout.log"
-stderr_path = "~/Library/Logs/executor/stderr.log"
-
-# The Ultimate hub (~/.dotfiles, Fleet surface) on 127.0.0.1:4749, always on, on
-# both Macs; each serves it over Tailscale and lists the other in `remotes`
-# (~/.ultimate/settings.json, rendered by `mise run setup:ultimate-settings`).
-# `mise run setup:ultimate` installs Ultimate.
-# While a hub started in a Rex tab runs, the wrapper waits and takes over once
-# it stops; the launchd hub reports no Rex tab status (no tty).
-# It runs through ~/Applications/Ultimate.app (`mise run setup:ultimate-app`) so
-# macOS privacy prompts from the hub and its agents' commands name "Ultimate", not "node".
 # Syncthing for the notes vault (~/notes), with wolfhall as the always-on peer.
 # Folder and devices: `mise run setup:notes-sync`. GUI/API on 127.0.0.1:8384.
 [bootstrap.macos.launchd.agents."com.megadots.syncthing"]
@@ -834,14 +747,6 @@ run_at_load = true
 keep_alive = true
 stdout_path = "~/Library/Logs/syncthing.log"
 stderr_path = "~/Library/Logs/syncthing.log"
-
-[bootstrap.macos.launchd.agents."com.megadots.ultimate-hub"]
-program = "~/Applications/Ultimate.app/Contents/MacOS/Ultimate"
-run_at_load = true
-keep_alive = true
-# Directly in ~/Library/Logs: launchd creates the file but not a missing folder.
-stdout_path = "~/Library/Logs/ultimate-hub.log"
-stderr_path = "~/Library/Logs/ultimate-hub.log"
 
 # Swifties agents. avwatchd and notiwatchd run the stable ~/.local/bin copies
 # their [tools.<alias>] postinstall writes: a pin bump needs only a restart.
@@ -937,7 +842,7 @@ stdout_path = "~/.cache/hammerspoon2-stdout.log"
 stderr_path = "~/.cache/hammerspoon2-stderr.log"
 
 # kanata daemon (dev.mise.org.kanata.daemon) and kanata-bar agents are
-# written and loaded by mise/scripts/setup-kanata (post-tools hook), because
+# written and loaded by mise/scripts/setup-kanata (bootstrap task), because
 # bootstrap.sh always passes `--skip macos-launchd-agents`. This entry stays as the
 # declarative owner for whenever `mise bootstrap launchd` runs manually —
 # it generates the same dev.mise.-prefixed label kanata-setup writes.
@@ -966,8 +871,6 @@ run = """
 # - https://github.com/nicknisi/dotfiles/blob/main/config/mise/config.toml#L194C1-L231
 run = [
   "[ -d /Applications/zoom.us.app ] || HOMEBREW_NO_ASK=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1 brew install --cask zoom",
-  "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-pam",
-  "mise run setup:helium",
 ]
 
 # Defaults don't take effect until the app restarts, and these two aren't
@@ -985,39 +888,78 @@ run = """
       "$rex" --autostart=false -S "unix://$HOME/Library/Application Support/rex/server.sock" do client.theme.import path="$HOME/.config/rex/themes/megaforest" \
         || echo "rex: megaforest theme not imported; open Rex with Remote Control on and rerun"
     elif [ ! -x "$rex" ]; then
-      echo "rex: CLI not installed; megaforest theme import skipped (mise run setup:rex, then rerun)"
+      echo "rex: CLI not installed; megaforest theme import skipped (mise run setup:ai, then rerun)"
     fi
   fi
 """
 
-# Full machine bootstrap reaches this hook once after tool install. Scoped
-# update tasks call their phases directly and do not run post-tools.
-# [bootstrap.hooks.post-tools]
-# run = [
-#   "mise run setup:hk",
-#   "mise run setup:kanata",
-#   "mise run update:fnox",
-# ]
+# Apple preserves sudo_local across OS updates; pam_reattach also enables tmux.
+[bootstrap.files."/etc/pam.d/sudo_local"]
+owner = "root"
+group = "wheel"
+mode = "0644"
+content = """
+# sudo_local: managed by mise bootstrap (dotfiles)
+auth       optional       /opt/homebrew/lib/pam/pam_reattach.so ignore_ssh
+auth       sufficient     pam_tid.so
+"""
+
+# Avoid chsh's extra password prompt; bootstrap's user phase sees fish already set.
+[bootstrap.hooks.pre-user]
+run = '''
+set -eu
+fish_path="/opt/homebrew/bin/fish"
+current_shell=$(dscl . -read "/Users/$(id -un)" UserShell | awk '{print $2}')
+if ! grep -qx "$fish_path" /etc/shells || [ "$current_shell" != "$fish_path" ]; then
+  if [ ! -t 0 ]; then
+    echo "login shell skipped: needs a terminal"
+    exit 1
+  fi
+  [ -x "$fish_path" ] || { echo "fish is not installed" >&2; exit 1; }
+  if ! grep -qx "$fish_path" /etc/shells; then
+    printf '%s\n' "$fish_path" | sudo tee -a /etc/shells >/dev/null
+  fi
+  if [ "$current_shell" != "$fish_path" ]; then
+    sudo dscl . -change "/Users/$(id -un)" UserShell "$current_shell" "$fish_path"
+  fi
+fi
+'''
+
+[tasks.bootstrap]
+description = "Guarded first-install secrets, system, AI, and host setup"
+run = [
+  { task = "setup:secrets" },
+  { task = "setup:system" },
+  { task = "setup:ai" },
+  '''
+  if mise tasks ls --no-header | grep -q '^setup:host[[:space:]]'; then
+    mise run setup:host
+  fi
+  ''',
+]
+raw = true
+
+[tasks."setup:secrets"]
+description = "Initialize missing fnox identity and local secret cache"
+run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/bootstrap-secrets"
+raw = true
+
+[tasks."setup:system"]
+description = "Initialize missing system integration"
+run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/bootstrap-system"
+raw = true
 
 [bootstrap.user]
 login_shell = "/opt/homebrew/bin/fish"
 
-[tasks.install-homebrew]
-description = "Install homebrew onto the system."
-run = """
-  if command -v brew >/dev/null 2>&1; then
-    echo "homebrew already installed at $(brew --prefix)"
-    exit 0
-  fi
-  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-"""
-
 [tasks.brew]
 description = "Install or upgrade Brewfile packages that mise can't manage"
-depends = ["install-homebrew"]
 run = """
 set -eu
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+if ! command -v brew >/dev/null 2>&1; then
+  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+fi
 brew bundle install --file "$HOME/.dotfiles/Brewfile" --upgrade
 """
 
@@ -1025,24 +967,7 @@ brew bundle install --file "$HOME/.dotfiles/Brewfile" --upgrade
 alias = "dot"
 description = "Update and converge this machine"
 dir = "{{env.DOTFILES_DIR}}"
-run = [
-  '''
-  if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
-    printf 'WARNING: dotfiles Git status is dirty. Untracked files or unstaged changes may not take effect with this task. Review git status and git add any files you want included.\n' >&2
-  fi
-  ''',
-  { task = "update:tools" },
-  { task = "update:packages" },
-  { task = "update:dotfiles" },
-  { task = "setup:ultimate" },
-  { task = "setup:ultimate-settings" },
-  { task = "setup:ultimate-app" },
-  { task = "update:system" },
-  { task = "update:nvim" },
-  { task = "update:fnox" },
-  { task = "update:pi" },
-  { task = "reload:hammerspoon" },
-]
+run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/up"
 raw = true
 
 [tasks."update:tools"]
@@ -1053,39 +978,7 @@ run = [
   "mise plugins update --yes",
   "mise install --yes",
   "mise upgrade --yes",
-  { task = "update:rtm" },
 ]
-
-# A branch install never updates itself: rebuild rtm when github's main has
-# moved past the commit cargo recorded at install.
-[tasks."update:rtm"]
-description = "Rebuild rtm (Rex launcher) when its main branch has new commits"
-run = '''
-set -eu
-tool="cargo:https://github.com/megalithic/rtm"
-record="$(mise where "$tool" 2>/dev/null)/.crates.toml"
-installed="$(sed -n 's/.*#\([0-9a-f]\{40\}\).*/\1/p' "$record" 2>/dev/null | head -1)"
-latest="$(git ls-remote https://github.com/megalithic/rtm refs/heads/main | cut -f1)"
-if [ -z "$latest" ]; then
-  echo "rtm: could not read github's main; skipped" >&2
-elif [ "$installed" = "$latest" ]; then
-  echo "rtm: up to date (${latest%"${latest#???????}"})"
-else
-  echo "rtm: ${installed:-none} -> $latest"
-  mise install --force "$tool"
-fi
-'''
-
-[tasks."update:packages"]
-description = "Apply and upgrade declared system packages"
-run = '''
-set -eu
-export MISE_ENV="${MISE_ENV:-$(hostname -s)}"
-# `packages apply` skips the pre-packages hook, so run the Brewfile here too.
-mise run brew
-mise bootstrap packages apply --yes
-mise bootstrap packages upgrade --yes
-'''
 
 [tasks."update:dotfiles"]
 description = "Apply declared dotfile targets without overwriting conflicts"
@@ -1099,16 +992,6 @@ export MISE_CONFIG_DIR="${DOTFILES_DIR:-$HOME/.dotfiles}/config/mise"
 mise bootstrap dotfiles apply --yes
 '''
 
-[tasks."update:system"]
-description = "Converge local daemons, LaunchAgents, and macOS defaults"
-run = '''
-set -eu
-export MISE_ENV="${MISE_ENV:-$(hostname -s)}"
-mise bootstrap macos launchd-agents apply --yes
-"${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/launchd-revive"
-mise bootstrap --only macos-defaults --yes
-'''
-
 [tasks."update:nvim"]
 description = "Update Neovim plugins and treesitter parsers"
 run = [
@@ -1120,11 +1003,6 @@ run = [
 description = "Refresh fnox cache and generated secret artifacts"
 run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/update-fnox"
 raw = true
-
-[tasks."update:pi"]
-description = "Update Pi, tools, and extensions"
-dir = "{{env.DOTFILES_DIR}}"
-run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/update-pi"
 
 [tasks."reload:hammerspoon"]
 description = "Reload Hammerspoon"
@@ -1206,12 +1084,6 @@ raw = true
 # prodversion, NSUserKeyEquivalents, Sparkle kill switch, en-US dictionary).
 # Also chained from the helium tool's postinstall, so it reruns on upgrades.
 # sources/outputs skip it until the setup script or Helium version changes.
-# Rex Beta's CLI and rexd daemon; chained from the rex-beta tool's postinstall
-# and rexd's Brewfile postinstall.
-[tasks."setup:rex"]
-description = "Install Rex Beta's rex CLI (first launch) and run rexd setup"
-run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-rex"
-
 [tasks."setup:helium"]
 description = "Seed Helium extensions, preferences, and dictionary"
 run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-helium"
@@ -1221,47 +1093,14 @@ sources = [
 ]
 outputs = { auto = true }
 
-[tasks."setup:executor"]
-description = "Install Executor v2's 1Password key pair for its LaunchAgent (creates the item on first run)"
-run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-executor"
-# raw: 1Password sign-in and fnox prompts on the terminal
-raw = true
-
-# Before update:system loads the hub's LaunchAgent, which runs `ultimate`.
 # Touches wolfhall over ssh; run on each Mac once its ~/notes is the vault or empty.
 [tasks."setup:notes-sync"]
 description = "Configure Syncthing's notes folder on this Mac and wolfhall (status: mise run setup:notes-sync status)"
 run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-notes-sync"
 
-[tasks."setup:ultimate"]
-description = "Install Ultimate from the megalithic/ultimate fork and link the ultimate command (skips what exists)"
-run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-ultimate"
-
-[tasks."setup:ultimate-settings"]
-description = "Render ~/.ultimate/settings.json from mise/templates/ultimate with this tailnet's DNS suffix"
-run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/render-ultimate-settings"
-
-[tasks."setup:ultimate-app"]
-description = "Build and sign ~/Applications/Ultimate.app, the hub LaunchAgent's program (skips when current)"
-run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-ultimate-app"
-
-# Local models for the llama.cpp router (com.megadots.llama-cpp, port 18080):
-# presets in tools/llama-cpp/models.ini, Pi entries in home/.pi/agent/models.json.
 [tasks."setup:macshot"]
 description = "Point macshot's S3 uploads at the DO Spaces caps bucket (1Password via fnox)"
 run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-macshot"
-
-[tasks."setup:llm"]
-description = "Download the local llama.cpp models (~66 GB) and restart the router"
-run = '''
-set -eu
-"${DOTFILES_DIR:-$HOME/.dotfiles}/bin/llm-pull" all
-launchctl kickstart -k "gui/$(id -u)/dev.mise.com.megadots.llama-cpp"
-'''
-
-[tasks."setup:touchid-sudo"]
-description = "Install /etc/pam.d/sudo_local with pam_tid (+ pam_reattach for tmux)"
-run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-pam"
 
 [tasks."helium:1password-trust"]
 description = "Check 1Password trusts /Applications/Helium.app; prints GUI Add Browser steps if not (setting is tamper-protected, not writable)"

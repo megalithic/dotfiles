@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Launchd entrypoint: run the mise-installed Executor v2 in the foreground on
-# 127.0.0.1:4312. Keys come from 1Password via `mise run setup:executor`, which
+# 127.0.0.1:4312. Keys come from 1Password via `mise run setup:ai`, which
 # writes them to 0600 files; stored credentials need the same encryption key
 # on every start.
 # mise follows the newest beta, so each version change first copies the data
@@ -18,7 +18,10 @@ die() {
 }
 
 for key in api_key encryption_key; do
-  [[ -s "$key_dir/$key" ]] || die "missing $key_dir/$key; run mise run setup:executor"
+  if [[ ! -s "$key_dir/$key" ]]; then
+    echo "executor-launchd: skipped: missing $key_dir/$key; run mise run setup:ai in a terminal" >&2
+    exit 0
+  fi
 done
 
 executor="$(cd "$HOME" && "$mise" which executor 2>/dev/null)" ||

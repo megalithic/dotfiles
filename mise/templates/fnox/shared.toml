@@ -87,7 +87,7 @@ TYPESAFE_API_KEY = { provider = "onepass", value = "op://Crypt/typesafe/api_key"
 # On-demand single values: `fnox get APPLE_TEAM_ID`. env = false so shell
 # activation doesn't hit 1Password on every new shell for rarely-used secrets.
 PI_CONTROL_WEB_TOKEN = { provider = "onepass", value = "op://Crypt/pi-control-web/token", env = false }
-# Executor v2 Local key pair (mise run setup:executor). Admin credentials: never
+# Executor v2 Local key pair (mise run setup:ai). Admin credentials: never
 # export them to shells, where any agent could read them.
 EXECUTOR_API_KEY = { provider = "onepass", value = "op://Crypt/executor-local/api_key", env = false }
 EXECUTOR_ENCRYPTION_KEY = { provider = "onepass", value = "op://Crypt/executor-local/encryption_key", env = false }

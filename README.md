@@ -100,24 +100,33 @@ To preview tasks without running them, use mise's built-in dry-run mode:
 mise run --dry-run up
 ```
 
-The same flag works with any task: `mise run --dry-run update:system`. It prints
+The same flag works with any task: `mise run --dry-run update:dotfiles`. It prints
 commands without executing them; it does not inspect commands inside scripts.
+To preview convergence itself, run `MISE_CONFIG_DIR=$PWD/config/mise mise bootstrap --dry-run --update --upgrade --skip task,user`.
 
-`tasks.up` in `config/mise/config.toml` warns about dirty Git status, then runs
-these phases sequentially and stops on the first failure:
+`tasks.up` runs `mise/scripts/up`: warn about dirty Git status, then run each
+step even if an earlier one fails, with a pass/fail/skip summary and nonzero
+exit on failure:
 
-1. `update:tools` - update standalone mise, plugins, and declared tools
-2. `update:packages` - apply and upgrade declared system packages, including font casks
-3. `update:dotfiles` - apply managed dotfile targets without overwriting conflicts
-4. `update:system` - apply LaunchAgents and MacOS defaults
-5. `update:nvim` - update Neovim plugins and Treesitter parsers
-6. `update:fnox` - refresh the fnox cache and generated secret artifacts
-7. `update:pi` - update Pi settings, tools, and extensions
-8. `reload:hammerspoon` - reload Hammerspoon
+1. `mise self-update --yes`, then `mise plugins update --yes`
+2. `mise bootstrap --only <part>` once per part, so one failing part can't block
+   the rest: dotfiles; packages and files (`--update --upgrade`); tools
+   (`--upgrade`); macOS defaults and LaunchAgents
+3. `update:nvim` - Neovim plugins and Treesitter parsers
+4. `update:fnox` - secret cache and generated artifacts (skipped if `op whoami` fails)
+5. `update:ai` - Pi, rtm, Ultimate.app, and Rex integration
+6. `reload:hammerspoon`
 
-Native app and daemon builds now live in
-[megalithic/swifties](https://github.com/megalithic/swifties); `update:system`
-does not build them or configure Helium.
+First-install one-offs belong to mise's built-in `bootstrap` task: guarded
+`setup:secrets`, `setup:system`, `setup:ai`, and the host's optional `setup:host`.
+Without a terminal, missing interactive setup is skipped with instructions.
+AI tools and agents live together in `config/mise/conf.d/ai/mise.toml`;
+`mise/scripts/ai status` checks their health without changing anything.
+Local models are opt-in: `mise run setup:ai -- --models` (~66 GB).
+
+Native app and daemon builds live in
+[megalithic/swifties](https://github.com/megalithic/swifties); bootstrap does not
+build them. Helium's tool postinstall configures its profile.
 
 Existing real files and conflicting targets are preserved by refusal. Inspect and
 reconcile conflicts before retrying; do not use force to bypass them.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Idempotent pi maintenance task for mise-managed dotfiles.
-# Run via `mise run update:pi`; preview with `mise run update:pi -- --dry-run`.
+# Run via `mise run update:ai`; preview Pi alone with `mise/scripts/update-pi --dry-run`.
 set -euo pipefail
 
 usage() {
@@ -183,7 +183,7 @@ cleanup_extension_deps() {
 }
 
 if [ "$dry_run" = 1 ]; then
-  say "update:pi dry run"
+  say "Pi update dry run"
   say "[would ensure dir] $agent"
   say "[would ensure dir] $agent/bin"
   report_helper_bin plannotator "80c18e2b3e95796e85902b4e3ec92d8f7bf49df8ebfcbd12195c784fa522fdda"
@@ -212,4 +212,4 @@ run_step "Pin Pi types" pin_pi_types
 run_step "Check Pi self-update" "$pi_bin" update
 run_step "Update extension packages" "$pi_bin" update --extensions
 
-echo "update:pi done."
+echo "Pi update done."

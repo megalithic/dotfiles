@@ -53,7 +53,7 @@ def main():
         "MISE_ENV={host}\n"
         "HOME=/fake/home/{host}\n"
         "MISE_CONFIG_DIR=/fake/home/{host}/.dotfiles/config/mise\n"
-        "ARGV=--verbose bootstrap dotfiles apply --yes \n"
+        "ARGV=bootstrap dotfiles apply --yes \n"
     )
     for host in ("megabookpro", "workbookpro"):
         result = execute(run, host)

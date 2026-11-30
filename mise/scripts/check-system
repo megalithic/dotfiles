@@ -33,6 +33,29 @@ if [ "${BOOTSTRAP_SKIP_TOOL_CHECK:-0}" != 1 ]; then
   check "no missing mise tools" sh -c 'test -z "$(mise ls --missing 2>/dev/null)"'
 fi
 
+dotfiles="${DOTFILES_DIR:-$HOME/.dotfiles}"
+# Status is read-only; hide mise's GitHub warnings, not the failing rows.
+if bootstrap_status=$(MISE_ENV="${MISE_ENV:-$(hostname -s)}" MISE_CONFIG_DIR="$dotfiles/config/mise" MISE_COLOR=0 mise bootstrap status 2>/dev/null); then
+  if ! printf '%s\n' "$bootstrap_status" | awk -F '  +' '
+    NF >= 3 {
+      state = $NF
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", state)
+      if (state !~ /^(installed|installed \(auto-updates\)|set|applied|loaded|satisfied|ok)$/) {
+        print " [!!] " $0
+        failed = 1
+      }
+    }
+    END { exit failed }
+  '; then
+    fail=1
+  fi
+else
+  printf ' [!!] mise bootstrap status failed\n'
+  fail=1
+fi
+if ! "$dotfiles/mise/scripts/ai" status 2>/dev/null; then
+  fail=1
+fi
 "$(dirname "$0")/check-tcc" "$@" || fail=1
 
 if [ "$fail" = 1 ]; then

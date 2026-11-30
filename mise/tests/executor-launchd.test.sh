@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# executor-launchd: refuses to start without keys, hands the keys to
+# executor-launchd: skips cleanly without keys, hands the keys to
 # `executor serve`, and backs up the data directory on a version change
 # (keeping two backups). mise and executor are stubs.
 set -euo pipefail
@@ -55,8 +55,10 @@ export VERSION=2.0.0-beta.1
 install_version "$VERSION"
 
 run
-[ "$status" -ne 0 ] || fail "starts without keys"
-[[ "$output" == *"run mise run setup:executor"* ]] || fail "missing-key message"
+[ "$status" -eq 0 ] || fail "missing keys should stop restart-on-failure"
+[[ "$output" == *"skipped: missing"*"run mise run setup:ai in a terminal"* ]] || fail "missing-key message"
+[ ! -e "$test_root/calls" ] || fail "starts without keys"
+[ ! -d "$data" ] || fail "writes data without keys"
 
 mkdir -p "$XDG_CONFIG_HOME/executor"
 printf 'api-key-0123456789abcdef0123456789abcdef\n' >"$XDG_CONFIG_HOME/executor/api_key"

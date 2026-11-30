@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# One entrypoint for AI apps, their credentials, and read-only health checks.
+set -euo pipefail
+
+dotfiles="${DOTFILES_DIR:-$HOME/.dotfiles}"
+scripts="$dotfiles/mise/scripts"
+rex="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+
+terminal() {
+  if [[ -t 0 ]]; then
+    "$@"
+  else
+    echo "$(basename "$1") skipped: needs a terminal (run mise run setup:ai)"
+  fi
+}
+
+update_rtm() {
+  # A branch install never updates itself: compare cargo's recorded commit.
+  local tool record installed latest
+  tool="cargo:https://github.com/megalithic/rtm"
+  record="$(mise where "$tool" 2>/dev/null)/.crates.toml"
+  installed="$(sed -n 's/.*#\([0-9a-f]\{40\}\).*/\1/p' "$record" 2>/dev/null | head -1)" || installed=""
+  latest="$(git ls-remote https://github.com/megalithic/rtm refs/heads/main | cut -f1)" || return
+  if [[ -z "$latest" ]]; then
+    echo "rtm: could not read github's main; skipped" >&2
+  elif [[ "$installed" == "$latest" ]]; then
+    echo "rtm: up to date (${latest:0:7})"
+  else
+    echo "rtm: ${installed:-none} -> $latest"
+    mise install --force "$tool" || return
+  fi
+}
+
+status() {
+  local failed=0
+  check() {
+    local label="$1"
+    shift
+    if "$@" >/dev/null 2>&1; then
+      printf '%-10s ok\n' "$label"
+    else
+      printf '%-10s FAIL\n' "$label"
+      failed=1
+    fi
+  }
+  claude_logged_in() {
+    claude auth status | jq -e '.loggedIn == true' >/dev/null
+  }
+  check gh mise exec github-cli -- gh auth status
+  check op op whoami
+  check claude claude_logged_in
+  check codex codex login status
+  check executor curl --silent --fail --connect-timeout 1 --max-time 3 http://127.0.0.1:4312
+  check llama curl --silent --fail --connect-timeout 1 --max-time 3 http://127.0.0.1:18080/health
+  check hub curl --silent --fail --connect-timeout 1 --max-time 3 http://127.0.0.1:4749
+  check rex test -x "$rex"
+  return "$failed"
+}
+
+case "${1:-}" in
+  setup)
+    [[ $# == 1 || ($# == 2 && "$2" == --models) ]] || {
+      echo "usage: ai setup [--models]" >&2
+      exit 2
+    }
+    clone="${ULTIMATE_CLONE:-$HOME/code/oss/ultimate}"
+    if [[ ! -d "$clone/.git" || ! -d "$clone/node_modules" || ! -e "$HOME/.local/share/aube/bin/ultimate" ]]; then
+      terminal "$scripts/setup-ultimate"
+    fi
+    "$scripts/render-ultimate-settings" || true
+    # Skips itself when the installed app matches its sources. Without a signing
+    # identity it fails; carry on with the independent steps and report it.
+    failed=0
+    "$scripts/setup-ultimate-app" || {
+      echo "ultimate-app: not built; rerun $scripts/setup-ultimate-app once a Developer ID identity is in the keychain" >&2
+      failed=1
+    }
+    key_dir="${XDG_CONFIG_HOME:-$HOME/.config}/executor"
+    if [[ ! -s "$key_dir/api_key" || ! -s "$key_dir/encryption_key" ]]; then
+      terminal "$scripts/setup-executor"
+    else
+      echo "executor: key files already present (refresh manually: $scripts/setup-executor)"
+    fi
+    if [[ ! -x "$rex" ]] || ! REXD_REX="$rex" rexd status >/dev/null 2>&1; then
+      terminal "$scripts/setup-rex"
+    fi
+    if [[ "${2:-}" == --models ]]; then
+      "$dotfiles/bin/llm-pull" all
+      launchctl kickstart -k "gui/$(id -u)/dev.mise.com.megadots.llama-cpp"
+    fi
+    exit "$failed"
+    ;;
+  update)
+    [[ $# == 1 ]] || exit 2
+    # Keep independent AI updates going too; report failure to up.
+    failed=0
+    "$scripts/update-pi" || failed=1
+    # Needs Tailscale up; it leaves the current file alone when it can't render.
+    "$scripts/render-ultimate-settings" || failed=1
+    update_rtm || failed=1
+    "$scripts/setup-ultimate-app" || failed=1
+    # Safe to repeat; rexd upgrades need its daemon reconnected.
+    "$scripts/setup-rex" || failed=1
+    exit "$failed"
+    ;;
+  status)
+    [[ $# == 1 ]] || exit 2
+    status
+    ;;
+  *)
+    echo "usage: ai setup [--models] | update | status" >&2
+    exit 2
+    ;;
+esac

@@ -10,7 +10,7 @@ brew "nikitabobko/tap/brew-install-path"
 brew "leandrocp/lumis/lumis"
 brew "felixkratz/formulae/sketchybar", restart_service: :always
 # Rex plugin manager. postinstall runs after bundle installs or upgrades it, not
-# after a plain `brew upgrade`: run `mise run setup:rex` by hand then. setup-rex
+# after a plain `brew upgrade`: run `mise run update:ai` by hand then. setup-rex
 # skips while Rex Beta (mise tool http:rex-beta) is missing, so bundle doesn't fail.
 brew "tornikegomareli/tap/rexd", postinstall: "\"${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-rex\""
 

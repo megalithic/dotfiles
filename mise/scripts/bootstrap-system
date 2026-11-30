@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Cheap readiness checks keep first-install integration out of recurring up.
+set -euo pipefail
+scripts="${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts"
+terminal_task() {
+  if [[ -t 0 ]]; then
+    mise run "$1"
+  else
+    echo "$1 skipped: needs a terminal"
+  fi
+}
+
+# Same designated-requirement check as setup-kanata's stable signature guard,
+# plus a run: a correctly signed copy can still fail to load (an old Nix build
+# linked against /nix/store did).
+requirement="$(codesign -d -r- /usr/local/bin/kanata 2>&1 || true)"
+if [[ "$requirement" != *'identifier "org.megadots.kanata"'* || "$requirement" != *'certificate leaf ='* ]] ||
+  ! /usr/local/bin/kanata --version >/dev/null 2>&1; then
+  terminal_task setup:kanata
+fi
+if ! git config --global --get-regexp '^hook\.hk-.*\.command$' >/dev/null 2>&1; then
+  terminal_task setup:hk
+fi
+
+# Native messaging isn't installed by the avwatchd tool's binary postinstall.
+host="$HOME/Library/Application Support/net.imput.helium/NativeMessagingHosts/io.swifties.avwatch.json"
+if [[ ! -f "$host" ]] || [[ "$(plutil -extract path raw -o - "$host" 2>/dev/null || true)" != "$HOME/.local/bin/avwatchd" ]]; then
+  if [[ -t 0 ]]; then
+    "$scripts/setup-avwatchd"
+  else
+    echo "avwatchd skipped: needs a terminal (run mise run setup:system)"
+  fi
+fi
+
+# Like setup-notes-sync's configure guard, ask the running local daemon.
+if folders="$(syncthing cli config folders list </dev/null 2>/dev/null)"; then
+  if ! grep -qx notes <<<"$folders"; then
+    terminal_task setup:notes-sync
+  fi
+else
+  echo "follow-up: mise run setup:notes-sync (requires Syncthing running on both peers)"
+fi
+if [[ "$(defaults read com.sw33tlie.macshot.macshot uploadProvider 2>/dev/null || true)" != s3 ]] || ! defaults read com.sw33tlie.macshot.macshot s3SecretAccessKey >/dev/null 2>&1; then
+  terminal_task setup:macshot
+fi
