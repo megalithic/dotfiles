@@ -15,9 +15,9 @@
       "anthropic/claude-opus-5-5": {
         "reserveTokens": 800000
       },
-      "llamacpp/qwen3.8-27b": {
-        "reserveTokens": 32768,
-        "keepRecentTokens": 16384
+      "llamacpp/inkling2-mini": {
+        "reserveTokens": 16384,
+        "keepRecentTokens": 12000
       },
       "llamacpp/flint-40b": {
         "reserveTokens": 32768,
@@ -41,7 +41,6 @@
   "steeringMode": "all",
   "followUpMode": "all",
   "treeFilterMode": "no-tools",
-  "showCacheMissNotices": true,
   "defaultProjectTrust": "always",
   "fullscreenScrollbar": "always",
   "tuiMode": "fullscreen",
@@ -97,7 +96,7 @@
   },
   "shellCommandPrefix": "export GIT_MERGE_AUTOEDIT=no\nGIT_EDITOR=true\nexport GIT_SEQUENCE_EDITOR=true\nexport GIT_TERMINAL_PROMPT=0\nexport PI_TMUX_IMAGES=1\nexport PI_BRIDGE_LEGACY_SOCKET=1\nexport PI_TYPESAFE_ENABLED=1\nexport LAT_LLM_BASE_URL=https://api.synthetic.new/openai/v1\nexport LAT_LLM_MODEL=hf:nomic-ai/nomic-embed-text-v1.5\nexport LAT_LLM_DIMENSIONS=768",
   "theme": "dark",
-  "lastChangelogVersion": "1.5.2",
+  "lastChangelogVersion": "1.6.1",
   "extensionChangelogVersions": {
     "{\"source\":\"~/code/oss/pi-extensions/packages/artifacts\",\"scope\":\"user\"}": "1.5.3",
     "{\"source\":\"~/code/oss/pi-extensions/packages/ast-grep\",\"scope\":\"user\"}": "0.2.1",
@@ -106,13 +105,19 @@
     "{\"source\":\"~/code/oss/pi-extensions/packages/session-name\",\"scope\":\"user\"}": "0.1.11",
     "{\"source\":\"~/code/oss/pi-extensions/packages/pin-last-prompt\",\"scope\":\"user\"}": "0.1.2",
     "{\"source\":\"~/code/oss/pi-extensions/packages/compact-tools\",\"scope\":\"user\"}": "0.1.1",
-    "{\"source\":\"npm:@sting8k/pi-vcc\",\"scope\":\"user\"}": "0.11.2",
+    "{\"source\":\"npm:@sting8k/pi-vcc\",\"scope\":\"user\"}": "0.12.1",
     "{\"source\":\"npm:pi-interactive-shell\",\"scope\":\"user\"}": "0.18.0",
     "{\"source\":\"npm:pi-provider-opencode-console\",\"scope\":\"user\"}": "2.1.2",
     "{\"source\":\"npm:pi-rtk-optimizer\",\"scope\":\"user\"}": "0.9.0",
-    "{\"source\":\"npm:pi-warden\",\"scope\":\"user\"}": "2.8.0",
-    "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.47.0",
+    "{\"source\":\"npm:pi-warden\",\"scope\":\"user\"}": "2.18.2",
+    "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0",
     "{\"source\":\"git:github.com/aliou/nvim-pi\",\"scope\":\"user\"}": "0.7.0",
     "{\"source\":\"git:github.com/christomitov/pi-elixir@fix/host-packages-peer-deps\",\"scope\":\"user\"}": "0.8.5"
+  },
+  "notices": {
+    "cacheMisses": true,
+    "cacheWarming": true,
+    "compactionCosts": true,
+    "reasoningDrops": true
   }
 }
