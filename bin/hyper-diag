@@ -52,9 +52,9 @@ EOF
     echo "no hs2 at $bin (run: mise install --force http:hammerspoon2@0.0.15)"
   else
     # hs.ipc stays off (config/hammerspoon2/AGENTS.md), so hs2 normally fails.
-    if out=$(echo 'JSON.stringify({ ...globalThis.hyper.diag(), now: Date.now() })' |
+    if diag=$(echo 'JSON.stringify({ ...globalThis.hyper.diag(), now: Date.now() })' |
       timeout 5 "$bin/hs2" --no-prompt 2>&1); then
-      echo "$out"
+      echo "$diag"
     else
       echo "hs.ipc disabled: SMAppService.status blocks HS2's main thread on 0.0.15"
     fi
