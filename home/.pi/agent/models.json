@@ -10,21 +10,12 @@
       },
       "models": [
         {
-          "id": "qwen3.8-27b",
-          "name": "Qwen3.8 27B (local)",
+          "id": "inkling2-mini",
+          "name": "Inkling 2 Mini (local)",
           "reasoning": true,
           "input": ["text", "image"],
-          "contextWindow": 131072,
-          "maxTokens": 32768,
-          "thinkingLevelMap": { "minimal": null },
-          "compat": {
-            "thinkingFormat": "chat-template",
-            "chatTemplateKwargs": {
-              "enable_thinking": { "$var": "thinking.enabled" },
-              "reasoning_effort": { "$var": "thinking.effort", "omitWhenOff": true },
-              "preserve_thinking": true
-            }
-          }
+          "contextWindow": 65536,
+          "maxTokens": 16384
         },
         {
           "id": "flint-40b",

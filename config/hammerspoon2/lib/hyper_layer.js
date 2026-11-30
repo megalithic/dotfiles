@@ -126,20 +126,21 @@ function startLayer(hs, { trigger, bindings, chords: chordNames = [], ...callbac
   // The last event the tap saw, for bin/hyper-diag: a stale one during a
   // lockup means the tap gets no events. Kept to one assignment, since the
   // callback runs on every key.
-  const last = { at: 0, type: null, keyCode: null };
+  const last = { at: 0, code: null, keyCode: null };
 
   // emit (true) passes the event on, consume (false) drops it.
   const tap = hs.eventtap.addWatcher([keyDown, keyUp], (event) => {
     last.at = Date.now();
-    last.type = event.type;
+    last.code = event.code;
     last.keyCode = event.keyCode;
 
-    return layer.handle(typeName[event.type], event.keyCode) ? hs.eventtap.emit : hs.eventtap.consume;
+    return layer.handle(typeName[event.code], event.keyCode) ? hs.eventtap.emit : hs.eventtap.consume;
   });
 
   tap.start();
 
-  // What bin/hyper-diag reads over hs2. tap.isEnabled() only says start() ran;
+  // What bin/hyper-diag reads over hs2 (only when hs.ipc runs; off for now,
+  // see AGENTS.md). tap.isEnabled() only says start() ran;
   // HS2 re-enables a tap macOS disabled by itself, logging "was disabled by
   // system", and can't report the OS-level state (the diag reads that).
   const diag = () => ({ tapStarted: tap.isEnabled(), lastEvent: { ...last }, ...layer.state() });

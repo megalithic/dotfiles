@@ -3,7 +3,7 @@
 #
 # Each model gets its own directory under the router's --models-dir, named
 # after its Pi model ID (the weights plus an mmproj for image input). MTP draft
-# files go under ../drafts/<id>/, outside the scanned directory, because the
+# files (MTP or DSpark) go under ../drafts/<id>/, outside the scanned directory, because the
 # router treats every directory there as one model; tools/llama-cpp/models.ini
 # points each preset's model-draft at them. Re-running skips finished files.
 set -euo pipefail
@@ -13,7 +13,7 @@ usage() {
 Usage: llm-pull [--dry-run] <id>... | all
 
 Models (IDs match tools/llama-cpp/models.ini and ~/.pi/agent/models.json):
-  qwen3.8-27b   unsloth/Qwen3.8-27B-GGUF          UD-Q5_K_XL + mmproj + MTP draft  (~23 GB)
+  inkling2-mini unsloth/Inkling-2-Mini-GGUF       UD-Q4_K_XL + mmproj + DSpark draft (~19 GB)
   gemma4-26b    unsloth/gemma-4-26B-A4B-it-GGUF   UD-Q4_K_XL + mmproj + MTP draft  (~17 GB)
   flint-40b     unsloth/flint-GGUF                UD-Q4_K_XL                       (~23 GB)
   nomic-embed   nomic-ai/nomic-embed-text-v1.5-GGUF  Q8_0 embeddings               (~0.1 GB)
@@ -25,7 +25,7 @@ EOF
 
 # id | repo | model files (space-separated) | MTP draft file ("" = none)
 MODELS=(
-  "qwen3.8-27b|unsloth/Qwen3.8-27B-GGUF|Qwen3.8-27B-UD-Q5_K_XL.gguf mmproj-F16.gguf|MTP/mtp-Qwen3.8-27B-Q4_0.gguf"
+  "inkling2-mini|unsloth/Inkling-2-Mini-GGUF|Inkling-2-Mini-UD-Q4_K_XL.gguf mmproj-F16.gguf|dspark-Inkling-2-Mini-Q8_0.gguf"
   "gemma4-26b|unsloth/gemma-4-26B-A4B-it-GGUF|gemma-4-26B-A4B-it-UD-Q4_K_XL.gguf mmproj-F16.gguf|mtp-gemma-4-26B-A4B-it.gguf"
   "flint-40b|unsloth/flint-GGUF|flint-UD-Q4_K_XL.gguf|"
   "nomic-embed|nomic-ai/nomic-embed-text-v1.5-GGUF|nomic-embed-text-v1.5.Q8_0.gguf|"

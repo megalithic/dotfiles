@@ -15,6 +15,7 @@ PHASES = [
     "bootstrap --only packages,files --update --upgrade --yes",
     "bootstrap --only tools --upgrade --yes",
     "bootstrap --only macos-defaults,macos-launchd-agents --yes",
+    "launchd-revive",
     "run update:nvim",
     "run update:fnox",
     "run update:ai",
@@ -43,6 +44,14 @@ printf '%s|%s|%s\\n' "$*" "$MISE_ENV" "$MISE_CONFIG_DIR" >> "$CALLS"
             path = bin_dir / name
             path.write_text(content)
             path.chmod(0o755)
+        scripts = root / "mise/scripts"
+        scripts.mkdir(parents=True)
+        revive = scripts / "launchd-revive"
+        revive.write_text('''#!/bin/bash
+printf 'launchd-revive|%s|%s\\n' "$MISE_ENV" "$MISE_CONFIG_DIR" >> "$CALLS"
+[ "${FAIL_PHASE:-}" != launchd-revive ]
+''')
+        revive.chmod(0o755)
         env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}",
                    DOTFILES_DIR=str(root), MISE_ENV="workbookpro", CALLS=str(calls))
 
@@ -70,6 +79,12 @@ printf '%s|%s|%s\\n' "$*" "$MISE_ENV" "$MISE_CONFIG_DIR" >> "$CALLS"
         assert "WARNING:" in result.stderr
         assert "packages               FAIL" in result.stdout, result.stdout
         assert "system                 pass" in result.stdout
+        assert "reload:hammerspoon     pass" in result.stdout
+
+        result, commands = run(FAIL_PHASE="launchd-revive")
+        assert result.returncode == 1
+        assert commands == PHASES, commands
+        assert f"{'launchd-revive':22} FAIL" in result.stdout
         assert "reload:hammerspoon     pass" in result.stdout
 
         result, commands = run(OP_FAIL="1", FAIL_PHASE="run update:nvim")

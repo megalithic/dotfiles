@@ -18,14 +18,16 @@ Items record the calling conversation. For a side chat, the server reads the reg
 - `done {id}` completes the stored item.
 - `open {id}` and `reveal {id}` open an artifact or reveal it in Finder, using macOS `open` and `open -R` through `execFile`, never a shell. Only the stored path is accepted; a leading `~` expands to the user's home directory.
 
-All four are user-only actions. The pane renders Markdown with `MessageResponse`, including highlighted, copyable code blocks; links open in a new tab, artifacts offer Open, Reveal in Finder and Copy path, and every item has Done. Failures stay visible in the pane.
+All four are user-only actions. The pane renders Markdown with `MessageResponse`, including highlighted, copyable code blocks; links open in a new tab, artifacts offer Open, Reveal in Finder and Copy path, and every item has Done. A `.md` or `.markdown` artifact also offers **Open in Reader** while the `reader` extension is loaded: it calls `reader/grant {path}` (the Reader then allows exactly that file, and its siblings outside home and temp folders), switches to the item's conversation so the file's thread branches from it, and emits `reader:open` with the granted real path. The Reader knows no Inbox ids. Failures stay visible in the pane.
 
 ## Document and Inbox point
 
-`inbox-items.items` is exported on the root conversation (`ROOT_CONVERSATION_ID`), with `{next, items}`. Each item stores `{id, kind, title, text, url?, path?, conversation, key?, at, done?}`; timestamps are epoch milliseconds. It uses `history: 'latest'`, `fork: 'initial'`, and retains all open items plus the 50 newest completions.
+`inbox-items.items` is exported on the root conversation (`ROOT_CONVERSATION_ID`), with `{next, items}`. Each item stores `{id, kind, title, text, url?, path?, conversation, call?, key?, at, done?}`; `call` is the `inbox` tool call that added it (not for side chats or HTTP adds), so Reader's Documents list can reveal that entry; timestamps are epoch milliseconds. It uses `history: 'latest'`, `fork: 'initial'`, and retains all open items plus the 50 newest completions.
 
 The browser reads that root document and provides open items to `inbox.items` with keys `inbox-items:<id>`, the kind as tag, the first text line as gist and the whole text as `text`, which the Inbox's follow-up side chat (side-chat's "Ask #id about this…") is told about. The Inbox supplies the title and Open in branch link; completing an item removes it from the provided list.
 
 ## Reload
 
 After a change lands, compare this extension's `server.loadedAt` in `ultimate.extensions()` with the commit time; restart the host only if it did not reload.
+
+Open `.md`/`.markdown` artifacts are also provided to Reader's `reader.documents` point (`{key, path, title, description, conversation, call?, at}`, the first text line as description), so they appear in its Documents list while they are open.

@@ -89,7 +89,8 @@ export default function inboxItems(host: Host) {
           }
           const result = await api.commit(async (tx) => {
             const state = await tx.doc(Items, ROOT_CONVERSATION_ID);
-            if (args.action === 'add') return add(state, args, conversation, Date.now());
+            if (args.action === 'add')
+              return add(state, args, conversation, Date.now(), conversation === api.conversationId ? api.callId : undefined);
             if (args.action === 'done') return done(state, args.id, Date.now());
             return state.items.filter((item) => item.done === undefined).map((item) => ({ ...item }));
           }, ctx);

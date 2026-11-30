@@ -311,19 +311,19 @@ zig = "0.16.0"
 zoxide = "latest"
 
 [tools.aeroplay]
-version = "0.17.0"
+version = "0.18.0"
 os = ["macos"]
 asset_pattern = "aeroplay-{{ version }}-macos26-arm64.zip"
 bin_path = "AeroPlay.app/Contents/MacOS"
 
 [tools.miccheckd]
-version = "0.17.0"
+version = "0.18.0"
 os = ["macos"]
 asset_pattern = "miccheckd-{{ version }}-macos26-arm64.zip"
 bin_path = "MicCheck.app/Contents/MacOS"
 
 [tools.notiwatchd]
-version = "0.17.0"
+version = "0.18.0"
 os = ["macos"]
 asset_pattern = "notiwatchd-{{ version }}-macos26-arm64.zip"
 postinstall = '''
@@ -334,7 +334,7 @@ mv -f "$HOME/.local/bin/.notiwatchd.tmp" "$HOME/.local/bin/notiwatchd"
 '''
 
 [tools.pidewaved]
-version = "0.17.0"
+version = "0.18.0"
 os = ["macos"]
 asset_pattern = "pidewaved-{{ version }}-macos26-arm64.zip"
 postinstall = '''
@@ -345,7 +345,7 @@ mv -f "$HOME/.local/bin/.pidewaved.tmp" "$HOME/.local/bin/pidewaved"
 '''
 
 [tools.avwatchd]
-version = "0.17.0"
+version = "0.18.0"
 os = ["macos"]
 asset_pattern = "avwatchd-{{ version }}-macos26-arm64.zip"
 postinstall = '''
@@ -364,7 +364,7 @@ rm -rf "$web.old"
 # Shade: notes panel (io.swifties.shade). Its CLI resolves through the mise shim;
 # never install a copy into ~/.local/bin, which held the retired old shade.
 [tools.shade]
-version = "0.17.0"
+version = "0.18.0"
 os = ["macos"]
 asset_pattern = "shade-{{ version }}-macos26-arm64.zip"
 bin_path = "Shade.app/Contents/MacOS"
@@ -374,7 +374,7 @@ postinstall = 'mkdir -p "$HOME/.local/state/shade" && chmod 700 "$HOME/.local/st
 
 # Sup: key-hint panel daemon (io.swifties.sup); HS2's hyper layer drives it.
 [tools.sup]
-version = "0.17.0"
+version = "0.18.0"
 os = ["macos"]
 asset_pattern = "sup-{{ version }}-macos26-arm64.zip"
 bin_path = "Sup.app/Contents/MacOS"
@@ -410,17 +410,26 @@ os = ["macos"]
 strip_components = 0
 platforms.macos-arm64.url = "https://github.com/not-in-stock/kanata-bar/releases/download/v{{version}}/kanata-bar.app.zip"
 
-# Hammerspoon 2 (cmsj/Hammerspoon2, JavaScript, experimental), beside v1.
-# 0.0.15 is the last build for macOS 26: 0.0.16 through 1.0.0-beta.4 declare
-# LSMinimumSystemVersion 27.0, so stay here until both Macs run 27. Runs in place
-# from the install dir via the com.megadots.hammerspoon2 agent; Sparkle checks
-# are off so this pin owns the version. A bump also updates the agent path.
+# Hammerspoon 2 (Hammerspoon/Hammerspoon2, JavaScript, experimental), beside v1.
+# Needs macOS 27. postinstall copies the app to /Applications/Hammerspoon 2.app
+# (beside v1), a path that survives bumps, so the com.megadots.hammerspoon2
+# agent and its Accessibility grant stay put; Sparkle checks are off so this pin
+# owns the version. To reinstall the same pin:
+# `mise install --force http:hammerspoon2@1.0.0-beta.5`.
 [tools."http:hammerspoon2"]
-version = "0.0.15"
-checksum = "sha256:b55447ea332c51abf40689ff65b7c3d65df8d2c4872dfcc291f8e0793c7dbc70"
+version = "1.0.0-beta.5"
+checksum = "sha256:b5e008ad0a26b9ca634e685a362ab383d36a9b17320d7bdf4ade7b1523870854"
 os = ["macos"]
 strip_components = 0
-platforms.macos-arm64.url = "https://github.com/cmsj/Hammerspoon2/releases/download/{{version}}/Hammerspoon-2-{{version}}.zip"
+platforms.macos-arm64.url = "https://github.com/Hammerspoon/Hammerspoon2/releases/download/{{version}}/Hammerspoon-2-{{version}}.zip"
+postinstall = '''
+set -eu
+app="/Applications/Hammerspoon 2.app"
+rm -rf "$app.tmp"
+ditto "$MISE_TOOL_INSTALL_PATH/Hammerspoon 2.app" "$app.tmp"
+rm -rf "$app"
+mv "$app.tmp" "$app"
+'''
 
 [bootstrap.brew]
 adopt = true
@@ -782,7 +791,7 @@ stderr_path = "~/.cache/pidewaved-stderr.log"
 
 # miccheck: compiled menubar push-to-talk/push-to-mute app.
 [bootstrap.macos.launchd.agents."io.swifties.miccheck"]
-program = "~/.local/share/mise/installs/miccheckd/0.17.0/MicCheck.app/Contents/MacOS/miccheckd"
+program = "~/.local/share/mise/installs/miccheckd/0.18.0/MicCheck.app/Contents/MacOS/miccheckd"
 run_at_load = true
 keep_alive = true
 stdout_path = "~/.cache/miccheck-stdout.log"
@@ -790,7 +799,7 @@ stderr_path = "~/.cache/miccheck-stderr.log"
 
 # AeroPlay: route one app's audio only to a selected AirPlay or CoreAudio output.
 [bootstrap.macos.launchd.agents."io.swifties.aeroplay"]
-program = "~/.local/share/mise/installs/aeroplay/0.17.0/AeroPlay.app/Contents/MacOS/aeroplayd"
+program = "~/.local/share/mise/installs/aeroplay/0.18.0/AeroPlay.app/Contents/MacOS/aeroplayd"
 run_at_load = true
 keep_alive = false
 stdout_path = "~/.cache/aeroplayd-stdout.log"
@@ -800,7 +809,7 @@ stderr_path = "~/.cache/aeroplayd-stderr.log"
 # (so only a failure restarts it) and 78 on a bad ~/.config/shade/config.json
 # (the throttle keeps that from spinning). Logs `shade: vimrc <path>` at start.
 [bootstrap.macos.launchd.agents."io.swifties.shade"]
-program = "~/.local/share/mise/installs/shade/0.17.0/Shade.app/Contents/MacOS/shade"
+program = "~/.local/share/mise/installs/shade/0.18.0/Shade.app/Contents/MacOS/shade"
 run_at_load = true
 keep_alive_on_failure = true
 throttle_interval = 10
@@ -809,7 +818,7 @@ stderr_path = "~/.local/state/shade/shade.log"
 
 # Sup daemon: socket ~/.local/state/sup/sock; a second daemon exits 1.
 [bootstrap.macos.launchd.agents."io.swifties.sup"]
-program = "~/.local/share/mise/installs/sup/0.17.0/Sup.app/Contents/MacOS/sup"
+program = "~/.local/share/mise/installs/sup/0.18.0/Sup.app/Contents/MacOS/sup"
 args = ["daemon"]
 run_at_load = true
 keep_alive = true
@@ -820,9 +829,11 @@ stderr_path = "~/.cache/sup-stderr.log"
 # Hammerspoon 2, beside v1 (config/hammerspoon2). Restarted only after a crash,
 # so quitting it from its menu keeps it quit. lib/seams.js calls the shade and
 # sup mise shims by absolute path, not through PATH.
-# Needs a one-time Accessibility grant.
+# Needs a one-time Accessibility grant. This agent is HS2's only launcher: keep
+# the app's own Settings → Launch at login off and Hammerspoon 2 out of System
+# Settings → Open at Login, or a second copy starts beside it.
 [bootstrap.macos.launchd.agents."com.megadots.hammerspoon2"]
-program = "~/.local/share/mise/installs/http-hammerspoon2/0.0.15/Hammerspoon 2.app/Contents/MacOS/Hammerspoon 2"
+program = "/Applications/Hammerspoon 2.app/Contents/MacOS/Hammerspoon 2"
 environment = { PATH = "{{ env.HOME }}/.local/bin:{{ env.HOME }}/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" }
 run_at_load = true
 keep_alive_on_failure = true

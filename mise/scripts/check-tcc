@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# List the macOS privacy grants (TCC) still missing for this Mac's mise LaunchAgents,
+# with the System Settings pane for each. Only agents loaded here are checked.
+#
+# Usage: check-tcc [--open]
+#   --open  open each missing grant's pane; without it, print the `open` command.
+#
+# Reading TCC.db needs Full Disk Access for the process running this (a terminal that
+# has it, or sshd). Without it, each app's own log says what it is missing; apps that
+# log nothing about a grant then show as unknown. Never prompts by itself.
+# Exits 1 when a grant is missing.
+set -euo pipefail
+
+open=0
+[[ ${1:-} == --open ]] && open=1
+
+agents="${CHECK_TCC_AGENTS:-$HOME/Library/LaunchAgents}"
+system_db="${CHECK_TCC_SYSTEM_DB:-/Library/Application Support/com.apple.TCC/TCC.db}"
+user_db="${CHECK_TCC_USER_DB:-$HOME/Library/Application Support/com.apple.TCC/TCC.db}"
+pane="x-apple.systempreferences:com.apple.preference.security?Privacy_"
+
+# agent label | grant | TCC service | TCC clients (bundle ids or SQL LIKE path patterns) | log | log line when missing
+checks="com.megadots.voxl|Screen Recording|ScreenCapture|%/bin/voxl|$HOME/Library/Logs/voxl/stderr.log|Screen Recording permission is missing
+com.megadots.voxl|Accessibility|Accessibility|%/bin/voxl||
+io.swifties.notiwatch|Full Disk Access|SystemPolicyAllFiles|$HOME/.local/bin/notiwatchd|$HOME/.cache/notiwatchd-stderr.log|Grant Full Disk Access
+io.swifties.notiwatch|Accessibility|Accessibility|$HOME/.local/bin/notiwatchd|$HOME/.cache/notiwatchd-stderr.log|ax-not-trusted
+io.swifties.miccheck|Input Monitoring|ListenEvent|io.swifties.miccheck|$HOME/.cache/miccheck-stdout.log|input-monitoring not granted
+io.swifties.shade|Accessibility|Accessibility|io.swifties.shade|$HOME/.local/state/shade/shade.log|Accessibility not granted
+io.swifties.sup|Accessibility|Accessibility|io.swifties.sup|$HOME/.cache/sup-stderr.log|no Accessibility access
+io.swifties.aeroplay|System Audio Recording|AudioCapture|io.swifties.aeroplay||
+com.megadots.hammerspoon2|Accessibility|Accessibility|net.tenshu.Hammerspoon-2||"
+
+panes_for() {
+  case $1 in
+    ScreenCapture | AudioCapture) echo ScreenCapture ;;
+    SystemPolicyAllFiles) echo AllFiles ;;
+    *) echo "$1" ;;
+  esac
+}
+
+readable=1
+for db in "$system_db" "$user_db"; do
+  sqlite3 -readonly "$db" 'select 1 from access limit 1' >/dev/null 2>&1 || readable=0
+done
+if [[ $readable == 0 ]]; then
+  echo " [..] TCC.db is not readable here (needs Full Disk Access); reading each app's log instead"
+fi
+
+granted() { # service, clients: an allowed row (auth_value 2) for any client in either database
+  local service="kTCCService$1" clients="$2" where="" client
+  for client in $clients; do
+    where+="${where:+ or }client like '${client//\'/\'\'}'"
+  done
+  for db in "$system_db" "$user_db"; do
+    [[ -n $(sqlite3 -readonly "$db" "select 1 from access where service = '$service' and auth_value = 2 and ($where) limit 1") ]] && return 0
+  done
+  return 1
+}
+
+missing=0
+unknown=0
+opened=" "
+while IFS='|' read -r label grant service clients log line; do
+  [[ -f $agents/dev.mise.$label.plist ]] || continue
+  name="${label##*.}"
+  if [[ $readable == 1 ]]; then
+    granted "$service" "$clients" && continue
+  elif [[ -z $line ]] || ! tail -n 200 "$log" 2>/dev/null | grep -qF "$line"; then
+    # No log line proves nothing: the app may not have needed the grant yet.
+    printf ' [??] %s: %s unknown\n' "$name" "$grant"
+    unknown=1
+    continue
+  fi
+  missing=1
+  url="$pane$(panes_for "$service")"
+  printf ' [!!] %s: %s missing\n' "$name" "$grant"
+  if [[ $open == 0 ]]; then
+    printf '      open "%s"\n' "$url"
+  elif [[ $opened != *" $url "* ]]; then
+    open "$url"
+    opened+="$url "
+  fi
+done <<<"$checks"
+
+if [[ $missing == 0 && $unknown == 0 ]]; then
+  echo " [ok] privacy grants for this Mac's agents"
+elif [[ $missing == 0 ]]; then
+  echo "      (run doctor from a terminal with Full Disk Access to check the unknown ones)"
+elif [[ $open == 0 ]]; then
+  echo "      (mise run doctor --open opens these panes)"
+fi
+exit "$missing"

@@ -1,5 +1,6 @@
-// Minimal stand-in for the parts of HS2 0.0.15's `hs` global this config uses.
-// Event type values are CGEventType's (keyDown 10, keyUp 11).
+// Minimal stand-in for the parts of HS2 1.0.0-beta.5's `hs` global this config
+// uses. Event codes are CGEventType's (keyDown 10, keyUp 11); since beta.5 a
+// tap event carries its type as `code`, not `type`.
 
 const TYPES = { keyDown: 10, keyUp: 11 };
 
@@ -35,7 +36,7 @@ export function mockHs() {
     },
     // Feeds one event through the tap; returns true when it passes on.
     press(type, keyCode) {
-      return hs.tap.callback({ type: TYPES[type], keyCode });
+      return hs.tap.callback({ code: TYPES[type], keyCode });
     },
     // runAsync calls; settle each with its resolve or reject.
     runs: [],

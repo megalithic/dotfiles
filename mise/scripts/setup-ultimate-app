@@ -5,6 +5,8 @@
 # (its designated requirement is bundle id + team, stable across rebuilds) and rebuilt
 # only when its source changes. Its second executable, UltimateMenu (tools/ultimate-app/
 # menu/), is the menu bar count of what waits on you; main.c starts it beside the hub.
+# Run it at the Mac, not over ssh: codesign reaches the Developer ID key only from the
+# logged-in GUI session; over ssh it fails with errSecInternalComponent. Same for bin/signcode.
 set -euo pipefail
 
 dotfiles="${DOTFILES_DIR:-$HOME/.dotfiles}"
@@ -38,9 +40,14 @@ xcrun swiftc -O -swift-version 5 -target arm64-apple-macos26.0 \
   -module-name UltimateMenu -o "$bundle/Contents/MacOS/UltimateMenu" "${menu_sources[@]}"
 printf '%s\n' "$stamp" >"$bundle/Contents/Resources/source.sha256"
 # The nested executable first, under the bundle's identifier, then the bundle itself.
-codesign --force --options runtime --timestamp=none --identifier com.megadots.ultimate.menu \
-  --sign "$identity" "$bundle/Contents/MacOS/UltimateMenu"
-codesign --force --options runtime --timestamp=none --sign "$identity" "$bundle"
+sign() {
+  codesign --force --options runtime --timestamp=none --sign "$identity" "$@" && return
+  [[ -z ${SSH_CONNECTION:-} ]] ||
+    echo "setup-ultimate-app: signing fails over ssh (errSecInternalComponent); run it at the Mac" >&2
+  exit 1
+}
+sign --identifier com.megadots.ultimate.menu "$bundle/Contents/MacOS/UltimateMenu"
+sign "$bundle"
 codesign --verify --strict "$bundle"
 
 mkdir -p "$(dirname "$app")"

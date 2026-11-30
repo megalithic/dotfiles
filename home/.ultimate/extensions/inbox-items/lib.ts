@@ -6,6 +6,7 @@ export type Item = {
   url?: string;
   path?: string;
   conversation: number;
+  call?: string;
   key?: string;
   at: number;
   done?: number;
@@ -27,7 +28,7 @@ function string(value: unknown, name: string): string {
 }
 
 /** Mutate a document overlay; return a detached item that remains usable after the commit. */
-export function add(state: State, value: unknown, conversation: number, at: number): Item {
+export function add(state: State, value: unknown, conversation: number, at: number, call?: string): Item {
   const input = record(value);
   const key = input.key === undefined ? undefined : string(input.key, 'key');
   if (key !== undefined) {
@@ -58,6 +59,7 @@ export function add(state: State, value: unknown, conversation: number, at: numb
     ...(url === undefined ? {} : { url }),
     ...(path === undefined ? {} : { path }),
     ...(key === undefined ? {} : { key }),
+    ...(call === undefined ? {} : { call }),
   };
   state.items.push(item);
   return { ...item };

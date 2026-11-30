@@ -33,6 +33,8 @@ step dotfiles mise bootstrap --only dotfiles --yes
 step packages mise bootstrap --only packages,files --update --upgrade --yes
 step tools mise bootstrap --only tools --upgrade --yes
 step system mise bootstrap --only macos-defaults,macos-launchd-agents --yes
+# Applying unchanged plists does not revive agents that exited EX_CONFIG.
+step launchd-revive "$DOTFILES_DIR/mise/scripts/launchd-revive"
 step update:nvim mise run update:nvim
 if op whoami >/dev/null 2>&1; then
   step update:fnox mise run update:fnox

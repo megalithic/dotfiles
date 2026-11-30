@@ -241,7 +241,7 @@ describe('wired to hs', () => {
     expect(hud.isShowing()).toBe(false);
   });
 
-  // bin/hyper-diag reads this over hs2 during a lockup: a lost key-up shows
+  // bin/hyper-diag reads this over hs2 (when hs.ipc runs) during a lockup: a lost key-up shows
   // as held with hyper up, or a key left in consumed.
   test('diag reports the last event and a key left stuck by a lost key-up', () => {
     const { hs, diag } = wired();
@@ -252,7 +252,7 @@ describe('wired to hs', () => {
     const d = diag();
     expect(d.held).toBe(false);
     expect(d.consumed).toEqual([RETURN]);
-    expect(d.lastEvent).toMatchObject({ type: 11, keyCode: F19 });
+    expect(d.lastEvent).toMatchObject({ code: 11, keyCode: F19 });
     expect(d.lastEvent.at).toBeGreaterThan(0);
   });
 

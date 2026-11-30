@@ -297,6 +297,12 @@ api.mapkey("ye", "Copy src URL of an image", function () {
   });
 });
 
+// -- Readline line start/end: keep macOS's native Ctrl-a/Ctrl-e. Surfingkeys'
+// versions jump to the whole field's start/end and never scroll a long
+// single-line input, so the caret ends up out of view.
+iunmap("<Ctrl-a>");
+iunmap("<Ctrl-e>");
+
 // -- ESC hatch
 imap("<Ctrl-[>", "<Esc>");
 imap("<Ctrl-c>", "<Esc>");

@@ -8,7 +8,7 @@
 
 set -eu
 
-BOOTSTRAP_UPDATED="2026-10-21 (pull watchdog, dangling-link cleanup)"
+BOOTSTRAP_UPDATED="2026-11-28 (ends with mise run up)"
 
 DOTFILES_REPO_URL="${DOTFILES_REPO_URL:-https://github.com/megalithic/dotfiles.git}"
 DOTFILES_DIR="${DOTFILES_DIR:-$HOME/.dotfiles}"
@@ -572,6 +572,17 @@ run_mise_bootstrap() {
 info "Running mise bootstrap..."
 run_mise_bootstrap
 ok "done bootstrapping."
+
+# `mise bootstrap` skips LaunchAgents (above); `up` loads them only after tools and
+# Ultimate.app exist, so launchd never sees a missing program. It repeats some of
+# the bootstrap's work as no-ops. Keep going past a failed step: a new Mac has no
+# Tailscale or 1Password login yet, and later steps (the agents) must still run.
+info "Running mise run up..."
+if mise run --continue-on-error up; then
+  ok "done converging."
+else
+  warn "Some 'mise run up' steps failed (see above); re-run 'mise run up' after fixing them."
+fi
 
 # Kill the sudo keepalive loop before doctor (it runs in the background and
 # the EXIT trap handles normal exits, but explicit cleanup is cleaner).

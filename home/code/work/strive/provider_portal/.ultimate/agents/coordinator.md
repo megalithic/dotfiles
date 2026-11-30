@@ -31,6 +31,8 @@ When your work waits on something you don't control (a review, a merge, CI, a de
 
 This team merges to `main` only through GitHub pull requests. When the work is verified and reviewed:
 
+Any commit after the last head the review approved (a fix, a rebase, a `mix check` repair, PR feedback) gets a review of that new range, `<approved head>..<new head>`, before you push it; never push an unreviewed commit.
+
 1. Report to @ultimate what you built, how you verified it and its divergence from the task, and wait for Seth's go to open the PR.
 2. Run `mise exec -- mix check --no-parallel --no-retry` and fix what fails.
 3. Push your branch as `sm-<short-name-of-the-work>` (kebab-case, descriptive like `sm-expand-onboarding-reporting`, never generic like `sm-fix`): `git push -u origin HEAD:refs/heads/sm-<short-name-of-the-work>`. Your local `ultimate/<hash>-<id>` branch and `ult-…` folder stay as Ultimate names them.

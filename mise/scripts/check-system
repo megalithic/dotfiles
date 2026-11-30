@@ -1,6 +1,7 @@
 #!/bin/sh
 # Post-bootstrap health checks for the mise-managed dotfiles world.
 # Run via `mise run doctor` (bootstrap.sh calls it as the final step).
+# `mise run doctor --open` opens the Settings pane of each missing privacy grant.
 # shellcheck disable=SC2088,SC2016  # ~ in check labels is display text; $ in single quotes is deferred on purpose
 set -u
 
@@ -55,6 +56,7 @@ fi
 if ! "$dotfiles/mise/scripts/ai" status 2>/dev/null; then
   fail=1
 fi
+"$(dirname "$0")/check-tcc" "$@" || fail=1
 
 if [ "$fail" = 1 ]; then
   printf ' some checks failed\n' >&2

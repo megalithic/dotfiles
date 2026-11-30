@@ -1,6 +1,6 @@
 import type { ConversationId } from '@earendil-works/pi-durable'
 import type { JSX } from '@solidjs/web'
-import { CheckIcon, CopyIcon, ExternalLinkIcon, FolderOpenIcon } from '@lucide/solid'
+import { BookOpenIcon, CheckIcon, CopyIcon, ExternalLinkIcon, FolderOpenIcon } from '@lucide/solid'
 import { createMemo, createSignal, Show } from 'solid-js'
 import { Markdown } from '@/components/markdown/markdown.solid.tsx'
 import { Button } from '@/components/ui/button.solid.tsx'
@@ -10,9 +10,12 @@ import {
   definePoint,
   defineWebExtension,
   docRef,
+  events,
   provide,
   ROOT,
+  switchConversation,
   useDocOf,
+  useExtensions,
 } from '@/sdk/solid'
 import { DOCUMENT } from './lib.ts'
 import type { Item, State } from './lib.ts'
@@ -32,6 +35,31 @@ const ItemsDoc = docRef<State>(DOCUMENT)
 const Done = actionRef<{ id: number }, Item>('inbox-items', 'done')
 const Open = actionRef<{ id: number }, { id: number }>('inbox-items', 'open')
 const Reveal = actionRef<{ id: number }, { id: number }>('inbox-items', 'reveal')
+const Grant = actionRef<{ path: string }, { absolute: string }>('reader', 'grant')
+type ReaderDocument = {
+  key: string
+  path: string
+  title: string
+  description?: string
+  conversation?: ConversationId
+  call?: string
+  at: number
+}
+const ReaderDocuments = definePoint<null, ReaderDocument[]>('reader.documents')
+
+const MARKDOWN = /\.(md|markdown)$/i
+
+function useReader() {
+  const extensions = useExtensions()
+  return () =>
+    extensions().some((record) => record.name === 'reader' && record.extension && !record.error)
+}
+
+async function openInReader(item: Item) {
+  const { absolute } = await api.action(Grant, { path: item.path! })
+  if (item.conversation !== undefined) switchConversation(item.conversation as ConversationId)
+  events.emit('reader:open', { path: absolute })
+}
 
 function webLink(value?: string) {
   try {
@@ -46,6 +74,7 @@ function Pane(props: { item: Item }) {
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
   const [copied, setCopied] = createSignal(false)
+  const reader = useReader()
   async function act(work: Promise<unknown>) {
     setBusy(true)
     setError('')
@@ -102,6 +131,18 @@ function Pane(props: { item: Item }) {
               <ExternalLinkIcon class="size-3.5" />
               Open
             </Button>
+            <Show when={reader() && MARKDOWN.test(props.item.path!)}>
+              <Button
+                aria-label={`Open in Reader: ${props.item.title} (#${props.item.id})`}
+                disabled={busy()}
+                onClick={() => act(openInReader(props.item))}
+                size="sm"
+                variant="outline"
+              >
+                <BookOpenIcon class="size-3.5" />
+                Open in Reader
+              </Button>
+            </Show>
             <Button
               aria-label={`Reveal in Finder: ${props.item.title} (#${props.item.id})`}
               disabled={busy()}
@@ -154,6 +195,22 @@ function Pane(props: { item: Item }) {
 
 export default defineWebExtension({
   provides: [
+    provide(ReaderDocuments, () => {
+      const state = useDocOf(() => ROOT, ItemsDoc)
+      return createMemo(() =>
+        (state()?.items ?? [])
+          .filter((item) => item.done === undefined && item.kind === 'artifact' && MARKDOWN.test(item.path ?? ''))
+          .map((item) => ({
+            key: `inbox-items:${item.id}`,
+            path: item.path!,
+            title: item.title,
+            description: item.text.split(/\r?\n/, 1)[0],
+            conversation: item.conversation as ConversationId,
+            ...(item.call === undefined ? {} : { call: item.call }),
+            at: item.at,
+          })),
+      )
+    }),
     provide(InboxItems, () => {
       const state = useDocOf(() => ROOT, ItemsDoc)
       return createMemo(() =>
