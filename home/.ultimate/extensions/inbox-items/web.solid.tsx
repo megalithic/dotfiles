@@ -36,6 +36,16 @@ const Done = actionRef<{ id: number }, Item>('inbox-items', 'done')
 const Open = actionRef<{ id: number }, { id: number }>('inbox-items', 'open')
 const Reveal = actionRef<{ id: number }, { id: number }>('inbox-items', 'reveal')
 const Grant = actionRef<{ path: string }, { absolute: string }>('reader', 'grant')
+type ReaderDocument = {
+  key: string
+  path: string
+  title: string
+  description?: string
+  conversation?: ConversationId
+  call?: string
+  at: number
+}
+const ReaderDocuments = definePoint<null, ReaderDocument[]>('reader.documents')
 
 const MARKDOWN = /\.(md|markdown)$/i
 
@@ -185,6 +195,22 @@ function Pane(props: { item: Item }) {
 
 export default defineWebExtension({
   provides: [
+    provide(ReaderDocuments, () => {
+      const state = useDocOf(() => ROOT, ItemsDoc)
+      return createMemo(() =>
+        (state()?.items ?? [])
+          .filter((item) => item.done === undefined && item.kind === 'artifact' && MARKDOWN.test(item.path ?? ''))
+          .map((item) => ({
+            key: `inbox-items:${item.id}`,
+            path: item.path!,
+            title: item.title,
+            description: item.text.split(/\r?\n/, 1)[0],
+            conversation: item.conversation as ConversationId,
+            ...(item.call === undefined ? {} : { call: item.call }),
+            at: item.at,
+          })),
+      )
+    }),
     provide(InboxItems, () => {
       const state = useDocOf(() => ROOT, ItemsDoc)
       return createMemo(() =>

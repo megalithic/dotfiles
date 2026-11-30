@@ -22,10 +22,12 @@ All four are user-only actions. The pane renders Markdown with `MessageResponse`
 
 ## Document and Inbox point
 
-`inbox-items.items` is exported on the root conversation (`ROOT_CONVERSATION_ID`), with `{next, items}`. Each item stores `{id, kind, title, text, url?, path?, conversation, key?, at, done?}`; timestamps are epoch milliseconds. It uses `history: 'latest'`, `fork: 'initial'`, and retains all open items plus the 50 newest completions.
+`inbox-items.items` is exported on the root conversation (`ROOT_CONVERSATION_ID`), with `{next, items}`. Each item stores `{id, kind, title, text, url?, path?, conversation, call?, key?, at, done?}`; `call` is the `inbox` tool call that added it (not for side chats or HTTP adds), so Reader's Documents list can reveal that entry; timestamps are epoch milliseconds. It uses `history: 'latest'`, `fork: 'initial'`, and retains all open items plus the 50 newest completions.
 
 The browser reads that root document and provides open items to `inbox.items` with keys `inbox-items:<id>`, the kind as tag, the first text line as gist and the whole text as `text`, which the Inbox's follow-up side chat (side-chat's "Ask #id about this…") is told about. The Inbox supplies the title and Open in branch link; completing an item removes it from the provided list.
 
 ## Reload
 
 After a change lands, compare this extension's `server.loadedAt` in `ultimate.extensions()` with the commit time; restart the host only if it did not reload.
+
+Open `.md`/`.markdown` artifacts are also provided to Reader's `reader.documents` point (`{key, path, title, description, conversation, call?, at}`, the first text line as description), so they appear in its Documents list while they are open.
