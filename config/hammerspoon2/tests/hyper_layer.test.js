@@ -137,8 +137,8 @@ describe('hyper layer', () => {
 const ESC = 53;
 
 // Wires the layer the way init.js does.
-function wired() {
-  const hs = mockHs();
+function wired(mock) {
+  const hs = mockHs(mock);
   const seams = createSeams(hs, { log: () => {} });
   const hud = createHud(hs, { rows: [{ key: 'n', label: 'Note' }], seams });
   const { tap, diag } = startHyper(hs, { seams, hud, bindings: [{ key: 'n', action: 'write' }], verb: 'write' });
@@ -243,18 +243,22 @@ describe('wired to hs', () => {
 
   // bin/hyper-diag reads this over hs2 (when hs.ipc runs) during a lockup: a lost key-up shows
   // as held with hyper up, or a key left in consumed.
-  test('diag reports the last event and a key left stuck by a lost key-up', () => {
-    const { hs, diag } = wired();
-    expect(diag()).toMatchObject({ tapStarted: true, held: false, consumed: [], lastEvent: { at: 0 } });
-    hs.press('keyDown', F19);
-    hs.press('keyDown', RETURN); // its keyUp is lost
-    hs.press('keyUp', F19);
-    const d = diag();
-    expect(d.held).toBe(false);
-    expect(d.consumed).toEqual([RETURN]);
-    expect(d.lastEvent).toMatchObject({ code: 11, keyCode: F19 });
-    expect(d.lastEvent.at).toBeGreaterThan(0);
-  });
+  // beta.5 names the event's CGEventType `code`, 0.0.15 (megabookpro) `type`.
+  test.each(['code', 'type'])(
+    'diag reports the last event and a key left stuck by a lost key-up (event.%s)',
+    (eventField) => {
+      const { hs, diag } = wired({ eventField });
+      expect(diag()).toMatchObject({ tapStarted: true, held: false, consumed: [], lastEvent: { at: 0 } });
+      hs.press('keyDown', F19);
+      expect(hs.press('keyDown', RETURN)).toBe(false); // its keyUp is lost
+      hs.press('keyUp', F19);
+      const d = diag();
+      expect(d.held).toBe(false);
+      expect(d.consumed).toEqual([RETURN]);
+      expect(d.lastEvent).toMatchObject({ code: 11, keyCode: F19 });
+      expect(d.lastEvent.at).toBeGreaterThan(0);
+    },
+  );
 
   test('the HUD falls back to its own canvas when sup has no daemon', () => {
     const hs = mockHs();

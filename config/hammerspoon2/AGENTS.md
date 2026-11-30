@@ -5,13 +5,18 @@ Hammerspoon 2 (Hammerspoon/Hammerspoon2, JavaScript, experimental) runs beside v
 glue goes here, not into v1.
 
 - App: `http:hammerspoon2` in `config/mise/config.toml`, pinned to
-  1.0.0-beta.5 (needs macOS 27). The tool's postinstall copies the app to
+  1.0.0-beta.5 (needs macOS 27): workbookpro runs it. megabookpro is on
+  macOS 26, so `config/mise/config.megabookpro.toml` pins 0.0.15, the last
+  build for 26, until it moves to 27. mise takes a host overlay's tool entry
+  whole, so that entry repeats url and postinstall; keep both in step. This
+  config runs on both versions: the one API difference it touches is the tap
+  event field (below). The tool's postinstall copies the app to
   `/Applications/Hammerspoon 2.app` (beside v1); the
   `com.megadots.hammerspoon2` LaunchAgent runs it from there at login and
   restarts it only after a crash, so a menu Quit stays quit until
   `launchctl kickstart gui/$(id -u)/dev.mise.com.megadots.hammerspoon2` or
   the next login. Reinstall the same pin with
-  `mise install --force http:hammerspoon2@1.0.0-beta.5`. Bundle id
+  `mise install --force http:hammerspoon2@<the host's pin>`. Bundle id
   `net.tenshu.Hammerspoon-2`; Sparkle checks are off. Accessibility is
   granted to the `/Applications` path.
 - One launcher: the agent above. Keep HS2's own Settings → Configuration →
@@ -29,7 +34,7 @@ glue goes here, not into v1.
 - API docs: https://www.hammerspoon.org/2/. Swifties apps are called through
   their CLIs (`lib/seams.js`), by their mise shims' absolute paths, never
   through PATH. Tap events carry their CGEventType as `event.code` (beta.5
-  renamed it from `type`).
+  renamed it from `type`); read `event.code ?? event.type` so 0.0.15 works too.
 - IPC: `hs.ipc.start()` stays off. On 0.0.15 it registers the IPC broker
   through `SMAppService.status`, which hung on `smd` forever at startup
   (2026-11-30, workbookpro): the main thread never left init.js, so the event

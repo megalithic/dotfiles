@@ -129,12 +129,14 @@ function startLayer(hs, { trigger, bindings, chords: chordNames = [], ...callbac
   const last = { at: 0, code: null, keyCode: null };
 
   // emit (true) passes the event on, consume (false) drops it.
+  // The event's CGEventType is `code` since beta.5 and `type` on 0.0.15
+  // (megabookpro, macOS 26).
   const tap = hs.eventtap.addWatcher([keyDown, keyUp], (event) => {
     last.at = Date.now();
-    last.code = event.code;
+    last.code = event.code ?? event.type;
     last.keyCode = event.keyCode;
 
-    return layer.handle(typeName[event.code], event.keyCode) ? hs.eventtap.emit : hs.eventtap.consume;
+    return layer.handle(typeName[last.code], event.keyCode) ? hs.eventtap.emit : hs.eventtap.consume;
   });
 
   tap.start();

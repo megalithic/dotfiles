@@ -463,7 +463,8 @@ strip_components = 0
 platforms.macos-arm64.url = "https://github.com/not-in-stock/kanata-bar/releases/download/v{{version}}/kanata-bar.app.zip"
 
 # Hammerspoon 2 (Hammerspoon/Hammerspoon2, JavaScript, experimental), beside v1.
-# Needs macOS 27. postinstall copies the app to /Applications/Hammerspoon 2.app
+# Needs macOS 27; megabookpro (macOS 26) pins 0.0.15 in config.megabookpro.toml,
+# which repeats this whole entry. postinstall copies the app to /Applications/Hammerspoon 2.app
 # (beside v1), a path that survives bumps, so the com.megadots.hammerspoon2
 # agent and its Accessibility grant stay put; Sparkle checks are off so this pin
 # owns the version. To reinstall the same pin:

@@ -12,6 +12,25 @@
 "npm:@microsoft/compose-language-service" = "latest" # docker-compose-langserver
 "cargo:voxl-server" = "0.4.0"                       # voxl: this screen in a browser (com.megadots.voxl); builds from source, needs x264 + esbuild below
 
+# Hammerspoon 2 stays on 0.0.15 here: megabookpro runs macOS 26, and 0.0.16
+# through 1.0.0-beta.5 need macOS 27. Drop this pin once megabookpro is on
+# macOS 27. mise replaces the whole entry rather than merging it with
+# config.toml's, so it repeats every option; keep them in step.
+[tools."http:hammerspoon2"]
+version = "0.0.15"
+checksum = "sha256:b55447ea332c51abf40689ff65b7c3d65df8d2c4872dfcc291f8e0793c7dbc70"
+os = ["macos"]
+strip_components = 0
+platforms.macos-arm64.url = "https://github.com/Hammerspoon/Hammerspoon2/releases/download/{{version}}/Hammerspoon-2-{{version}}.zip"
+postinstall = '''
+set -eu
+app="/Applications/Hammerspoon 2.app"
+rm -rf "$app.tmp"
+ditto "$MISE_TOOL_INSTALL_PATH/Hammerspoon 2.app" "$app.tmp"
+rm -rf "$app"
+mv "$app.tmp" "$app"
+'''
+
 [bootstrap.packages]
 "brew:switchaudio-osx" = "latest" # SwitchAudioSource (bin/switch_audio_*)
 "brew:tesseract" = "latest"       # Hammerspoon clipper OCR fallback
