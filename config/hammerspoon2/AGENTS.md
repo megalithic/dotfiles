@@ -23,10 +23,11 @@ glue goes here, not into v1.
 - API docs: https://cmsj.github.io/Hammerspoon2/ (pick 0.0.15). 0.0.15 has no
   `hs.socket`, so swifties apps are called through their CLIs (`lib/seams.js`),
   by their mise shims' absolute paths, never through PATH.
-- IPC: `init.js` runs `hs.ipc.start()`, so the `hs2` CLI inside the app bundle
-  (`Contents/MacOS/hs2`) evaluates JS in the running config. Its broker is a
-  login item (System Settings → General → Login Items & Extensions) and must
-  stay allowed.
+- IPC: don't call `hs.ipc.start()` on 0.0.15. It registers the IPC broker
+  through `SMAppService.status`, which hung on `smd` forever at startup
+  (2026-11-30, workbookpro): the main thread never left init.js, so the event
+  tap stayed disabled and hyper keys were dead. Without it the `hs2` CLI can't
+  reach the running config, and `bin/hyper-diag` skips the `hyper.diag()` read.
 
 ## Event taps
 
