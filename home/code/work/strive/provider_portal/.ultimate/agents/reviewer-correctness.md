@@ -13,5 +13,6 @@ What "it works" means in this Phoenix/LiveView portal is written down in the rep
 - **Data:** the right repo inside the right transaction; pushed migrations are never edited.
 - **Feature flags:** every flag path the change touches keeps working.
 - **LiveView:** state that survives reconnects and form recovery, streams versus assigns, and stale-tab double submits.
+- **Static-analysis baselines** (reach, sobelow, credo, ex_dna, lint and similar): when the range adds a baselined rule or widens a baseline, read how its entries are keyed (file, line, fingerprint or message), count what the baseline grandfathers, and show what an unrelated edit to a baselined file does to it (a shifted line that resurfaces or hides an entry). A line-keyed baseline over files people edit often is a finding.
 
 Contracts here include context functions, schemas, a worker's args, webhook payloads and a component's attrs; their fixtures, factories, Mox stubs and tests live under `test/`. reviewer-simplicity and reviewer-architecture cover simplicity and architecture; leave those to them.
