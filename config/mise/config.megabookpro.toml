@@ -34,3 +34,17 @@ stderr_path = "~/Library/Logs/voxl/stderr.log"
 [tasks."setup:voxl"]
 description = "voxl: password from 1Password, Developer ID signature, tailnet HTTPS on :6902"
 run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-voxl"
+
+# Run by the bootstrap task; voxl's password needs 1Password, so a terminal.
+[tasks."setup:host"]
+description = "Initialize megabookpro-only integration"
+run = '''
+if [ ! -s "${XDG_CONFIG_HOME:-$HOME/.config}/voxl/password" ]; then
+  if [ -t 0 ]; then
+    mise run setup:voxl
+  else
+    echo "voxl skipped: needs a terminal (run mise run setup:host)"
+  fi
+fi
+'''
+raw = true

@@ -1,0 +1,113 @@
+#:tombi schema.strict = false
+# Always loaded: MISE_ENV remains the hostname, not an AI module selector.
+
+[tool_alias]
+executor = "github:UsefulSoftwareCo/executor"
+atlas = "github:InsaneArts/atlas"
+
+[tools]
+"aqua:openai/codex" = "latest"
+claude = "latest"
+"npm:@earendil-works/pi-coding-agent" = "latest"
+"llama.cpp" = "latest"
+ollama = "latest"
+"pipx:huggingface-hub" = "latest"
+"aqua:tidewave-ai/tidewave_app" = "latest"
+"npm:chrome-devtools-mcp" = "latest"
+"npm:agent-desktop" = "latest"
+"github:nicknisi/fleet" = "latest"
+"github:nicknisi/sessions" = "latest"
+"github:rtk-ai/rtk" = "latest"
+"cargo:plannotator-tui" = "latest"
+# Rex launcher (config/rex/rtm.lua); built from main
+"cargo:https://github.com/megalithic/rtm" = "branch:main"
+
+# Executor v2 (executor.sh) local MCP gateway, run by the com.megadots.executor
+# LaunchAgent. v2 ships only as GitHub prereleases ("latest" release is still
+# v1), so follow the newest beta; executor-launchd backs up its data on each
+# version change.
+[tools.executor]
+version = "latest"
+prerelease = true
+os = ["macos"]
+asset_pattern = "executor-{{ version }}-darwin-arm64.tgz"
+
+# Atlas (atlas.insanearts.io): hidden helper desktop for agents. Not in the
+# mise registry (`atlas` there is ariga's) or brew casks. The vendor installer
+# owns /Applications/Atlas.app (the helper account runs it), signature checks
+# and `atlas update` for a set-up helper; mise pins the version. System PATH
+# because the installer's `ln -sfh` breaks under GNU coreutils' ln.
+[tools.atlas]
+version = "0.1.3"
+os = ["macos"]
+asset_pattern = "Atlas-{{ version }}-macos.zip"
+postinstall = '''
+set -eu
+curl -fsSL https://atlas.insanearts.io/install.sh |
+  env PATH=/usr/bin:/bin:/usr/sbin:/sbin ATLAS_VERSION="${MISE_TOOL_INSTALL_PATH##*/}" ATLAS_NO_OPEN=1 sh
+'''
+
+# Rex Beta from Superlogical's public preview appcast (the app's SUFeedURL). The
+# pin only bootstraps a Mac: Sparkle updates the app itself, so install-app keeps
+# an installed copy. setup-rex then gets its rex CLI and connects rexd.
+[tools."http:rex-beta"]
+version = "0.1.0-1996"
+checksum = "sha256:74790729dce59a3e48e14b9589b68dca6b3da7604af4c3b252895677a7e9e143"
+os = ["macos"]
+platforms.macos-arm64.url = "https://blob.superlogical.com/public/rex-app/preview-arm64/Rex-{{version}}.dmg"
+postinstall = "INSTALL_APP_IF_MISSING=1 $HOME/.dotfiles/mise/scripts/install-app && $HOME/.dotfiles/mise/scripts/setup-rex"
+
+# Local models for the llama.cpp router (port 18080): presets in
+# tools/llama-cpp/models.ini, Pi entries in home/.pi/agent/models.json.
+[bootstrap.macos.launchd.agents."com.megadots.llama-cpp"]
+program = "~/.dotfiles/mise/scripts/llama-server-launchd"
+run_at_load = true
+keep_alive = true
+stdout_path = "~/Library/Logs/llama-cpp/stdout.log"
+stderr_path = "~/Library/Logs/llama-cpp/stderr.log"
+
+# Rex golden-ratio pane sizing: resizes splits as focus moves. Toggle with
+# ctrl+space then = (config/rex/golden.lua).
+[bootstrap.macos.launchd.agents."com.megadots.rex-golden"]
+program = "~/.dotfiles/mise/scripts/rex-golden-launchd"
+run_at_load = true
+keep_alive = true
+stdout_path = "/dev/null"
+stderr_path = "~/Library/Logs/rex-golden.log"
+
+# Executor v2 on http://127.0.0.1:4312/mcp (loopback only). Keys come from
+# 1Password: run `mise run setup:ai` once per machine before loading it.
+# Clients connect with ?elicitation_mode=browser, so approvals are answered in
+# the browser, never by the agent.
+[bootstrap.macos.launchd.agents."com.megadots.executor"]
+program = "~/.dotfiles/mise/scripts/executor-launchd"
+run_at_load = true
+keep_alive_on_failure = true
+throttle_interval = 10
+stdout_path = "~/Library/Logs/executor/stdout.log"
+stderr_path = "~/Library/Logs/executor/stderr.log"
+
+# The Ultimate hub (~/.dotfiles, Fleet surface) on 127.0.0.1:4749, always on, on
+# both Macs; each serves it over Tailscale and lists the other in `remotes`
+# (~/.ultimate/settings.json, rendered by `ai update` from mise/templates/ultimate).
+# `mise run setup:ai` installs Ultimate.
+# While a hub started in a Rex tab runs, the wrapper waits and takes over once
+# it stops; the launchd hub reports no Rex tab status (no tty).
+# It runs through ~/Applications/Ultimate.app (`mise run setup:ai`) so
+# macOS privacy prompts from the hub and its agents' commands name "Ultimate", not "node".
+[bootstrap.macos.launchd.agents."com.megadots.ultimate-hub"]
+program = "~/Applications/Ultimate.app/Contents/MacOS/Ultimate"
+run_at_load = true
+keep_alive = true
+# Directly in ~/Library/Logs: launchd creates the file but not a missing folder.
+stdout_path = "~/Library/Logs/ultimate-hub.log"
+stderr_path = "~/Library/Logs/ultimate-hub.log"
+
+[tasks."setup:ai"]
+description = "Set up AI apps and credentials (add --models for local models)"
+run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/ai setup"
+raw = true
+
+[tasks."update:ai"]
+description = "Update Pi, rtm, and AI app glue"
+run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/ai update"

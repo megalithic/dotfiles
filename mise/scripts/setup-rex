@@ -8,7 +8,7 @@
 #
 # Runs from the http:rex-beta tool's postinstall, from rexd's Brewfile
 # postinstall (whichever lands second finds the other), and by hand via
-# `mise run setup:rex`. A missing app, CLI or rexd is a skip with a message;
+# `mise run setup:ai`. A missing app, CLI or rexd is a skip with a message;
 # only a failing `rexd setup` fails.
 set -eu
 
@@ -31,7 +31,7 @@ if [ ! -x "$REX" ]; then
     tries=$((tries + 1))
   done
   [ -x "$REX" ] || {
-    echo "setup-rex: rex CLI still missing after 60s; open Rex Beta, then run: mise run setup:rex"
+    echo "setup-rex: rex CLI still missing after 60s; open Rex Beta, then run: mise run setup:ai"
     exit 0
   }
 fi

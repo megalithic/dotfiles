@@ -9,6 +9,7 @@ megalithic's macOS dotfiles. Both hosts (`megabookpro`, `workbookpro`) are fully
 - `bin/` - user scripts, linked as one directory to `~/bin`
 - `config/mise/config.toml` - machine config: tools, `[dotfiles]` link map, `[bootstrap.*]` packages/macOS defaults/launchd, tasks
 - `config/mise/config.<host>.toml` - host overlay, merged when `MISE_ENV=<host>`
+- `config/mise/conf.d/ai/mise.toml` - always-loaded AI tools, agents, and setup/update tasks
 - `mise/scripts/` - task helpers; `mise/templates/` - generation inputs (fnox)
 - `tools/` - source-only code that never deploys
 - `mise.toml` - repo dev tooling and TS check tasks
@@ -17,7 +18,8 @@ megalithic's macOS dotfiles. Both hosts (`megabookpro`, `workbookpro`) are fully
 ## Setup
 
 ```bash
-mise run up                  # converge the machine
+mise bootstrap               # first install; guarded one-offs need a terminal
+mise run up                  # recurring convergence; keep going and summarize
 mise run update:dotfiles     # apply links only
 mise run --dry-run <task>    # preview a task
 mise tasks ls                # list tasks
@@ -37,6 +39,7 @@ mise run doctor              # health check
 ## Tests and checks
 
 - Tests live in a `tests/` dir under the owning config or tool (`config/hammerspoon/tests/`, `home/.pi/tests/`, `mise/tests/`, `bin/tests/`). Root `tests/` is only for bootstrap/system checks. This overrides the global "tests next to the file" rule.
+- Mise orchestration: `mise run test:mise`; `mise run check` includes this and TS checks.
 - TS (Pi extensions, skill scripts): run `mise run check:ts` before finishing; `mise run fmt:ts` formats. In a fresh clone or worktree, run `mise run deps:ts` first.
 - hk runs the git hooks (`hk.pkl`). Don't bypass them.
 

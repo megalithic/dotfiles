@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Recurring convergence must not let one expired token block unrelated work.
+set -uo pipefail
+
+export DOTFILES_DIR="${DOTFILES_DIR:-$HOME/.dotfiles}"
+cd "$DOTFILES_DIR" || exit 1
+if [[ -n "$(git status --porcelain --untracked-files=normal)" ]]; then
+  printf 'WARNING: dotfiles Git status is dirty. Untracked files or unstaged changes may not take effect with this task. Review git status and git add any files you want included.\n' >&2
+fi
+export MISE_ENV="${MISE_ENV:-$(hostname -s)}"
+export MISE_CONFIG_DIR="$DOTFILES_DIR/config/mise"
+
+names=() states=()
+failed=0
+step() {
+  local name="$1"
+  shift
+  names+=("$name")
+  if "$@"; then
+    states+=(pass)
+  else
+    states+=(FAIL)
+    failed=1
+  fi
+}
+
+step mise mise self-update --yes
+step plugins mise plugins update --yes
+# One bootstrap run stops at its first failing part, so each part is its own
+# step: a cask or GitHub failure can't keep dotfiles or LaunchAgents behind.
+# Login shell and the bootstrap task are first-install only.
+step dotfiles mise bootstrap --only dotfiles --yes
+step packages mise bootstrap --only packages,files --update --upgrade --yes
+step tools mise bootstrap --only tools --upgrade --yes
+step system mise bootstrap --only macos-defaults,macos-launchd-agents --yes
+step update:nvim mise run update:nvim
+if op whoami >/dev/null 2>&1; then
+  step update:fnox mise run update:fnox
+else
+  echo "update:fnox skipped: op whoami failed; unlock 1Password and retry"
+  names+=(update:fnox) states+=(skip)
+fi
+step update:ai mise run update:ai
+step reload:hammerspoon mise run reload:hammerspoon
+
+printf '\n%-22s %s\n' STEP RESULT
+for ((i = 0; i < ${#names[@]}; i++)); do
+  printf '%-22s %s\n' "${names[i]}" "${states[i]}"
+done
+exit "$failed"

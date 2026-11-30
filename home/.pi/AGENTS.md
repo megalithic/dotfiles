@@ -1,7 +1,7 @@
 # Pi coding agent - mise-managed configuration
 
-Pi configuration for both hosts, applied through `config/mise/config.toml`
-(`[dotfiles]`, `[bootstrap.macos.launchd.agents]`, `update:pi` task).
+Pi configuration for both hosts: links in `config/mise/config.toml`, AI tools,
+agents, and the `update:ai` task in `config/mise/conf.d/ai/mise.toml`.
 
 ## Directory layout
 
@@ -54,6 +54,6 @@ The `pi` and `work-tickets` wrappers live in `home/.local/bin/`.
 
 ```sh
 mise run update:dotfiles               # symlinks (agent files, bin wrappers)
-mise run update:pi                     # tools and runtime updates
+mise run update:ai                     # tools and runtime updates
 mise bootstrap launchd apply           # user agents
 ```

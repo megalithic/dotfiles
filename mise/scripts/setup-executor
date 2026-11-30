@@ -2,7 +2,7 @@
 # Install Executor v2's key pair for the LaunchAgent (mise/scripts/executor-launchd).
 #
 # Usage:
-#   mise run setup:executor
+#   mise run setup:ai
 #
 # The keys live in 1Password (op://Crypt/executor-local), shared by both hosts,
 # and reach this machine through fnox (env = false, so shells never see them).
@@ -87,5 +87,5 @@ if /bin/launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
     echo "setup-executor: restarted $label"
   fi
 else
-  echo "setup-executor: $label isn't loaded; run mise run update:system"
+  echo "setup-executor: $label isn't loaded; run mise bootstrap"
 fi

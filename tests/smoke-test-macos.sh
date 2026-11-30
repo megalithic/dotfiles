@@ -263,12 +263,12 @@ fi
 pgrep -q kanata && ok "kanata running" || bad "kanata not running"
 pgrep -fq 'Espanso.app.*worker' && ok "espanso worker running" || bad "espanso worker not running"
 
-hdr "touchid-sudo task idempotency"
-out="$(bash "$HOME/.dotfiles/mise/scripts/setup-pam" 2>&1)"
-if [[ "$out" == *"already current"* ]]; then
-  ok "setup-touchid-sudo: already current"
+hdr "Touch ID bootstrap file"
+if grep -qx 'auth       optional       /opt/homebrew/lib/pam/pam_reattach.so ignore_ssh' /etc/pam.d/sudo_local &&
+  grep -qx 'auth       sufficient     pam_tid.so' /etc/pam.d/sudo_local; then
+  ok "sudo_local has pam_reattach and pam_tid"
 else
-  wrn "setup-touchid-sudo wants changes: $out"
+  bad "sudo_local differs from bootstrap.files"
 fi
 
 if [[ "$run_bootstrap" -eq 1 ]]; then
