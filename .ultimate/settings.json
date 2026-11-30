@@ -4,6 +4,9 @@
     "checks": [{ "command": "bash .ultimate/lander-check", "timeout": 600 }]
   },
   "isolates": {
-    "worktree": { "path": "/Users/seth/.dotfiles/.worktrees/{name}" }
+    "worktree": {
+      "path": "/Users/seth/.dotfiles/.worktrees/{name}",
+      "setup": ["bun install --frozen-lockfile"]
+    }
   }
 }
