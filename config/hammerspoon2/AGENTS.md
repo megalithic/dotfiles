@@ -41,8 +41,9 @@ lookups and assignments; anything slow goes through `hs.task`.
 When hyper dies, run `bin/hyper-diag` before reloading anything. It saves a
 snapshot to `~/.local/state/hyper-diag/`: the load, kanata, every event tap
 as macOS sees it (enabled, latency), the layer's `globalThis.hyper.diag()`
-over hs2 (held, consumed keys, last event the tap saw), HS2's re-enable
-log lines, v1's F19 hotkey and modal, and Secure Input.
+over hs2 when IPC works (held, consumed keys, last event the tap saw; off
+while `hs.ipc` is disabled, see above), HS2's re-enable log lines, v1's F19
+hotkey and modal, and Secure Input.
 
 ## Hyper
 

@@ -139,7 +139,8 @@ function startLayer(hs, { trigger, bindings, chords: chordNames = [], ...callbac
 
   tap.start();
 
-  // What bin/hyper-diag reads over hs2. tap.isEnabled() only says start() ran;
+  // What bin/hyper-diag reads over hs2 (only when hs.ipc runs; off on 0.0.15,
+  // see AGENTS.md). tap.isEnabled() only says start() ran;
   // HS2 re-enables a tap macOS disabled by itself, logging "was disabled by
   // system", and can't report the OS-level state (the diag reads that).
   const diag = () => ({ tapStarted: tap.isEnabled(), lastEvent: { ...last }, ...layer.state() });
