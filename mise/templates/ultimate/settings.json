@@ -5,8 +5,7 @@
       "tailscale"
     ],
     "disable": [
-      "splash",
-      "voice"
+      "splash"
     ]
   },
   "fleet": {

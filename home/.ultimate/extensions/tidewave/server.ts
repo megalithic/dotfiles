@@ -60,7 +60,7 @@ export default function tidewave(host: Host) {
     const conversation = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
     if (!conversation) throw new Error(`Conversation #${id} is unavailable`);
     await harness.commit(async (tx) => {
-      await conversation.submit(tx, { type: 'input', content, whenBusy: 'followUp' });
+      await conversation.admit(tx, { type: 'input', content, whenBusy: 'followUp' });
     }, BACKGROUND_CONTEXT);
   };
   const open = async (id: number): Promise<LinkedApp> => {

@@ -124,7 +124,7 @@ export const actions = {
 
     if (!conversation) throw new Error('Standing @ultimate conversation is unavailable');
     await harness.commit(async (tx) => {
-      await conversation.submit(tx, {
+      await conversation.admit(tx, {
         type: 'input',
         content: frameTell(input, key),
         whenBusy: 'followUp',

@@ -1,8 +1,9 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { frameTell, memoryIndex, replyPayload, sendReply } from '../../.ultimate/extensions/pi-bridge/lib.ts';
+import type { Sender } from '../../.ultimate/extensions/pi-bridge/lib.ts';
 
 const key = '7a34803d-78a3-4c03-a513-7a668ba01c83';
 
@@ -97,6 +98,56 @@ describe('pi-bridge', () => {
         await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
       }
     });
+  });
+
+  test('tell admits the input inside its commit, before recording the reply route', async () => {
+    // The server facet's host-only imports; Bun mocks per process, so this also carries what pi-sessions' tests import.
+    mock.module('@earendil-works/pi-durable', () => ({
+      configure: async () => undefined,
+      hook: () => ({}),
+      ToolTask: {},
+      defineDoc: <Doc>(doc: Doc) => doc,
+      defineExtension: <Extension>(extension: Extension) => extension,
+      defineTool: <Tool>(tool: Tool) => tool,
+      ROOT_CONVERSATION_ID: 1,
+    }));
+    mock.module('@earendil-works/chord/context', () => ({ BACKGROUND_CONTEXT: {} }));
+    const { actions } = await import('../../.ultimate/extensions/pi-bridge/server.ts');
+    const calls: string[] = [];
+    const senders: Record<string, Sender> = {};
+    const routes = { senders };
+
+    const tx = {
+      doc: async () => {
+        calls.push('doc');
+
+        return routes;
+      },
+    };
+
+    // SAFETY: tell uses only invoke and the harness's conversation and commit; Pi Durable 1.7.0 has no submit(tx, …).
+    const host = {
+      invoke: async () => 9,
+      harness: () => ({
+        conversation: async () => ({
+          admit: async (given: typeof tx, draft: { content: string; whenBusy: string }) => {
+            expect(given).toBe(tx);
+            expect(draft.whenBusy).toBe('followUp');
+            calls.push('admit');
+          },
+        }),
+        commit: async (run: (given: typeof tx) => Promise<void>) => run(tx),
+      }),
+    } as Parameters<typeof actions.tell>[1]['host'];
+
+    const result = await actions.tell(
+      { text: 'Build it.', reply: true, id: key, from },
+      { host, signal: new AbortController().signal },
+    );
+
+    expect(result).toEqual({ key, delivered: true });
+    expect(calls).toEqual(['admit', 'doc']);
+    expect(routes.senders[key]).toEqual(from);
   });
 
   test('spools a drain-compatible tell when the socket is gone', async () => {
