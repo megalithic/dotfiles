@@ -70,10 +70,15 @@ render() {
 	}
 }
 
-(gate) {
+(tls) {
 	tls {
 		dns cloudflare {env.CLOUDFLARE_MESS_DNS_TOKEN}
 	}
+}
+
+# Imported first inside each site's route, which runs in written order:
+# outside a route Caddy sorts redir and handle ahead of the 403.
+(gate) {
 	tailscale_auth
 	@stranger not expression {http.auth.user.id} == "$owner"
 	respond @stranger 403
@@ -82,13 +87,13 @@ EOF
   jq -r --arg domain "$domain" --arg tailnet "$tailnet" --arg rex "$rex_url" --arg here "$machine" '
     .machines | to_entries[] | .key as $m | .value as $v | "\($m).\($domain)" as $site |
     ($v.hubs | to_entries | map(
-      "\t@\(.key) host \(.key).\($site)\n\thandle @\(.key) {\n\t\treverse_proxy https://\($m).\($tailnet):\(.value.serve) {\n\t\t\ttransport http {\n\t\t\t\ttls_server_name \($m).\($tailnet)\n\t\t\t}\n\t\t}\n\t}"
+      "\t\t@\(.key) host \(.key).\($site)\n\t\thandle @\(.key) {\n\t\t\treverse_proxy https://\($m).\($tailnet):\(.value.serve) {\n\t\t\t\t# Serve picks the hub by TLS name; the hub matches the mess.sh Host and Origin.\n\t\t\t\theader_up Host {http.request.hostport}\n\t\t\t\ttransport http {\n\t\t\t\t\ttls_server_name \($m).\($tailnet)\n\t\t\t\t}\n\t\t\t}\n\t\t}"
     ) | join("\n")) as $proxies |
-    ($v.hubs | keys | map("\t\tredir /\(.) https://\(.).\($site)/\n\t\tredir /\(.)/* https://\(.).\($site)/") | join("\n")) as $redirs |
+    ($v.hubs | keys | map("\t\t\tredir /\(.) https://\(.).\($site)/\n\t\t\tredir /\(.)/* https://\(.).\($site)/") | join("\n")) as $redirs |
     ($v.hubs | keys | map("<li><a href=\\\"https://\(.).\($site)/\\\">\(.)</a></li>") | join("")
       + (if $m == $here and $rex != "" then "<li><a href=\\\"\($rex)\\\">rex</a> (its own tailnet device)</li>" else "" end)) as $links |
-    "\n*.\($site), \($site) {\n\timport gate\n\($proxies)\n\t@index host \($site)\n\thandle @index {\n\($redirs)\n\t\theader Content-Type \"text/html; charset=utf-8\"\n\t\trespond \"<!doctype html><title>\($site)</title><h1>\($site)</h1><ul>\($links)</ul>\"\n\t}\n\thandle {\n\t\trespond 404\n\t}\n}",
-    (if $v.alias then "\n*.\($v.alias).\($domain), \($v.alias).\($domain) {\n\timport gate\n\t@sub header_regexp sub Host ^([a-z0-9-]+)\\.\($v.alias)\\.\n\tredir @sub https://{re.sub.1}.\($site){uri}\n\tredir https://\($site){uri}\n}" else empty end)
+    "\n*.\($site), \($site) {\n\timport tls\n\troute {\n\t\timport gate\n\($proxies)\n\t\t@index host \($site)\n\t\thandle @index {\n\($redirs)\n\t\t\theader Content-Type \"text/html; charset=utf-8\"\n\t\t\trespond \"<!doctype html><title>\($site)</title><h1>\($site)</h1><ul>\($links)</ul>\"\n\t\t}\n\t\thandle {\n\t\t\trespond 404\n\t\t}\n\t}\n}",
+    (if $v.alias then "\n*.\($v.alias).\($domain), \($v.alias).\($domain) {\n\timport tls\n\troute {\n\t\timport gate\n\t\t@sub header_regexp sub Host ^([a-z0-9-]+)\\.\($v.alias)\\.\n\t\tredir @sub https://{re.sub.1}.\($site){uri}\n\t\tredir https://\($site){uri}\n\t}\n}" else empty end)
   ' "$map"
 }
 
