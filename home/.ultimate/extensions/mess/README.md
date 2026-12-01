@@ -19,6 +19,9 @@ Hub names and aliases are lowercase letters, digits, `-` and `_`, unique per mac
 `caddy-launchd` refuses to render anything else. A hub whose project's real path matches a root mapped for this machine registers exactly
 `https://<hub>.<machine>.<domain>`; anything else registers nothing.
 
+It also provides `projects.names`, so the project rail on a mess.sh page links each mapped project to its own
+mess.sh name: the same canonical `https://<hub>.<machine>.<domain>`, never an alias, and only for this machine's map.
+
 Request path: browser → Caddy's own tailnet device (`tailscale_auth`, 403 to anyone but the owner) → the hub's
 Tailscale Serve address, with the mess.sh `Host` kept → the hub on loopback. Tailscale Serve deletes any
 `Tailscale-User-Login` the request carried and sets it to the login of the connecting machine's owner, which

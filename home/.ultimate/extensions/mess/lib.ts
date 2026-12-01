@@ -4,7 +4,10 @@ import { join } from 'node:path'
 
 export type HubMap = {
   domain: string
-  machines: Record<string, { alias?: string; hubs: Record<string, { root: string; serve: number }> }>
+  machines: Record<
+    string,
+    { alias?: string; main?: string; hubs: Record<string, { root: string; serve: number; aliases?: string[] }> }
+  >
 }
 
 async function existingRoot(path: string) {
@@ -28,6 +31,16 @@ export async function originForProject(map: HubMap, projectRoot: string, home: s
     }
   }
   return undefined
+}
+
+export async function originsForProjects(map: HubMap, roots: string[], home: string, hostname: string) {
+  const origins: Record<string, string> = {}
+  for (const root of roots) {
+    const resolved = await existingRoot(root)
+    const origin = resolved && (await originForProject(map, resolved, home, hostname))
+    if (origin) origins[root] = origin
+  }
+  return { domain: map.domain, origins }
 }
 
 export function ownerLogins(output: string): string[] | undefined {

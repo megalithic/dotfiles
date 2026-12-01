@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   originForProject,
+  originsForProjects,
   ownerLogins,
   ownerVerifier,
 } from '../../home/.ultimate/extensions/mess/lib.ts';
@@ -51,6 +52,37 @@ describe('mess', () => {
       expect(await originForProject(map, other, home, 'laptop')).toBeUndefined();
       expect(await originForProject(map, other, home, 'desktop')).toBe('https://other.desktop.example.com');
       expect(await originForProject(map, project, home, 'unknown')).toBeUndefined();
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test('names only this machine\'s mapped projects, by canonical hub name', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mess-test-'));
+    try {
+      for (const folder of ['project', 'loose', 'other']) await mkdir(join(home, folder));
+      const map = {
+        domain: 'example.com',
+        machines: {
+          laptop: {
+            alias: 'lap',
+            main: 'app',
+            hubs: { app: { root: '~/project', serve: 4749, aliases: ['a', 'the_app'] } },
+          },
+          desktop: { main: 'other', hubs: { other: { root: '~/other', serve: 4747 } } },
+        },
+      };
+      const [project, loose, missing, other] = ['project', 'loose', 'missing', 'other'].map((name) =>
+        join(home, name),
+      );
+      expect(await originsForProjects(map, [project, loose, missing, other], home, 'laptop')).toEqual({
+        domain: 'example.com',
+        origins: { [project]: 'https://app.laptop.example.com' },
+      });
+      expect(await originsForProjects(map, [project, other], home, 'desktop')).toEqual({
+        domain: 'example.com',
+        origins: { [other]: 'https://other.desktop.example.com' },
+      });
     } finally {
       await rm(home, { recursive: true, force: true });
     }
