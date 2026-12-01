@@ -12,7 +12,7 @@ Updates pi-managed imperative state:
   - nicknisi/sessions plugin extracted with an isolated home
   - redundant extension deps cleanup
   - runtime/development Pi version validation (read-only)
-  - pi update
+  - local reminder: runtime upgrades require update:pi:candidate
   - pi update --extensions
 EOF
 }
@@ -192,9 +192,9 @@ if [ "$dry_run" = 1 ]; then
   report_cleanup_target "$agent/extensions/package.json"
   report_cleanup_target "$agent/extensions/package-lock.json"
   report_cleanup_target "$agent/extensions/node_modules"
-  say "[would validate] installed Pi runtime, runtime config and development pins (read-only)"
-  say "[would run] $pi_bin update"
+  say "[info] Pi runtime is pinned; use update:pi:candidate in a clean linked worktree to prepare an upgrade."
   say "[would run] $pi_bin update --extensions"
+  say "[would validate] installed Pi runtime, runtime config and development pins (read-only)"
   exit 0
 fi
 
@@ -205,7 +205,7 @@ run_step "Install pinned helpers" "$pi_src/scripts/install-pi-tools"
 run_step "Refresh sessions plugin" install_sessions_plugin
 run_step "Clean redundant extension dependencies" cleanup_extension_deps
 
-run_step "Check Pi self-update" "$pi_bin" update
+run_step "Report pinned Pi runtime" say "Pi runtime is pinned; use update:pi:candidate in a clean linked worktree to prepare an upgrade."
 run_step "Update extension packages" "$pi_bin" update --extensions
 run_step "Validate Pi versions" validate_pi_types
 

@@ -125,10 +125,12 @@ AI tools and agents live together in `config/mise/conf.d/ai/mise.toml`;
 Local models are opt-in: `mise run setup:ai -- --models` (~66 GB).
 
 Pi's mise runtime is pinned exactly alongside the four development packages in
-`package.json`/`bun.lock`. Recurring `update:ai` keeps helper/plugin cleanup,
-self-update checks and extension updates, but only **validates** these pins and
-runtime TypeBox metadata; a mismatch fails visibly without repairing tracked
-files. The earlier `up` tools phase also respects the exact runtime pin.
+`package.json`/`bun.lock`. Recurring `update:ai` keeps helper/plugin cleanup and
+extension updates, but only **validates** these pins and runtime TypeBox metadata;
+a mismatch fails visibly without repairing tracked files. It never runs bare
+`pi update` (a runtime self-upgrade), even if a newer release exists; it prints a
+local reminder to use the explicit candidate task instead. The earlier `up`
+tools phase also respects the exact runtime pin.
 
 To prepare a Pi upgrade, enter an **existing clean linked worktree** on an attached
 non-main branch and run `mise run update:pi:candidate 1.7.0` (replace with the exact

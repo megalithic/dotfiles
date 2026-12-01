@@ -46,7 +46,10 @@ setup() {
     'printf "pi %s\n" "$*" >>"$CALLS"' \
     'if [ "${EXPECT_TTY:-0}" = 1 ]; then [ -t 0 ] && [ -t 1 ] && [ -t 2 ] || exit 91; fi' \
     'printf "pi stdout: %s\n" "$*"; printf "pi stderr: %s\n" "$*" >&2' \
-    'if [ "$*" = update ]; then exit "${PI_SELF_STATUS:-0}"; fi' \
+    'if [ "$*" = update ]; then' \
+    '  if [ "${PI_SELF_STATUS:-0}" != 0 ]; then printf "self-upgrade mutation\n" >"$DOTFILES_DIR/package.json"; fi' \
+    '  exit "${PI_SELF_STATUS:-0}"' \
+    'fi' \
     'exit "${PI_EXTENSIONS_STATUS:-0}"' >"$pi_bin"
   export PI_INSTALL="$test_dir/pi-install"
   mkdir -p "$PI_INSTALL/node_modules/@earendil-works/pi-coding-agent"
@@ -93,6 +96,20 @@ test_settings_symlink_and_target_untouched() {
   done
 }
 
+test_newer_release_cannot_self_upgrade() {
+  cp "$DOTFILES_DIR/package.json" "$test_dir/package.before"
+  cp "$DOTFILES_DIR/bun.lock" "$test_dir/lock.before"
+  # The stub would mutate the manifest and fail if bare self-update ran.
+  run env PI_SELF_STATUS=37 bash "$updater"
+  [ "$status" -eq 0 ]
+  [ "$(<"$CALLS")" = 'pi update --extensions' ]
+  [[ "$output" == *'Pi runtime is pinned; use update:pi:candidate'* ]]
+  [[ "$output" == *'OK: Update extension packages (exit 0)'* ]]
+  [[ "$output" == *'OK: Validate Pi versions (exit 0)'* ]]
+  cmp "$DOTFILES_DIR/package.json" "$test_dir/package.before"
+  cmp "$DOTFILES_DIR/bun.lock" "$test_dir/lock.before"
+}
+
 test_version_mismatch_reports_without_repair() {
   printf '%s\n' '{"devDependencies":{}}' >"$DOTFILES_DIR/package.json"
   cp "$DOTFILES_DIR/package.json" "$test_dir/package.before"
@@ -101,7 +118,7 @@ test_version_mismatch_reports_without_repair() {
   [[ "$output" == *'Pi version mismatch:'* ]]
   [[ "$output" == *'FAILED: Validate Pi versions (exit 1)'* ]]
   cmp "$DOTFILES_DIR/package.json" "$test_dir/package.before"
-  [ "$(<"$CALLS")" = $'pi update\npi update --extensions' ]
+  [ "$(<"$CALLS")" = 'pi update --extensions' ]
 }
 
 test_settings_not_validated() {
@@ -127,6 +144,8 @@ test_dry_run() {
   [[ "$output" == *'[would validate] installed Pi runtime'* ]]
   [[ "$output" != *'bun add'* ]]
   [[ "$output" != *'mise upgrade'* ]]
+  [[ "$output" == *'Pi runtime is pinned; use update:pi:candidate'* ]]
+  [[ "$output" != *"[would run] $pi_bin update"$'\n'* ]]
   cmp "$runtime" "$test_dir/before.json"
   mv "$runtime" "$test_dir/old-runtime.json"
   run bash "$updater" --dry-run
@@ -209,7 +228,7 @@ test_progress_and_command_order() {
   local remaining="$output" step marker
   for step in "Remove retired Pi links" "Install pinned helpers" \
     "Refresh sessions plugin" "Clean redundant extension dependencies" \
-    "Check Pi self-update" "Update extension packages" "Validate Pi versions"; do
+    "Report pinned Pi runtime" "Update extension packages" "Validate Pi versions"; do
     for marker in "==> $step" "OK: $step (exit 0)"; do
       [[ "$remaining" == *"$marker"* ]]
       remaining="${remaining#*"$marker"}"
@@ -219,16 +238,15 @@ test_progress_and_command_order() {
   [[ "$output" == *'pi stdout: update --extensions'* ]]
   [[ "$output" == *'pi stderr: update --extensions'* ]]
   [[ "$output" != *$'\033[2J'* ]]
-  [ "$(<"$CALLS")" = $'pi update\npi update --extensions' ]
+  [ "$(<"$CALLS")" = 'pi update --extensions' ]
 }
 
 test_step_failures_stop_updates() {
   local failure step
-  for failure in SESSIONS_STATUS PI_SELF_STATUS PI_EXTENSIONS_STATUS; do
+  for failure in SESSIONS_STATUS PI_EXTENSIONS_STATUS; do
     : >"$CALLS"
     case "$failure" in
       SESSIONS_STATUS) step="Refresh sessions plugin" ;;
-      PI_SELF_STATUS) step="Check Pi self-update" ;;
       PI_EXTENSIONS_STATUS) step="Update extension packages" ;;
     esac
     run env "$failure=37" bash "$updater"
@@ -238,7 +256,6 @@ test_step_failures_stop_updates() {
     [[ "$output" != *'Pi update done.'* ]]
     case "$failure" in
       SESSIONS_STATUS) [ ! -s "$CALLS" ] ;;
-      PI_SELF_STATUS) [[ "$(<"$CALLS")" != *'pi update --extensions'* ]] ;;
     esac
   done
 }
@@ -266,7 +283,7 @@ test_direct_tty_output() {
 for test in test_settings_symlink_and_target_untouched test_version_mismatch_reports_without_repair test_settings_not_validated \
   test_dry_run test_malformed_runtime test_helper_failure \
   test_missing_runtime_preserves_auth_and_sessions test_retired_links_cleanup \
-  test_progress_and_command_order \
+  test_progress_and_command_order test_newer_release_cannot_self_upgrade \
   test_step_failures_stop_updates test_internal_failure_keeps_errexit test_direct_tty_output; do
   test_dir="$test_root/$test"
   (
