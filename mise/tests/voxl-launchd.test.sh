@@ -70,6 +70,16 @@ export SERVE="{\"Foreground\":{\"s1\":{\"Web\":{\"$host:443\":{\"Handlers\":{\"/
 run
 [ "$status" -ne 0 ] || fail "foreground Funnel to :6901 should refuse"
 
+# Reviewed bypasses: a TCP forward, a bare-port proxy, a proxy URL with a path.
+for serve in \
+  "{\"TCP\":{\"443\":{\"TCPForward\":\"127.0.0.1:6901\"}},\"AllowFunnel\":{\"$host:443\":true}}" \
+  "{\"Web\":{\"$host:8443\":{\"Handlers\":{\"/\":{\"Proxy\":\"6901\"}}}},\"AllowFunnel\":{\"$host:8443\":true}}" \
+  "{\"Web\":{\"$host:8443\":{\"Handlers\":{\"/v\":{\"Proxy\":\"http://localhost:6901/v\"}}}},\"AllowFunnel\":{\"$host:8443\":true}}"; do
+  export SERVE="$serve"
+  run
+  [ "$status" -ne 0 ] || fail "Funnel to :6901 should refuse: $serve"
+done
+
 export SERVE="{\"Web\":{$web6902,\"$host:443\":{\"Handlers\":{\"/\":{\"Proxy\":\"http://127.0.0.1:8788\"}}}},\"AllowFunnel\":{\"$host:443\":true}}"
 run
 [ "$status" -eq 0 ] || fail "Funnel on an unrelated port should not refuse"

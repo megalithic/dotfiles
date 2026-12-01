@@ -21,12 +21,15 @@ suffix="$("$tailscale" status --json 2>/dev/null | "$mise" exec jq -- jq -r '.Ma
   exit 1
 }
 
-# Funnel on :6902, or on any port whose handler proxies to voxl's :6901, in the background
-# config or a foreground session. Fail closed: an unreadable serve config counts as on.
+# Funnel on :6902, or on any port whose web proxy or TCP forward goes to voxl's :6901,
+# in the background config or a foreground session. Fail closed: an unreadable serve
+# config counts as on.
 funnel="$("$tailscale" serve status --json 2>/dev/null | "$mise" exec jq -- jq -r '
   [.. | objects | select(has("AllowFunnel")) as $c | ($c.AllowFunnel // {}) | to_entries[]
-    | select(.value) | .key as $hp
-    | select(($hp | endswith(":6902")) or ([$c.Web[$hp].Handlers[]?.Proxy // empty] | any(test(":6901/?$"))))]
+    | select(.value) | .key as $hp | ($hp | split(":") | last) as $port
+    | select($port == "6902" or
+      ([($c.Web[$hp].Handlers[]?.Proxy), $c.TCP[$port].TCPForward] | map(strings)
+        | any(test("(^|:)6901(/|$)"))))]
   | length')" || funnel=error
 [[ $funnel == 0 ]] || {
   echo "voxl-launchd: Funnel reaches voxl (or tailscale serve status failed); voxl has no password, so it stays tailnet only. Check: tailscale funnel status" >&2
