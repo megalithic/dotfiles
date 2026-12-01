@@ -11,6 +11,9 @@ xcaddy_version=0.4.7
 cloudflare_version=v0.2.4
 # caddy-tailscale has no tags; pin a commit.
 tailscale_version=de41b249af4f
+# tsnet's peerapi (Taildrop, peer DNS) opens a real TCP listener on every
+# interface of the Mac, LAN included; Caddy needs none of it.
+tags=ts_omit_peerapiserver
 
 die() {
   echo "caddy-build: $*" >&2
@@ -20,7 +23,7 @@ die() {
 bin_dir="${XDG_DATA_HOME:-$HOME/.local/share}/caddy/bin"
 caddy="$bin_dir/caddy"
 stamp="$bin_dir/caddy.pins"
-pins="caddy=$caddy_version cloudflare=$cloudflare_version tailscale=$tailscale_version"
+pins="caddy=$caddy_version cloudflare=$cloudflare_version tailscale=$tailscale_version tags=$tags"
 
 if [[ -x $caddy && -f $stamp && "$(<"$stamp")" == "$pins" ]]; then
   echo "caddy-build: current ($pins)"
@@ -32,7 +35,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 (
   cd "$work"
-  MISE_AUTO_INSTALL=true mise exec "go:github.com/caddyserver/xcaddy/cmd/xcaddy@$xcaddy_version" -- \
+  XCADDY_GO_BUILD_FLAGS="-tags=$tags" MISE_AUTO_INSTALL=true mise exec "go:github.com/caddyserver/xcaddy/cmd/xcaddy@$xcaddy_version" -- \
     xcaddy build "$caddy_version" \
     --with "github.com/caddy-dns/cloudflare@$cloudflare_version" \
     --with "github.com/tailscale/caddy-tailscale@$tailscale_version" \
