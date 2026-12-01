@@ -124,6 +124,25 @@ AI tools and agents live together in `config/mise/conf.d/ai/mise.toml`;
 `mise/scripts/ai status` checks their health without changing anything.
 Local models are opt-in: `mise run setup:ai -- --models` (~66 GB).
 
+Pi's mise runtime is pinned exactly alongside the four development packages in
+`package.json`/`bun.lock`. Recurring `update:ai` keeps helper/plugin cleanup,
+self-update checks and extension updates, but only **validates** these pins and
+runtime TypeBox metadata; a mismatch fails visibly without repairing tracked
+files. The earlier `up` tools phase also respects the exact runtime pin.
+
+To prepare a Pi upgrade, enter an **existing clean linked worktree** on an attached
+non-main branch and run `mise run update:pi:candidate 1.7.0` (replace with the exact
+candidate version). Main checkouts, main/master branches, detached HEADs and dirty
+or untracked files are rejected before installation. The project-local task uses
+the caller's repository, not `DOTFILES_DIR`. It installs the candidate into mise's
+shared store, reads explicitly version-qualified package metadata, pins the four
+Pi development packages plus the candidate's TypeBox dependency with Bun, and
+writes only that worktree's AI runtime config. It does not select the candidate
+for deployed Pi, run candidate Pi, branch, stash, commit or deploy. On failure,
+inspect the worktree changes; they are intentionally not rolled back. Review the
+config/manifest/lock diff, run `mise run check`, then commit, land and activate
+separately. Installing in the shared store alone is **not** activation.
+
 Native app and daemon builds live in
 [megalithic/swifties](https://github.com/megalithic/swifties); bootstrap does not
 build them. Helium's tool postinstall configures its profile.

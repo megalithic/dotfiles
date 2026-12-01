@@ -11,8 +11,7 @@ Updates pi-managed imperative state:
   - pinned helper binaries under ~/.pi/agent/bin
   - nicknisi/sessions plugin extracted with an isolated home
   - redundant extension deps cleanup
-  - mise-managed Pi package upgrade
-  - Pi type pins in the dotfiles package.json
+  - runtime/development Pi version validation (read-only)
   - pi update
   - pi update --extensions
 EOF
@@ -157,23 +156,24 @@ install_sessions_plugin() {
   say "refreshed sessions plugin -> $HOME/.local/share/sessions/plugin"
 }
 
-# Pi aliases these packages to its own copies at runtime, so the test pins
-# must match the installed Pi version.
-pin_pi_types() {
-  local manifest version typebox
+# Pi aliases these packages to its own copies at runtime. Report drift, never
+# repair tracked files during recurring maintenance (which can run on dirty main).
+validate_pi_types() {
+  local manifest version typebox pin
   manifest="$(mise where npm:@earendil-works/pi-coding-agent)/node_modules/@earendil-works/pi-coding-agent/package.json"
   version="$(jq -er .version "$manifest")"
   typebox="$(jq -er .dependencies.typebox "$manifest")"
-  (
-    cd "$dotfiles"
-    bun add --dev --exact \
-      "@earendil-works/pi-agent-core@$version" \
-      "@earendil-works/pi-ai@$version" \
-      "@earendil-works/pi-coding-agent@$version" \
-      "@earendil-works/pi-tui@$version" \
-      "typebox@$typebox"
-  )
-  say "pinned Pi types to $version (typebox $typebox)"
+  pin="$(sed -n 's/^"npm:@earendil-works\/pi-coding-agent" = "\([^"]*\)"$/\1/p' "$dotfiles/config/mise/conf.d/ai/mise.toml")"
+  if [ "$pin" != "$version" ] || ! jq -e --arg version "$version" --arg typebox "$typebox" '
+    .devDependencies as $d |
+    [$d["@earendil-works/pi-agent-core"], $d["@earendil-works/pi-ai"],
+     $d["@earendil-works/pi-coding-agent"], $d["@earendil-works/pi-tui"]] |
+    all(. == $version) and ($d.typebox == $typebox)
+  ' "$dotfiles/package.json" >/dev/null; then
+    echo "Pi version mismatch: runtime=$version, config=$pin, runtime TypeBox=$typebox. Review package.json; use update:pi:candidate in a clean linked worktree, then land and activate deliberately." >&2
+    return 1
+  fi
+  say "Pi runtime and development pins aligned: $version (typebox $typebox)"
 }
 
 cleanup_extension_deps() {
@@ -192,8 +192,7 @@ if [ "$dry_run" = 1 ]; then
   report_cleanup_target "$agent/extensions/package.json"
   report_cleanup_target "$agent/extensions/package-lock.json"
   report_cleanup_target "$agent/extensions/node_modules"
-  say "[would run] mise upgrade npm:@earendil-works/pi-coding-agent --yes --raw"
-  say "[would run] bun add --dev --exact <Pi packages at the installed Pi version> (in $dotfiles)"
+  say "[would validate] installed Pi runtime, runtime config and development pins (read-only)"
   say "[would run] $pi_bin update"
   say "[would run] $pi_bin update --extensions"
   exit 0
@@ -206,10 +205,8 @@ run_step "Install pinned helpers" "$pi_src/scripts/install-pi-tools"
 run_step "Refresh sessions plugin" install_sessions_plugin
 run_step "Clean redundant extension dependencies" cleanup_extension_deps
 
-# Mise's animated renderer clears the screen on resize; raw keeps TTY output.
-run_step "Upgrade mise-managed Pi" mise upgrade npm:@earendil-works/pi-coding-agent --yes --raw
-run_step "Pin Pi types" pin_pi_types
 run_step "Check Pi self-update" "$pi_bin" update
 run_step "Update extension packages" "$pi_bin" update --extensions
+run_step "Validate Pi versions" validate_pi_types
 
 echo "Pi update done."

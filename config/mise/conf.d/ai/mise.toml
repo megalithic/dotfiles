@@ -8,7 +8,8 @@ atlas = "github:InsaneArts/atlas"
 [tools]
 "aqua:openai/codex" = "latest"
 claude = "latest"
-"npm:@earendil-works/pi-coding-agent" = "latest"
+# Keep runtime and package.json/bun.lock types together via update:pi:candidate.
+"npm:@earendil-works/pi-coding-agent" = "1.7.0"
 "llama.cpp" = "latest"
 ollama = "latest"
 "pipx:huggingface-hub" = "latest"

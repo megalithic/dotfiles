@@ -26,6 +26,11 @@ setup() {
   export DOTFILES_DIR="$test_dir/dotfiles"
   export CALLS="$test_dir/calls"
   export AUX_CALLS="$test_dir/aux-calls"
+  mkdir -p "$DOTFILES_DIR/config/mise/conf.d/ai"
+  printf '%s\n' '"npm:@earendil-works/pi-coding-agent" = "9.9.9"' >"$DOTFILES_DIR/config/mise/conf.d/ai/mise.toml"
+  printf '%s\n' '{"devDependencies":{"@earendil-works/pi-agent-core":"9.9.9","@earendil-works/pi-ai":"9.9.9","@earendil-works/pi-coding-agent":"9.9.9","@earendil-works/pi-tui":"9.9.9","typebox":"1.2.3"}}' >"$DOTFILES_DIR/package.json"
+  printf '%s\n' 'lock sentinel' >"$DOTFILES_DIR/bun.lock"
+  printf '%s\n' 'unrelated dirty sentinel' >"$DOTFILES_DIR/dirty.txt"
   src="$DOTFILES_DIR/home/.pi"
   runtime="$HOME/.pi/agent/settings.json"
   managed="$src/agent/settings.json"
@@ -71,6 +76,8 @@ setup() {
 
 test_settings_symlink_and_target_untouched() {
   cp "$managed" "$test_dir/before.json"
+  cp "$DOTFILES_DIR/package.json" "$test_dir/package.before"
+  cp "$DOTFILES_DIR/bun.lock" "$test_dir/lock.before"
   local attempt
   for attempt in 1 2; do
     run bash "$updater"
@@ -78,9 +85,23 @@ test_settings_symlink_and_target_untouched() {
     [ -L "$runtime" ]
     [ "$(readlink "$runtime")" = "$managed" ]
     cmp "$managed" "$test_dir/before.json"
+    cmp "$DOTFILES_DIR/package.json" "$test_dir/package.before"
+    cmp "$DOTFILES_DIR/bun.lock" "$test_dir/lock.before"
+    [ "$(<"$DOTFILES_DIR/dirty.txt")" = 'unrelated dirty sentinel' ]
     run rg -Fx 'pi update --extensions' "$CALLS"
     [ "$status" -eq 0 ]
   done
+}
+
+test_version_mismatch_reports_without_repair() {
+  printf '%s\n' '{"devDependencies":{}}' >"$DOTFILES_DIR/package.json"
+  cp "$DOTFILES_DIR/package.json" "$test_dir/package.before"
+  run bash "$updater"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'Pi version mismatch:'* ]]
+  [[ "$output" == *'FAILED: Validate Pi versions (exit 1)'* ]]
+  cmp "$DOTFILES_DIR/package.json" "$test_dir/package.before"
+  [ "$(<"$CALLS")" = $'pi update\npi update --extensions' ]
 }
 
 test_settings_not_validated() {
@@ -103,7 +124,9 @@ test_dry_run() {
   [[ "$output" != *'npm:current'* ]]
   [ -L "$runtime" ]
   [ "$(readlink "$runtime")" = "$managed" ]
-  [[ "$output" == *'[would run] mise upgrade npm:@earendil-works/pi-coding-agent --yes --raw'* ]]
+  [[ "$output" == *'[would validate] installed Pi runtime'* ]]
+  [[ "$output" != *'bun add'* ]]
+  [[ "$output" != *'mise upgrade'* ]]
   cmp "$runtime" "$test_dir/before.json"
   mv "$runtime" "$test_dir/old-runtime.json"
   run bash "$updater" --dry-run
@@ -186,7 +209,7 @@ test_progress_and_command_order() {
   local remaining="$output" step marker
   for step in "Remove retired Pi links" "Install pinned helpers" \
     "Refresh sessions plugin" "Clean redundant extension dependencies" \
-    "Upgrade mise-managed Pi" "Pin Pi types" "Check Pi self-update" "Update extension packages"; do
+    "Check Pi self-update" "Update extension packages" "Validate Pi versions"; do
     for marker in "==> $step" "OK: $step (exit 0)"; do
       [[ "$remaining" == *"$marker"* ]]
       remaining="${remaining#*"$marker"}"
@@ -196,17 +219,15 @@ test_progress_and_command_order() {
   [[ "$output" == *'pi stdout: update --extensions'* ]]
   [[ "$output" == *'pi stderr: update --extensions'* ]]
   [[ "$output" != *$'\033[2J'* ]]
-  [ "$(<"$CALLS")" = $'mise upgrade npm:@earendil-works/pi-coding-agent --yes --raw\nbun add --dev --exact @earendil-works/pi-agent-core@9.9.9 @earendil-works/pi-ai@9.9.9 @earendil-works/pi-coding-agent@9.9.9 @earendil-works/pi-tui@9.9.9 typebox@1.2.3\npi update\npi update --extensions' ]
+  [ "$(<"$CALLS")" = $'pi update\npi update --extensions' ]
 }
 
 test_step_failures_stop_updates() {
   local failure step
-  for failure in SESSIONS_STATUS MISE_STATUS BUN_STATUS PI_SELF_STATUS PI_EXTENSIONS_STATUS; do
+  for failure in SESSIONS_STATUS PI_SELF_STATUS PI_EXTENSIONS_STATUS; do
     : >"$CALLS"
     case "$failure" in
       SESSIONS_STATUS) step="Refresh sessions plugin" ;;
-      MISE_STATUS) step="Upgrade mise-managed Pi" ;;
-      BUN_STATUS) step="Pin Pi types" ;;
       PI_SELF_STATUS) step="Check Pi self-update" ;;
       PI_EXTENSIONS_STATUS) step="Update extension packages" ;;
     esac
@@ -217,7 +238,6 @@ test_step_failures_stop_updates() {
     [[ "$output" != *'Pi update done.'* ]]
     case "$failure" in
       SESSIONS_STATUS) [ ! -s "$CALLS" ] ;;
-      MISE_STATUS | BUN_STATUS) [[ "$(<"$CALLS")" != *'pi update'* ]] ;;
       PI_SELF_STATUS) [[ "$(<"$CALLS")" != *'pi update --extensions'* ]] ;;
     esac
   done
@@ -240,11 +260,10 @@ test_direct_tty_output() {
   run env EXPECT_TTY=1 /usr/bin/script -q "$test_dir/tty.log" bash "$updater" </dev/null
   [ "$status" -eq 0 ]
   [[ "$output" == *'OK: Update extension packages (exit 0)'* ]]
-  [[ "$output" == *$'\033[32mmise color retained\033[0m'* ]]
   [[ "$output" != *$'\033[2J'* ]]
 }
 
-for test in test_settings_symlink_and_target_untouched test_settings_not_validated \
+for test in test_settings_symlink_and_target_untouched test_version_mismatch_reports_without_repair test_settings_not_validated \
   test_dry_run test_malformed_runtime test_helper_failure \
   test_missing_runtime_preserves_auth_and_sessions test_retired_links_cleanup \
   test_progress_and_command_order \
