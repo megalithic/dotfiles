@@ -1,8 +1,22 @@
 Admits the machine owner's browser requests to this hub's mess.sh name, such as `https://dotfiles.workbookpro.mess.sh`, proxied by the tailnet-only Caddy.
 
-`hubs.json` here is the one name map: per machine, its alias and its hubs (project root and Tailscale Serve
-port). `mise/scripts/caddy-launchd` renders the Caddyfile from it on the mess.sh `server`, and this extension
-reads it on every hub. A hub whose project's real path matches a root mapped for this machine registers exactly
+`hubs.json` here is the one name map: per machine, its alias, its `main` hub and its hubs (project root,
+Tailscale Serve port, optional `aliases`). `mise/scripts/caddy-launchd` renders the Caddyfile from it on the
+mess.sh `server`, and this extension reads it on every hub.
+
+URLs, each behind the owner check (Caddy answers 403 to anyone else before any redirect or proxy):
+
+- `https://<hub>.<machine>.mess.sh`: the hub itself, the only origin it serves on.
+- `https://<machine>.mess.sh/<hub or alias>`: redirects to that hub's root, query kept.
+- `https://<alias>.<machine>.mess.sh`: redirects to the hub's subdomain, path kept. Aliases with `_` stay
+  path-only, since `_` is not valid in a hostname.
+- `https://<machine>.mess.sh/_hubs`: the index of the machine's hubs and Rex.
+- `https://<machine>.mess.sh/<anything else>`: redirects to the main hub, path and query kept.
+- `<alias>.mess.sh` (`mega`, `work`) and `<x>.<alias>.mess.sh` redirect to the machine names.
+
+Hub names and aliases are lowercase letters, digits, `-` and `_`, unique per machine, and never `api`,
+`assets`, `icons`, `src` or `node_modules`, so the main-hub redirect still reaches those Ultimate paths;
+`caddy-launchd` refuses to render anything else. A hub whose project's real path matches a root mapped for this machine registers exactly
 `https://<hub>.<machine>.<domain>`; anything else registers nothing.
 
 Request path: browser → Caddy's own tailnet device (`tailscale_auth`, 403 to anyone but the owner) → the hub's

@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# caddy-launchd --print: renders the mess.sh Caddyfile from a hub map, refuses
+# names that would shadow Ultimate paths, and routes every request through the
+# owner gate first. The routing runs in a plain Caddy (no tailscale or DNS
+# plugins): the gate becomes a header check in the same place, the sites plain
+# HTTP on loopback. tailscale is a stub; jq is the real one.
+set -euo pipefail
+
+launcher="$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/caddy-launchd"
+jq="$(command -v jq || mise which jq)"
+# Plain Caddy for the routing checks; a caddy on PATH may be a mise shim with no version.
+caddy="$(MISE_AUTO_INSTALL=false mise where aqua:caddyserver/caddy@2.11.9 2>/dev/null)/caddy" || true
+test_root="$(mktemp -d)"
+caddy_pid=
+cleanup() {
+  [ -n "$caddy_pid" ] && kill "$caddy_pid" 2>/dev/null
+  if [ -x /usr/bin/trash ]; then
+    /usr/bin/trash "$test_root"
+  else
+    trash "$test_root"
+  fi
+}
+trap cleanup EXIT
+
+fail() {
+  echo "FAIL: $1" >&2
+  [ -n "${output:-}" ] && echo "$output" >&2
+  [ -f "$test_root/caddy.log" ] && tail -5 "$test_root/caddy.log" >&2
+  exit 1
+}
+
+export HOME="$test_root/home"
+bin="$test_root/bin"
+map_dir="$test_root/dots/home/.ultimate/extensions/mess"
+mkdir -p "$HOME" "$bin" "$map_dir"
+ln -s "$jq" "$bin/jq"
+export PATH="$bin:/usr/bin:/bin"
+export DOTFILES_DIR="$test_root/dots" CADDY_TAILSCALE="$bin/tailscale"
+# Caddy keeps its autosave and storage under these; keep them in the test root.
+export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
+printf '%s\n' '#!/usr/bin/env bash' \
+  "echo '{\"MagicDNSSuffix\":\"tail1234.ts.net\",\"Self\":{\"UserID\":7},\"User\":{\"7\":{\"LoginName\":\"owner@example.com\"}}}'" \
+  >"$bin/tailscale"
+chmod +x "$bin/tailscale"
+
+# map <workbookpro hubs json> [main]: writes a two-machine map.
+map() {
+  cat >"$map_dir/hubs.json" <<EOF
+{"domain":"mess.sh","server":"megabookpro","machines":{
+  "megabookpro":{"alias":"mega","main":"dotfiles","hubs":{"dotfiles":{"root":"~/.dotfiles","serve":4749}}},
+  "workbookpro":{"alias":"work","main":"${2:-dotfiles}","hubs":$1}}}
+EOF
+}
+render() {
+  output="$("$launcher" --print 2>&1)" && status=0 || status=$?
+}
+
+good='{"dotfiles":{"root":"~/.dotfiles","serve":4749},"provider-portal":{"root":"~/p","serve":4748,"aliases":["spp","provider_portal"]},"swifties":{"root":"~/s","serve":4747}}'
+
+for bad in \
+  '{"dotfiles":{"root":"~","serve":1,"aliases":["api"]}}' \
+  '{"dotfiles":{"root":"~","serve":1,"aliases":["_hubs"]}}' \
+  '{"dotfiles":{"root":"~","serve":1,"aliases":["Spp"]}}' \
+  '{"dotfiles":{"root":"~","serve":1,"aliases":["favicon.svg"]}}' \
+  '{"dotfiles":{"root":"~","serve":1},"x":{"root":"~","serve":2,"aliases":["dotfiles"]}}' \
+  '{"assets":{"root":"~","serve":1}}'; do
+  map "$bad"
+  render
+  [ "$status" -ne 0 ] || fail "should refuse $bad"
+done
+map "$good" nope
+render
+[ "$status" -ne 0 ] || fail "should refuse a main that names no hub"
+[[ $output == *"main must name one of its hubs"* ]] || fail "main message"
+
+map "$good"
+render
+[ "$status" -eq 0 ] || fail "render"
+config="$output"
+output=
+[[ $config != *"spp_"* && $config != *"provider_portal.workbookpro"* ]] || fail "an underscore alias became a hostname"
+
+if [ ! -x "$caddy" ]; then
+  echo "caddy-launchd: render ok; routing skipped (no plain caddy: mise install aqua:caddyserver/caddy@2.11.9)"
+  exit 0
+fi
+
+# Plain-Caddy stand-ins: the gate admits only X-Owner: owner@example.com, the
+# upstream is one local backend, the sites listen on plain HTTP.
+port=18443
+backend=18444
+{
+  printf '{\n\tadmin off\n\tauto_https off\n\tdefault_bind 127.0.0.1\n}\n'
+  printf '(tls) {\n}\n(gate) {\n\t@stranger not header X-Owner owner@example.com\n\trespond @stranger 403\n}\n'
+  printf ':%s {\n\trespond "backend {host}{uri}"\n}\n' "$backend"
+  sed -n '/^\*\.megabookpro\.mess\.sh/,$p' <<<"$config" |
+    sed -E "s#^(\*\.[a-z.]+), ([a-z.]+) \{#http://\1:$port, http://\2:$port {#" |
+    sed -E "s#reverse_proxy https://[^ ]+#reverse_proxy http://127.0.0.1:$backend#; /transport http \{/,/^\t\t\t\t\}/d"
+} >"$test_root/Caddyfile"
+"$caddy" run --config "$test_root/Caddyfile" --adapter caddyfile >"$test_root/caddy.log" 2>&1 &
+caddy_pid=$!
+for _ in $(seq 50); do
+  curl -s -o /dev/null "http://127.0.0.1:$port" && break
+  sleep 0.1
+done
+
+# check <owner?> <url> <status> <location or body substring>
+check() {
+  local who=$1 url=$2 want=$3 expect=$4 host got
+  host="${url#http://}"
+  host="${host%%/*}"
+  got="$(curl -s -o "$test_root/body" -w '%{http_code} %{redirect_url}' \
+    --resolve "$host:$port:127.0.0.1" ${who:+-H "X-Owner: $who"} "${url/$host/$host:$port}")" || true
+  [ "${got%% *}" = "$want" ] || fail "$url: $got (want $want)"
+  if [ "$want" = 302 ]; then
+    [ "${got#* }" = "$expect" ] || fail "$url: redirect ${got#* } (want $expect)"
+  elif [ -n "$expect" ]; then
+    grep -qF "$expect" "$test_root/body" || fail "$url: body $(cat "$test_root/body") (want $expect)"
+  fi
+}
+o=owner@example.com
+w=workbookpro.mess.sh
+check $o "http://$w/" 302 "https://dotfiles.$w/"
+check $o "http://$w/?conversation=5" 302 "https://dotfiles.$w/?conversation=5"
+check $o "http://$w/api/events" 302 "https://dotfiles.$w/api/events"
+check $o "http://$w/spp" 302 "https://provider-portal.$w/"
+check $o "http://$w/provider_portal/x?conversation=5" 302 "https://provider-portal.$w/?conversation=5"
+check $o "http://$w/provider-portal/" 302 "https://provider-portal.$w/"
+check $o "http://$w/swifties" 302 "https://swifties.$w/"
+check $o "http://$w/sppx" 302 "https://dotfiles.$w/sppx"
+check $o "http://$w/_hubs" 200 "(also /spp, /provider_portal)"
+check $o "http://spp.$w/x?y=1" 302 "https://provider-portal.$w/x?y=1"
+check $o "http://swifties.$w/x" 200 "backend swifties.$w/x"
+check $o "http://nope.$w/" 404 ""
+check $o "http://work.mess.sh/spp" 302 "https://$w/spp"
+check $o "http://spp.work.mess.sh/" 302 "https://spp.$w/"
+check $o "http://megabookpro.mess.sh/x" 302 "https://dotfiles.megabookpro.mess.sh/x"
+# The gate runs before every proxy, redirect and the index.
+for url in "http://$w/" "http://$w/spp" "http://$w/_hubs" "http://spp.$w/" "http://swifties.$w/" \
+  "http://nope.$w/" "http://work.mess.sh/" "http://spp.work.mess.sh/"; do
+  check "" "$url" 403 ""
+  check stranger@example.com "$url" 403 ""
+done
+
+echo "caddy-launchd: ok"

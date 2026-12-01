@@ -3,9 +3,17 @@
 # "server" in home/.ultimate/extensions/mess/hubs.json). One Caddy fronts every
 # machine's Ultimate hubs, tailnet only:
 #
-#   https://<hub>.<machine>.mess.sh -> https://<machine>.<tailnet>:<serve port>
-#   https://<machine>.mess.sh/      -> index page; /<hub> redirects to its subdomain
+#   https://<hub>.<machine>.mess.sh   -> https://<machine>.<tailnet>:<serve port>
+#   https://<alias>.<machine>.mess.sh -> https://<hub>.<machine>.mess.sh, path kept
+#                                        (aliases without an underscore)
+#   https://<machine>.mess.sh/<hub or alias>[/...] -> https://<hub>.<machine>.mess.sh/?<query>
+#   https://<machine>.mess.sh/_hubs   -> index page of the hubs and Rex
+#   https://<machine>.mess.sh/<other> -> the machine's main hub, path kept
 #   <alias>.mess.sh, <hub>.<alias>.mess.sh redirect to the <machine> names
+#
+# Hub names and aliases are plain lowercase names that never shadow an
+# Ultimate path (api, assets, icons, src, node_modules); rendering refuses
+# anything else, a duplicate, or a main that names no hub.
 #
 # Upstreams are each hub's Tailscale Serve address, reached through this Mac's
 # tailscaled. Serve picks the hub by TLS server name, passes Host through and
@@ -36,7 +44,7 @@ map="${DOTFILES_DIR:-$HOME/.dotfiles}/home/.ultimate/extensions/mess/hubs.json"
 config="$data/caddy/Caddyfile"
 machine="$(hostname -s | tr '[:upper:]' '[:lower:]')"
 # The Tailscale app's CLI; a stale mise shim of the same name can sit earlier on PATH.
-tailscale=/usr/local/bin/tailscale
+tailscale=${CADDY_TAILSCALE:-/usr/local/bin/tailscale}
 [[ -x $tailscale ]] || tailscale=$(command -v tailscale) || die "tailscale not found"
 
 [[ -f $map ]] || die "hub map not found: $map"
@@ -85,14 +93,26 @@ render() {
 }
 EOF
   jq -r --arg domain "$domain" --arg tailnet "$tailnet" --arg rex "$rex_url" --arg here "$machine" '
+    def check($ok; $why): if $ok then . else error("caddy-launchd: \($why)") end;
     .machines | to_entries[] | .key as $m | .value as $v | "\($m).\($domain)" as $site |
-    ($v.hubs | to_entries | map(
-      "\t\t@\(.key) host \(.key).\($site)\n\t\thandle @\(.key) {\n\t\t\treverse_proxy https://\($m).\($tailnet):\(.value.serve) {\n\t\t\t\t# Serve picks the hub by TLS name; the hub matches the mess.sh Host and Origin.\n\t\t\t\theader_up Host {http.request.hostport}\n\t\t\t\ttransport http {\n\t\t\t\t\ttls_server_name \($m).\($tailnet)\n\t\t\t\t}\n\t\t\t}\n\t\t}"
+    ($v.hubs | to_entries | map({hub: .key, serve: .value.serve, aliases: (.value.aliases // [])})) as $hubs |
+    [$hubs[] | .hub, .aliases[]] as $names |
+    check($v.hubs[$v.main // ""] != null; "\($m): main must name one of its hubs") |
+    check(all($names[]; test("^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$")); "\($m): hub names and aliases must be lowercase letters, digits, - or _") |
+    check(all($names[]; IN("api", "assets", "icons", "src", "node_modules") | not); "\($m): a hub name or alias shadows an Ultimate path") |
+    check(($names | unique | length) == ($names | length); "\($m): duplicate hub name or alias") |
+    ($hubs | map(
+      "\t\t@proxy-\(.hub) host \(.hub).\($site)\n\t\thandle @proxy-\(.hub) {\n\t\t\treverse_proxy https://\($m).\($tailnet):\(.serve) {\n\t\t\t\t# Serve picks the hub by TLS name; the hub matches the mess.sh Host and Origin.\n\t\t\t\theader_up Host {http.request.hostport}\n\t\t\t\ttransport http {\n\t\t\t\t\ttls_server_name \($m).\($tailnet)\n\t\t\t\t}\n\t\t\t}\n\t\t}"
+      # An underscore is no hostname letter, so such an alias is a path only.
+      + ([.aliases[] | select(contains("_") | not)] as $subs | if $subs == [] then "" else
+        "\n\t\t@alias-\(.hub) host \($subs | map("\(.).\($site)") | join(" "))\n\t\tredir @alias-\(.hub) https://\(.hub).\($site){uri}" end)
     ) | join("\n")) as $proxies |
-    ($v.hubs | keys | map("\t\t\tredir /\(.) https://\(.).\($site)/\n\t\t\tredir /\(.)/* https://\(.).\($site)/") | join("\n")) as $redirs |
-    ($v.hubs | keys | map("<li><a href=\\\"https://\(.).\($site)/\\\">\(.)</a></li>") | join("")
+    ($hubs | map(
+      "\t\t@path-\(.hub) {\n\t\t\thost \($site)\n\t\t\tpath \([.hub, .aliases[]] | map("/\(.) /\(.)/*") | join(" "))\n\t\t}\n\t\tredir @path-\(.hub) https://\(.hub).\($site)/{?query}"
+    ) | join("\n")) as $redirs |
+    ($hubs | map("<li><a href=\\\"https://\(.hub).\($site)/\\\">\(.hub)</a>\(if .aliases == [] then "" else " (also /\(.aliases | join(", /")))" end)\(if .hub == $v.main then " (main)" else "" end)</li>") | join("")
       + (if $m == $here and $rex != "" then "<li><a href=\\\"\($rex)\\\">rex</a> (its own tailnet device)</li>" else "" end)) as $links |
-    "\n*.\($site), \($site) {\n\timport tls\n\troute {\n\t\timport gate\n\($proxies)\n\t\t@index host \($site)\n\t\thandle @index {\n\($redirs)\n\t\t\theader Content-Type \"text/html; charset=utf-8\"\n\t\t\trespond \"<!doctype html><title>\($site)</title><h1>\($site)</h1><ul>\($links)</ul>\"\n\t\t}\n\t\thandle {\n\t\t\trespond 404\n\t\t}\n\t}\n}",
+    "\n*.\($site), \($site) {\n\timport tls\n\troute {\n\t\timport gate\n\($proxies)\n\($redirs)\n\t\t@index {\n\t\t\thost \($site)\n\t\t\tpath /_hubs\n\t\t}\n\t\thandle @index {\n\t\t\theader Content-Type \"text/html; charset=utf-8\"\n\t\t\trespond \"<!doctype html><title>\($site)</title><h1>\($site)</h1><ul>\($links)</ul>\"\n\t\t}\n\t\t@main host \($site)\n\t\tredir @main https://\($v.main).\($site){uri}\n\t\trespond 404\n\t}\n}",
     (if $v.alias then "\n*.\($v.alias).\($domain), \($v.alias).\($domain) {\n\timport tls\n\troute {\n\t\timport gate\n\t\t@sub header_regexp sub Host ^([a-z0-9-]+)\\.\($v.alias)\\.\n\t\tredir @sub https://{re.sub.1}.\($site){uri}\n\t\tredir https://\($site){uri}\n\t}\n}" else empty end)
   ' "$map"
 }
