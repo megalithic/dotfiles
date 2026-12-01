@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
-# Launchd entrypoint for com.megadots.caddy: mess.sh names for this Mac's
-# Ultimate hubs, tailnet only. Renders the Caddyfile from the hub name map
-# (home/.ultimate/extensions/mess/hubs.json, which also gives the hubs their
-# allowed origins) and runs the plugin build from `mise run caddy:build`.
+# Launchd entrypoint for com.megadots.caddy on the mess.sh server (the
+# "server" in home/.ultimate/extensions/mess/hubs.json). One Caddy fronts every
+# machine's Ultimate hubs, tailnet only:
 #
-#   https://<hub>.<machine>.mess.sh  -> 127.0.0.1:<port>, owner identity attached
-#   https://<machine>.mess.sh/       -> index page; /<hub> redirects to its subdomain
+#   https://<hub>.<machine>.mess.sh -> https://<machine>.<tailnet>:<serve port>
+#   https://<machine>.mess.sh/      -> index page; /<hub> redirects to its subdomain
+#   <alias>.mess.sh, <hub>.<alias>.mess.sh redirect to the <machine> names
 #
-# Caddy joins the tailnet as its own device, <machine>-mess (caddy-tailscale,
-# no root, never the LAN), and gets one wildcard certificate through Cloudflare
-# DNS-01 with CLOUDFLARE_MESS_DNS_TOKEN from the 0600 env file that
-# `mise run update:fnox` renders, so it starts while 1Password is locked.
-# tailscale_auth overwrites Tailscale-User-Login with the caller's real login;
-# the hub's `mess` extension admits only the owner's.
+# Upstreams are each hub's Tailscale Serve address, reached through this Mac's
+# tailscaled. Serve picks the hub by TLS server name, passes Host through and
+# sets Tailscale-User-Login to this Mac's owner; the hub's `mess` extension
+# admits that login on its mess.sh origin. So Caddy is the gate: it joins the
+# tailnet as its own device (<server>-mess, caddy-tailscale, no root, never the
+# LAN), runs tailscale_auth and answers 403 to anyone but the owner.
+#
+# Certificates: one wildcard pair per name through Cloudflare DNS-01, with
+# CLOUDFLARE_MESS_DNS_TOKEN from the 0600 env file `mise run update:fnox`
+# renders, so Caddy starts while 1Password is locked. The tailnet suffix and
+# owner login come from `tailscale status` at start and never enter the repo.
 #
 #   caddy-launchd --print   prints the rendered Caddyfile and exits
 set -euo pipefail
@@ -30,12 +35,22 @@ env_file="$data/fnox/generated/caddy.env"
 map="${DOTFILES_DIR:-$HOME/.dotfiles}/home/.ultimate/extensions/mess/hubs.json"
 config="$data/caddy/Caddyfile"
 machine="$(hostname -s | tr '[:upper:]' '[:lower:]')"
+# The Tailscale app's CLI; a stale mise shim of the same name can sit earlier on PATH.
+tailscale=/usr/local/bin/tailscale
+[[ -x $tailscale ]] || tailscale=$(command -v tailscale) || die "tailscale not found"
 
 [[ -f $map ]] || die "hub map not found: $map"
 domain="$(jq -er '.domain' "$map")" || die "no domain in $map"
-site="$machine.$domain"
+server="$(jq -er '.server' "$map")" || die "no server in $map"
+[[ $machine == "$server" ]] || [[ ${1:-} == --print ]] || die "$machine is not the mess.sh server ($server)"
 
-# Rex keeps its own tailnet device; the index page only links to it.
+status="$("$tailscale" status --json)" || die "tailscale status failed (logged out or not running?)"
+tailnet="$(jq -r '.MagicDNSSuffix // empty' <<<"$status")"
+[[ $tailnet =~ ^[a-z0-9-]+\.ts\.net$ ]] || die "no tailnet DNS suffix from tailscale status"
+owner="$(jq -r '.User[(.Self.UserID | tostring)].LoginName // empty' <<<"$status")"
+[[ $owner =~ ^[^[:space:]\"]+$ ]] || die "no owner login from tailscale status"
+
+# Rex keeps its own tailnet device; the index page only links to this Mac's.
 rex="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
 command -v rex >/dev/null && rex=rex
 rex_url="$("$rex" server status 2>/dev/null | sed -n 's/^ *https: \(https:\/\/[^ ]*\).*/\1/p' | head -1)" || true
@@ -50,32 +65,31 @@ render() {
 	tailscale {
 		state_dir $data/caddy/tailscale
 		mess {
-			hostname $machine-mess
+			hostname $server-mess
 		}
 	}
 }
 
-(owner) {
-	tailscale_auth
-}
-
-*.$site, $site {
+(gate) {
 	tls {
 		dns cloudflare {env.CLOUDFLARE_MESS_DNS_TOKEN}
 	}
-	import owner
+	tailscale_auth
+	@stranger not expression {http.auth.user.id} == "$owner"
+	respond @stranger 403
+}
 EOF
-  jq -r --arg site "$site" '.hubs | to_entries[] |
-    "\t@\(.key) host \(.key).\($site)\n\thandle @\(.key) {\n\t\treverse_proxy 127.0.0.1:\(.value.port) {\n\t\t\theader_up Tailscale-User-Login {http.auth.user.tailscale_user}\n\t\t}\n\t}"' "$map"
-  printf '\t@index host %s\n\thandle @index {\n' "$site"
-  jq -r --arg site "$site" '.hubs | keys[] |
-    "\t\tredir /\(.) https://\(.).\($site)/\n\t\tredir /\(.)/* https://\(.).\($site)/"' "$map"
-  local links
-  links="$(jq -r --arg site "$site" '.hubs | keys[] | "<li><a href=\\\"https://\(.).\($site)/\\\">\(.)</a></li>"' "$map" | tr -d '\n')"
-  [[ -z $rex_url ]] || links+="<li><a href=\\\"$rex_url\\\">rex</a> (its own tailnet device)</li>"
-  printf '\t\theader Content-Type "text/html; charset=utf-8"\n'
-  printf '\t\trespond "<!doctype html><title>%s</title><h1>%s</h1><ul>%s</ul>"\n\t}\n' "$site" "$site" "$links"
-  printf '\thandle {\n\t\trespond 404\n\t}\n}\n'
+  jq -r --arg domain "$domain" --arg tailnet "$tailnet" --arg rex "$rex_url" --arg here "$machine" '
+    .machines | to_entries[] | .key as $m | .value as $v | "\($m).\($domain)" as $site |
+    ($v.hubs | to_entries | map(
+      "\t@\(.key) host \(.key).\($site)\n\thandle @\(.key) {\n\t\treverse_proxy https://\($m).\($tailnet):\(.value.serve) {\n\t\t\ttransport http {\n\t\t\t\ttls_server_name \($m).\($tailnet)\n\t\t\t}\n\t\t}\n\t}"
+    ) | join("\n")) as $proxies |
+    ($v.hubs | keys | map("\t\tredir /\(.) https://\(.).\($site)/\n\t\tredir /\(.)/* https://\(.).\($site)/") | join("\n")) as $redirs |
+    ($v.hubs | keys | map("<li><a href=\\\"https://\(.).\($site)/\\\">\(.)</a></li>") | join("")
+      + (if $m == $here and $rex != "" then "<li><a href=\\\"\($rex)\\\">rex</a> (its own tailnet device)</li>" else "" end)) as $links |
+    "\n*.\($site), \($site) {\n\timport gate\n\($proxies)\n\t@index host \($site)\n\thandle @index {\n\($redirs)\n\t\theader Content-Type \"text/html; charset=utf-8\"\n\t\trespond \"<!doctype html><title>\($site)</title><h1>\($site)</h1><ul>\($links)</ul>\"\n\t}\n\thandle {\n\t\trespond 404\n\t}\n}",
+    (if $v.alias then "\n*.\($v.alias).\($domain), \($v.alias).\($domain) {\n\timport gate\n\t@sub header_regexp sub Host ^([a-z0-9-]+)\\.\($v.alias)\\.\n\tredir @sub https://{re.sub.1}.\($site){uri}\n\tredir https://\($site){uri}\n}" else empty end)
+  ' "$map"
 }
 
 if [[ ${1:-} == --print ]]; then

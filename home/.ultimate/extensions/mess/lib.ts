@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 export type HubMap = {
   domain: string
-  hubs: Record<string, { root: string; port: number }>
+  machines: Record<string, { alias?: string; hubs: Record<string, { root: string; serve: number }> }>
 }
 
 async function existingRoot(path: string) {
@@ -18,12 +18,13 @@ async function existingRoot(path: string) {
 
 export async function originForProject(map: HubMap, projectRoot: string, home: string, hostname: string) {
   const project = await realpath(projectRoot)
-  for (const [name, hub] of Object.entries(map.hubs)) {
+  const machine = hostname.split('.')[0].toLowerCase()
+  for (const [name, hub] of Object.entries(map.machines[machine]?.hubs ?? {})) {
     const root = hub.root === '~'
       ? home
       : hub.root.startsWith('~/') ? join(home, hub.root.slice(2)) : hub.root
     if ((await existingRoot(root)) === project) {
-      return `https://${name}.${hostname.split('.')[0].toLowerCase()}.${map.domain}`
+      return `https://${name}.${machine}.${map.domain}`
     }
   }
   return undefined

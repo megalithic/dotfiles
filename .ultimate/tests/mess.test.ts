@@ -25,9 +25,14 @@ describe('mess', () => {
       await symlink(project, alias);
       const map = {
         domain: 'example.com',
-        hubs: {
-          absent: { root: '~/not-present', port: 4748 },
-          app: { root: '~/project', port: 4749 },
+        machines: {
+          laptop: {
+            hubs: {
+              absent: { root: '~/not-present', serve: 4748 },
+              app: { root: '~/project', serve: 4749 },
+            },
+          },
+          desktop: { hubs: { other: { root: '~/other', serve: 4747 } } },
         },
       };
       expect(await originForProject(map, project, home, 'LAPTOP.example.com')).toBe(
@@ -36,13 +41,16 @@ describe('mess', () => {
       expect(await originForProject(map, alias, home, 'laptop')).toBe('https://app.laptop.example.com');
       expect(
         await originForProject(
-          { ...map, hubs: { app: { root: '~/alias', port: 4749 } } },
+          { ...map, machines: { laptop: { hubs: { app: { root: '~/alias', serve: 4749 } } } } },
           project,
           home,
           'laptop',
         ),
       ).toBe('https://app.laptop.example.com');
+      // `other` is mapped only on another machine.
       expect(await originForProject(map, other, home, 'laptop')).toBeUndefined();
+      expect(await originForProject(map, other, home, 'desktop')).toBe('https://other.desktop.example.com');
+      expect(await originForProject(map, project, home, 'unknown')).toBeUndefined();
     } finally {
       await rm(home, { recursive: true, force: true });
     }

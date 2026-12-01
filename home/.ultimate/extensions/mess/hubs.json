@@ -1,8 +1,20 @@
 {
   "domain": "mess.sh",
-  "hubs": {
-    "dotfiles": { "root": "~/.dotfiles", "port": 4749 },
-    "provider-portal": { "root": "~/code/work/strive/provider_portal", "port": 4747 },
-    "swifties": { "root": "~/code/swifties", "port": 4748 }
+  "server": "megabookpro",
+  "machines": {
+    "megabookpro": {
+      "alias": "mega",
+      "hubs": {
+        "dotfiles": { "root": "~/.dotfiles", "serve": 4749 }
+      }
+    },
+    "workbookpro": {
+      "alias": "work",
+      "hubs": {
+        "dotfiles": { "root": "~/.dotfiles", "serve": 4749 },
+        "provider-portal": { "root": "~/code/work/strive/provider_portal", "serve": 4748 },
+        "swifties": { "root": "~/code/swifties", "serve": 4747 }
+      }
+    }
   }
 }

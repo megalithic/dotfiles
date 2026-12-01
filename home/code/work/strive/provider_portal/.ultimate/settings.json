@@ -1,5 +1,4 @@
 {
-  "port": 4747,
   "modelFamilies": {
     "families": {
       "lead": { "model": "claude-code/claude-opus-5-5", "thinking": "high", "color": "orange" },

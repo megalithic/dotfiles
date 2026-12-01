@@ -14,6 +14,12 @@ config="${1:-}"
 output="${XDG_DATA_HOME:-$HOME/.local/share}/fnox/generated/caddy.env"
 command -v fnox &>/dev/null || die "fnox not found. Run 'mise install' first."
 
+map="${DOTFILES_DIR:-$HOME/.dotfiles}/home/.ultimate/extensions/mess/hubs.json"
+if [[ "$(jq -r '.server' "$map")" != "$(hostname -s | tr '[:upper:]' '[:lower:]')" ]]; then
+  echo "render-caddy-env: skipped, this Mac is not the mess.sh server"
+  exit 0
+fi
+
 args=(get CLOUDFLARE_MESS_DNS_TOKEN)
 [[ -z $config ]] || args+=(--config "$config" --no-daemon)
 token="$(fnox "${args[@]}")" || die "fnox get CLOUDFLARE_MESS_DNS_TOKEN failed (1Password Crypt/cloudflare-mess, field dns_token)"
