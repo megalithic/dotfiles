@@ -4,7 +4,7 @@
 # e.g. an agent loaded before `mise install` put its app in place, and never tries
 # again. `launchd-agents apply` skips plists that haven't changed, and `kickstart`
 # hangs on such a job without starting it; bootout + bootstrap starts it.
-# Agents whose program is still missing are left alone. Run by `update:system`.
+# Agents whose program is still missing are left alone. Run by recurring `up`.
 set -euo pipefail
 
 agents="${LAUNCHD_REVIVE_DIR:-$HOME/Library/LaunchAgents}"

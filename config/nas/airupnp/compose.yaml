@@ -25,7 +25,7 @@ services:
       - AIRCONNECT_MODE=upnp
       # run.sh appends "-l ${LATENCY}". Upstream README: "For Sonos & Heos
       # players, set latency by adding -l 1000:2000". Same value megabookpro
-      # used (mise/scripts/airupnp-launchd). run.sh always adds -Z itself.
+      # used for its former Mac bridge. run.sh always adds -Z itself.
       - LATENCY=1000:2000
       # run.sh default: picks the interface from `ip route get 1.1.1.1` and
       # passes its IP to -b. Set NETWORK_SELECT to the NAS LAN IP only if the

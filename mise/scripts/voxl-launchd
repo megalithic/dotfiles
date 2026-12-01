@@ -1,29 +1,39 @@
 #!/usr/bin/env bash
 # Launchd entrypoint for com.megadots.voxl: streams this Mac's screen on 127.0.0.1:6901,
-# reached over the tailnet through `tailscale serve` (mise run setup:voxl). The password
-# comes from the 0600 file setup:voxl writes from 1Password; voxl never makes one up.
+# reached over the tailnet through `tailscale serve` (mise run setup:voxl). voxl asks for
+# no password, so the tailnet is the only gate: it refuses to start while Funnel is on
+# for :6902, which would put this screen on the public internet.
 set -euo pipefail
 
-password_file="${XDG_CONFIG_HOME:-$HOME/.config}/voxl/password"
-[[ -s $password_file ]] || {
-  echo "voxl-launchd: missing $password_file; run mise run setup:voxl" >&2
-  exit 1
-}
 # launchd sets no MISE_ENV, and voxl is pinned in this host's overlay (config.<host>.toml).
 export MISE_ENV="${MISE_ENV:-$(hostname -s)}"
 mise="$(command -v mise || echo "$HOME/.local/bin/mise")"
+tailscale="${VOXL_TAILSCALE:-/usr/local/bin/tailscale}" # the app's CLI; the variable is for tests
 voxl="$(cd "$HOME" && "$mise" which voxl 2>/dev/null)" || {
   echo "voxl-launchd: voxl is not installed; run mise install" >&2
   exit 1
 }
 
 # tailscale serve keeps the browser's Host (this Mac's tailnet name), which voxl must be told to answer.
-suffix="$(/usr/local/bin/tailscale status --json 2>/dev/null | "$mise" exec jq -- jq -r '.MagicDNSSuffix // empty')"
+suffix="$("$tailscale" status --json 2>/dev/null | "$mise" exec jq -- jq -r '.MagicDNSSuffix // empty')"
 [[ $suffix =~ ^[a-z0-9-]+\.ts\.net$ ]] || {
   echo "voxl-launchd: no tailnet DNS suffix from tailscale status" >&2
   exit 1
 }
 
-VOXL_PASSWORD="$(<"$password_file")"
-export VOXL_PASSWORD
-exec "$voxl" --addr=127.0.0.1 --port=6901 --title="$(hostname -s)" --allowed-hosts="$(hostname -s).$suffix"
+# Funnel on :6902, or on any port whose web proxy or TCP forward goes to voxl's :6901,
+# in the background config or a foreground session. Fail closed: an unreadable serve
+# config counts as on.
+funnel="$("$tailscale" serve status --json 2>/dev/null | "$mise" exec jq -- jq -r '
+  [.. | objects | select(has("AllowFunnel")) as $c | ($c.AllowFunnel // {}) | to_entries[]
+    | select(.value) | .key as $hp | ($hp | split(":") | last) as $port
+    | select($port == "6902" or
+      ([($c.Web[$hp].Handlers[]?.Proxy), $c.TCP[$port].TCPForward] | map(strings)
+        | any(test("(^|:)6901(/|$)"))))]
+  | length')" || funnel=error
+[[ $funnel == 0 ]] || {
+  echo "voxl-launchd: Funnel reaches voxl (or tailscale serve status failed); voxl has no password, so it stays tailnet only. Check: tailscale funnel status" >&2
+  exit 1
+}
+
+exec "$voxl" --addr=127.0.0.1 --port=6901 --title="$(hostname -s)" --allowed-hosts="$(hostname -s).$suffix" --enable-basic-auth=false

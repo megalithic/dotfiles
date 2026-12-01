@@ -19,6 +19,19 @@ keep_alive = true
 stdout_path = "~/Library/Logs/pi-control-web/stdout.log"
 stderr_path = "~/Library/Logs/pi-control-web/stderr.log"
 
+[tasks."setup:host"]
+description = "Initialize workbookpro-only integration"
+run = '''
+if [ ! -s "${XDG_CONFIG_HOME:-$HOME/.config}/pi-control-web/token" ]; then
+  if [ -t 0 ]; then
+    mise run setup:pi-control-web
+  else
+    echo "pi-control-web skipped: needs a terminal (run mise run setup:host)"
+  fi
+fi
+'''
+raw = true
+
 [tasks."setup:pi-control-web"]
 description = "Create the private Pi control web token and log directory"
 run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-pi-control-web"

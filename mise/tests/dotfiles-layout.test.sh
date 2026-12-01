@@ -35,6 +35,7 @@ mkdir -p "$repo"
 printf 'nope\n' >"$repo/home/.ssh/id_probe"
 printf 'nope\n' >"$repo/home/.ssh/known_hosts"
 printf '{}\n' >"$repo/home/.claude/history.jsonl"
+printf '# local only\n' >"$repo/config/mise/conf.d/probe.toml"
 # Underscore-prefixed Pi resources: indexed, but the exclude rules keep them out of the deploy.
 mkdir -p "$repo/home/.pi/agent/skills/_probe"
 printf '// disabled\n' >"$repo/home/.pi/agent/extensions/_probe.ts"
@@ -125,6 +126,7 @@ Library/Application Support/MailMate/Resources/KeyBindings/megamate.plist|home/L
 .config/mise/config.toml|config/mise/config.toml
 .config/mise/config.workbookpro.toml|config/mise/config.workbookpro.toml
 .config/mise/config.megabookpro.toml|config/mise/config.megabookpro.toml
+.config/mise/conf.d/ai/mise.toml|config/mise/conf.d/ai/mise.toml
 .config/nvim/init.lua|config/nvim/init.lua
 .config/kanata/macbook.kbd|config/kanata/macbook.kbd
 .config/kanata/icons/base.png|config/kanata/icons/base.png
@@ -159,7 +161,7 @@ while read -r path; do absent "$path"; done <<'EOF'
 .config/s3cmd
 .config/llama-cpp
 .config/fish/fish_variables
-.config/mise/conf.d
+.config/mise/conf.d/probe.toml
 .config/mise/.mise
 .local/bin/hs-reload
 .local/bin/tests

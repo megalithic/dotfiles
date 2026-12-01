@@ -90,7 +90,7 @@ TYPESAFE_API_KEY = { provider = "onepass", value = "op://Crypt/typesafe/api_key"
 # On-demand single values: `fnox get APPLE_TEAM_ID`. env = false so shell
 # activation doesn't hit 1Password on every new shell for rarely-used secrets.
 PI_CONTROL_WEB_TOKEN = { provider = "onepass", value = "op://Crypt/pi-control-web/token", env = false }
-# Executor v2 Local key pair (mise run setup:executor). Admin credentials: never
+# Executor v2 Local key pair (mise run setup:ai). Admin credentials: never
 # export them to shells, where any agent could read them.
 EXECUTOR_API_KEY = { provider = "onepass", value = "op://Crypt/executor-local/api_key", env = false }
 EXECUTOR_ENCRYPTION_KEY = { provider = "onepass", value = "op://Crypt/executor-local/encryption_key", env = false }
@@ -98,9 +98,6 @@ EXECUTOR_ENCRYPTION_KEY = { provider = "onepass", value = "op://Crypt/executor-l
 APPLE_ID_EMAIL = { provider = "onepass", value = "op://Crypt/apple-developer/username", env = false }
 APPLE_TEAM_ID = { provider = "onepass", value = "op://Crypt/apple-developer/Section_6qgogrdycnlqc4x7ngqwchlyvi/team id", env = false }
 APPLE_NOTARYTOOL_PASSWORD = { provider = "onepass", value = "op://Crypt/apple-developer/Section_6qgogrdycnlqc4x7ngqwchlyvi/notarytool app password", env = false }
-
-# voxl's sign-in password on megabookpro (mise/scripts/setup-voxl).
-VOXL_PASSWORD = { provider = "onepass", value = "op://Crypt/voxl/password", env = false }
 
 # Syncthing device IDs of the notes vault peers (mise/scripts/setup-notes-sync).
 SYNCTHING_ID_WOLFHALL = { provider = "onepass", value = "op://Crypt/syncthing-notes/wolfhall", env = false }

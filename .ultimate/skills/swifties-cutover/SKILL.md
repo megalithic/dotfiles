@@ -75,7 +75,7 @@ Then `check` again: every `launchd` line `ok` (a `started before` line means tha
 
 ## 5. Other Macs and report
 
-- **megabookpro is deferred:** list it as pending in the report. Roll it out only when Seth asks, through its own
-  @ultimate, with this skill and its own approval for restarts.
+- Roll out to other Macs only when Seth asks, through each Mac's own @ultimate, with this skill and its own
+  explicit approval from Seth for restarts.
 - Report per machine: landed (sha), pushed (or held), installed (`check` lines `pins` to `codesign`), running
   (`launchd`, `sup`, `notiwatch`), visible checks done or in the Inbox, and who acts next.

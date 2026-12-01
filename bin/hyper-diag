@@ -49,7 +49,7 @@ EOF
   if ! pgrep -qxu "$(id -u)" 'Hammerspoon 2'; then
     echo 'Hammerspoon 2 NOT running'
   elif [[ ! -x "$bin/hs2" ]]; then
-    echo "no hs2 at $bin (run: mise install --force http:hammerspoon2@1.0.0-beta.5)"
+    echo "no hs2 at $bin (run: mise install --force http:hammerspoon2, the host's pin)"
   else
     # hs.ipc stays off (config/hammerspoon2/AGENTS.md), so hs2 normally fails.
     if diag=$(echo 'JSON.stringify({ ...globalThis.hyper.diag(), now: Date.now() })' |

@@ -102,8 +102,11 @@ hooks {
                 check = sshAllowlistCheck
             }
             ["betterleaks-history"] {
+                // Preserve every ref update; hk's from_ref/to_ref cover only the first.
+                stdin = "{{hook_stdin}}"
+                env { ["HK_PUSH_ARGS"] = "{{hook_args}}" }
                 check = new CommandSpec {
-                    command = "betterleaks git --redact --no-banner ."
+                    command = "mise/scripts/check-push-secrets"
                     effect = "read"
                 }
             }
