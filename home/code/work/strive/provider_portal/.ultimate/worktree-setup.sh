@@ -22,7 +22,8 @@ built() {
 # recompile under the 120 s limit. Only checkouts with the same mix.lock compete.
 seed=$src
 best=$(built "$src")
-for dir in $(git -C "$src" worktree list --porcelain | sed -n 's/^worktree //p'); do
+candidates=$(git -C "$src" worktree list --porcelain | sed -n 's/^worktree //p')
+while IFS= read -r dir; do
   if [ "$dir" = "$PWD" ] || [ "$dir" = "$src" ] || ! cmp -s mix.lock "$dir/mix.lock"; then
     continue
   fi
@@ -30,7 +31,9 @@ for dir in $(git -C "$src" worktree list --porcelain | sed -n 's/^worktree //p')
   [ "$score" -gt "$best" ] || continue
   seed=$dir
   best=$score
-done
+done <<EOF
+$candidates
+EOF
 echo "seed: $seed ($best of $(grep -c '^  "[^"]*": {:hex,' mix.lock) dependency builds current)"
 
 # Copy into this worktree's git dir, outside the work tree, then rename into
