@@ -302,12 +302,12 @@ while [[ $# -gt 0 ]]; do
       gh_args+=("$1" "$2")
       shift 2
       ;;
-    --title=*)
+    --title=*|-t?*)
       has_title=true
       gh_args+=("$1")
       shift
       ;;
-    --body=*|--body-file=*)
+    --body=*|--body-file=*|-b?*|-F?*)
       has_body=true
       gh_args+=("$1")
       shift
