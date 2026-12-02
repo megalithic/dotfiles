@@ -66,7 +66,7 @@ export default function inboxItems(host: Host) {
       defineTool({
         name: 'inbox',
         description:
-          "Put something in the project's Inbox for the user to return to: an action they must take later that needs no answer, an artifact you made (path), or a shareable link (url). Anything needing their answer stays a question message. add {kind, title, text, url?, path?, key?}; a repeated key returns its existing item. done {id} marks it complete; list returns open items. Items stay until Done. Use a stable key when retrying an add.",
+          "Put something in the project's Inbox for the user to return to: an artifact you made (path) or a shareable link (url), with nothing to answer. Anything needing the user, a step they must take included, is an ask card instead. add {kind, title, text, url?, path?, key?}; a repeated key returns its existing item. done {id} marks it complete; list returns open items. Items stay until Done. Use a stable key when retrying an add.",
         parameters: obj({
           action: { ...oneOf(['add', 'done', 'list'] as const), type: 'string' },
           kind: opt({ ...oneOf(['action', 'artifact', 'link'] as const), type: 'string' }),

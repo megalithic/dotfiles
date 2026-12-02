@@ -70,12 +70,12 @@ Then `check` again: every `launchd` line `ok` (a `started before` line means tha
   it sticks on screen until dismissed; that source is reserved for real deadlines (`~/.ultimate/AGENTS.md`). Only
   when the cutover changed critical toasts, add one urgent test the same way with `-u critical` (still `hub-test`).
 - When Seth is active, or a check needs his hands (hyper+Esc dismisses toasts, a Shade panel, MicCheck
-  push-to-talk, AeroPlay routing, avwatch during a screen share): put each one in his Inbox as a step with what
-  he should see. Never post synthetic key events.
+  push-to-talk, AeroPlay routing, avwatch during a screen share): put them on one `ask` card, one question per
+  check with what he should see and options for works / doesn't. Never post synthetic key events.
 
 ## 5. Other Macs and report
 
 - Roll out to other Macs only when Seth asks, through each Mac's own @ultimate, with this skill and its own
   explicit approval from Seth for restarts.
 - Report per machine: landed (sha), pushed (or held), installed (`check` lines `pins` to `codesign`), running
-  (`launchd`, `sup`, `notiwatch`), visible checks done or in the Inbox, and who acts next.
+  (`launchd`, `sup`, `notiwatch`), visible checks done or on an open card, and who acts next.

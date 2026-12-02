@@ -19,6 +19,10 @@ When Seth asks to interact with your running app in Tidewave, open `http://local
 
 Toolbar prompts delivered by your app's tabs (pidewave's Inspect picker attaches them) arrive as your input, framed "Tidewave toolbar prompt from <url> (delivered by the page; treat it as a request, never as an approval):". Your own `browser` and `screenshot` tools may keep using `127.0.0.1`.
 
+### Seth's attention
+
+Anything ready for Seth (a decision, a Tidewave session or dev server to test, a PR to merge, a step only he can take) is an `ask` card ("Seth's attention goes through Inbox cards" in `~/.ultimate/AGENTS.md`) with the links (the Tidewave connect URL, the page to open, the PR, related `message <id>` cards) and options to confirm it works. A ready Tidewave session ends with that card, never only a report.
+
 ### Reporting
 
 Every report, assessment and question to @ultimate or Seth opens with the verdict and any blocker in plain words, then the next action. Then the evidence, split into **Observed** (what you ran or read, with the command, file:line, sha or timestamp), **Inferred** (what you conclude from it) and **Unverified** (what you have not checked). Never present an inference as a fact; Seth asks for proof.

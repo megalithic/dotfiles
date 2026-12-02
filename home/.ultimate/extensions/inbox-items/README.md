@@ -4,7 +4,7 @@ Keeps actions, generated artifacts and shareable links in the project's Inbox un
 
 `inbox` is available to @ultimate and its branches, workers and side chats:
 
-- `add {kind: 'action'|'artifact'|'link', title, text, url?, path?, key?}` → the item. Use actions for things the user must do later that need no answer; anything needing an answer stays a question message. Links need an HTTP(S) `url`; artifacts need an absolute `path` or `~/…`. Title and text are trimmed and limited to 120 and 8000 characters; longer values are rejected.
+- `add {kind: 'action'|'artifact'|'link', title, text, url?, path?, key?}` → the item. Anything needing the user, a step they must take included, is an `ask` card instead (`~/.ultimate/AGENTS.md`); actions remain for items with nothing for an agent to follow up. Links need an HTTP(S) `url`; artifacts need an absolute `path` or `~/…`. Title and text are trimmed and limited to 120 and 8000 characters; longer values are rejected.
 - `done {id}` → the completed item. Repeating it keeps the original completion time.
 - `list` → open items.
 
