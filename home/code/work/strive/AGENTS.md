@@ -17,6 +17,7 @@ No greeting, thanks, praise or friendly intro in PR bodies, reviews or comments.
 ## PR titles say what the PR does
 
 - Write the title by hand as one plain sentence that tells someone scanning the PR list what the whole PR does: the outcome, not the first commit's subject. Never use `gh pr create --fill`.
+- PR titles carry no `type(scope):` prefix; the prefix stays on commits.
 - When a PR's scope grows, retitle it with `gh pr edit <n> --title`.
 - Examples of the sentence itself: "Serve the lat.md docs from a LiveView at /dev/docs", "Update dependencies to clear Hex security advisories".
 
