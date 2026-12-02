@@ -120,6 +120,6 @@ if [[ $last == *"config loaded: $want rule"* ]]; then say notiwatch ok "$last (c
 
 # 7. Whether a visible test toast is allowed now (Seth idle at least 5 minutes)
 idle=$(($(ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print $NF; exit}') / 1000000000))
-if ((idle >= 300)); then say idle ok "Seth idle ${idle}s: a test toast is fine"; else say idle wait "Seth active (${idle}s idle): no test toast; put it in his Inbox"; fi
+if ((idle >= 300)); then say idle ok "Seth idle ${idle}s: a test toast is fine"; else say idle wait "Seth active (${idle}s idle): no test toast; ask him on a card"; fi
 
 exit "$fail"
