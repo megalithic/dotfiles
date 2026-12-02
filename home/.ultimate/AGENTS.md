@@ -12,6 +12,17 @@
 - Every agent, including other projects' @ultimates, changes `~/.dotfiles` and anything linked from it only through a branch of the `.dotfiles` hub, or by asking the hub's @ultimate to start one.
 - Never edit the main checkout (`~/.dotfiles`) or a deployed link target (`~/.config/…`, `~/.ultimate/…`, `~/.pi/…`, `~/bin`) in place. The exception: settings files Seth's own apps write through their links.
 
+## Commit signing
+
+This is the one place for this rule; other instructions point here.
+
+- Sign when signing works. When it doesn't (1Password locked or signing fails), don't wait and don't ask: use the fallback. It covers signing only: hooks still run (`--no-verify` stays forbidden), and pushing still needs whatever go-ahead it needed before.
+- Test first, inside the repo (5 s cap, so a locked 1Password never blocks): `timeout 5 git commit-tree -S 4b825dc642cb6eb9a060e54bf8d69288fbee4904 -m t </dev/null >/dev/null 2>&1`. Exit 0 means signing works.
+- Fallback commit: `git -c commit.gpgsign=false commit …`. Never change git config.
+- Fallback push over HTTPS with gh's token instead of the 1Password SSH agent: `git push "https://$(gh api user -q .login)@github.com/<owner>/<repo>.git" <branch>`. The username in the URL is what stops the global `pushInsteadOf` from turning it back into SSH. `gh pr create`, `gh pr edit` and `gh api` need no SSH.
+- Afterwards, once the test passes: sign the commits not pushed yet in one pass, `git rebase --force-rebase --gpg-sign <upstream>`, and show `git diff <old-tip> <new-tip>` is empty. Leave pushed unsigned commits alone unless Seth asks; the report names the commits that went out unsigned (GitHub shows them without "Verified").
+- Never print the token (`gh auth token`, `gh auth status -t`) or the environment.
+
 ## Certainty
 
 - Before naming a cause, check the user's own config and history (key mappings, captures, recent changes) and the logs, and reproduce it. Until then, call the cause unverified.
