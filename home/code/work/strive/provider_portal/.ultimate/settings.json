@@ -12,8 +12,7 @@
       "setup": [
         "sh -e /Users/seth/code/work/strive/provider_portal/.ultimate/worktree-setup.sh",
         "mise exec -- mix deps.get",
-        "mise exec -- mix compile",
-        "MIX_ENV=test mise exec -- mix compile"
+        "mise exec -- mix compile"
       ]
     }
   },
