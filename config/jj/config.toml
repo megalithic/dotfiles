@@ -286,14 +286,31 @@ main = ["bookmark", "move", "main", "--to", "@"]
 pr = ["util", "exec", "--", "bash", "-c", '''
 set -euo pipefail
 
-# Parse args: extract --base, collect rest for gh
+# Parse args: extract --base, collect rest for gh, note title/body
 base="main"
 gh_args=()
+has_title=false
+has_body=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --base)
       base="$2"
       shift 2
+      ;;
+    -t|--title|-b|--body|-F|--body-file)
+      [[ "$1" == -t || "$1" == --title ]] && has_title=true || has_body=true
+      gh_args+=("$1" "$2")
+      shift 2
+      ;;
+    --title=*)
+      has_title=true
+      gh_args+=("$1")
+      shift
+      ;;
+    --body=*|--body-file=*)
+      has_body=true
+      gh_args+=("$1")
+      shift
       ;;
     *)
       gh_args+=("$1")
@@ -318,14 +335,24 @@ if [[ "$bookmark" == "main" ]]; then
   exit 1
 fi
 
+# Title is written by hand, never taken from commits: pass --title, or
+# let gh prompt for it in a terminal.
+if [[ ! -t 0 ]]; then
+  if ! $has_title; then
+    echo 'Error: a PR title is required without a terminal: jj pr --title "<what the PR does>"' >&2
+    exit 1
+  fi
+  $has_body || gh_args+=(--body "")
+fi
+
 echo "Creating PR for bookmark: $bookmark (base: $base)"
 
 # Push the bookmark first
 echo "Pushing $bookmark..."
 jj git push -b "$bookmark"
 
-# Create the PR (--fill uses commit info for title/body)
-gh pr create --head "$bookmark" --base "$base" --fill "${gh_args[@]}"
+# Create the PR (no --fill: the title never comes from a commit subject)
+gh pr create --head "$bookmark" --base "$base" "${gh_args[@]}"
 ''', ""]
 pr-fix = ["util", "exec", "--", "bash", "-c", '''
 set -euo pipefail
@@ -372,6 +399,7 @@ set -euo pipefail
 bookmark=""
 create_pr=false
 draft_pr=false
+pr_args=()
 pass_args=()
 
 while [[ $# -gt 0 ]]; do
@@ -390,6 +418,10 @@ while [[ $# -gt 0 ]]; do
       draft_pr=true
       shift
       ;;
+    -t|--title)
+      pr_args+=(--title "$2")
+      shift 2
+      ;;
     *)
       pass_args+=("$1")
       shift
@@ -407,6 +439,16 @@ if [[ -z "$bookmark" ]]; then
     echo "Did you mean: jj push -b $closest" >&2
   fi
   exit 1
+fi
+
+# PR title is written by hand, never taken from commits: pass --title, or
+# let gh prompt for it in a terminal.
+if $create_pr && [[ ! -t 0 ]]; then
+  if [[ ${#pr_args[@]} -eq 0 ]]; then
+    echo 'Error: a PR title is required without a terminal: jj push -b <bookmark> --pr --title "<what the PR does>"' >&2
+    exit 1
+  fi
+  pr_args+=(--body "")
 fi
 
 # Check if bookmark exists and is not empty
@@ -435,10 +477,10 @@ if $create_pr; then
   echo ""
   if $draft_pr; then
     echo "Creating Draft PR..."
-    gh pr create --head "$bookmark" --base main --fill --draft
+    gh pr create --head "$bookmark" --base main --draft "${pr_args[@]}"
   else
     echo "Creating PR..."
-    gh pr create --head "$bookmark" --base main --fill
+    gh pr create --head "$bookmark" --base main "${pr_args[@]}"
   fi
 fi
 ''', ""]
