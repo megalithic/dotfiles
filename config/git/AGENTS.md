@@ -33,6 +33,9 @@ git/
   linked from `home/.ssh/allowed_signers`). The agent's key selection
   comes from `~/.config/1Password/ssh/agent.toml`
   (`config/1Password/ssh/agent.toml`).
+- When 1Password is locked, agents commit and push unsigned per "Commit
+  signing" in `home/.ultimate/AGENTS.md`, with `-c` flags only; this config
+  stays as is.
 - Runtime deps referenced by `config`: delta (pager), git-lfs (filter), nvim
   (editor + codediff diff/merge tool), fzf (`cof` alias), brew git contrib
   (`jump` alias). All are in

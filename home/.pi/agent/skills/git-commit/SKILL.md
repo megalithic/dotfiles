@@ -33,7 +33,7 @@ test: add integration tests for payment flow
 
 ## Signing
 
-- Always use `git commit -S` to GPG-sign commits
+- Sign when signing works; when 1Password is locked, use the fallback instead of waiting or asking. The rule, its one-line test and the fallback commands: "Commit signing" in `~/.ultimate/AGENTS.md`
 
 ## Commit message rules
 
