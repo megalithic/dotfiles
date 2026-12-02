@@ -15,7 +15,10 @@ Items record the calling conversation. For a side chat, the server reads the reg
 ## User actions
 
 - `add {kind, title, text, url?, path?, key?}` adds an item through HTTP only (`POST /api/extensions/inbox-items/actions/add`, body `{args: …}`), recording the root conversation; validation and key deduplication match the tool. Agents keep using `inbox`.
-- `done {id}` completes the stored item.
+- `done {id}` completes the stored item. When a person completes it (the action's `by.source` is `person`: a click in the Inbox, or `rtm inbox`), the conversation that added it hears so, once, in the same commit, as an `inbox-items.done` entry naming the item's id and title:
+  - Not concluded (neither it nor an owner): an input that wakes it (`whenBusy: 'followUp'`), so an agent that said it would verify afterwards runs. A concluded conversation is never woken; waking it would restart a finished branch's turn and, for a released worktree, recreate its checkout.
+  - Concluded: a note in standing @ultimate's conversation instead (a write, read with its next input), saying nobody else was told.
+  - Nobody is told when an agent completes it (the `inbox` tool, or a page an agent drives, whose writes carry `source: agent`), when it was already done, or when the root added it (HTTP `add`).
 - `open {id}` and `reveal {id}` open an artifact or reveal it in Finder, using macOS `open` and `open -R` through `execFile`, never a shell. Only the stored path is accepted; a leading `~` expands to the user's home directory.
 
 All four are user-only actions. The pane renders Markdown with `MessageResponse`, including highlighted, copyable code blocks; links open in a new tab, artifacts offer Open, Reveal in Finder and Copy path, and every item has Done. A `.md` or `.markdown` artifact also offers **Open in Reader** while the `reader` extension is loaded: it calls `reader/grant {path}` (the Reader then allows exactly that file, and its siblings outside home and temp folders), switches to the item's conversation so the file's thread branches from it, and emits `reader:open` with the granted real path. The Reader knows no Inbox ids. Failures stay visible in the pane.

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { add, done, initial } from '../../home/.ultimate/extensions/inbox-items/lib.ts';
+import { add, done, doneText, initial, tellsAdder } from '../../home/.ultimate/extensions/inbox-items/lib.ts';
 
 const action = { kind: 'action', title: 'Sign in', text: 'Sign in to finish setup.' };
 
@@ -65,5 +65,19 @@ describe('inbox-items', () => {
     expect(() => add(state, { ...boundary, text: 'x'.repeat(8001) }, 1, 1)).toThrow('8000');
     expect(state.next).toBe(2);
     expect(state.items).toHaveLength(1);
+  });
+
+  test("tells the adder only on a person's first completion of an agent's item", () => {
+    const state = initial();
+    const item = add(state, action, 42, 0);
+    expect(tellsAdder(item, 'person')).toBe(true);
+    // Agents (the inbox tool, agent-driven pages) and app writes already know or are not a person.
+    expect(tellsAdder(item, 'agent')).toBe(false);
+    expect(tellsAdder(item, 'app')).toBe(false);
+    expect(tellsAdder(item, undefined)).toBe(false);
+    expect(tellsAdder(done(state, item.id, 1), 'person')).toBe(false);
+    expect(tellsAdder(add(state, action, 1, 2), 'person')).toBe(false);
+    expect(doneText(item, false)).toContain('Inbox item 1 "Sign in"');
+    expect(doneText(item, true)).toContain('#42 added it and is concluded');
   });
 });
