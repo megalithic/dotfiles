@@ -110,8 +110,8 @@ export function linkConversation(
     if (prompt) alert(reason);
     await toast(target, prompt ? `Prompt not delivered: ${reason}` : reason, false);
   };
-  // A prompt on its way; `settled` once its outcome is decided (submitting, or reported as lost).
-  type Job = { target: string; settled: boolean };
+  // A prompt on its way; `settled` once it is submitting or reported as lost; `run` ends once its toast is shown.
+  type Job = { target: string; settled: boolean; run?: Promise<unknown> };
   const inFlight = new Set<Job>();
   // A stop (replacement, reload, the app changing owner) while a prompt waits loses it: say so, never drop it quietly.
   // Called before the link detaches, so the page toast still reaches the tab.
@@ -162,9 +162,9 @@ export function linkConversation(
       change: () => connected(),
       message: (message, tab) => {
         if (message.kind === 'prompt' || message.kind === 'inspect') {
-          const job = message.kind === 'prompt' ? { target: tab.targetId, settled: false } : undefined;
+          const job: Job | undefined = message.kind === 'prompt' ? { target: tab.targetId, settled: false } : undefined;
           if (job) inFlight.add(job);
-          void (async () => {
+          const run = (async () => {
             if (!(await stillOwned(tab.targetId, job))) return;
             if (message.kind === 'inspect') {
               const result = await link.inspect(tab.targetId, false);
@@ -205,6 +205,7 @@ export function linkConversation(
               fail(tab.targetId, error instanceof Error ? error.message : String(error), message.kind === 'prompt'),
             )
             .finally(() => job && inFlight.delete(job));
+          if (job) job.run = run;
         } else if (message.kind === 'focus-pi') {
           void toast(tab.targetId, `This app belongs to Ultimate #${conversation}`, true);
         }
@@ -219,9 +220,14 @@ export function linkConversation(
     ...link,
     stop: () => {
       invalidated = true;
-      // Report prompts still on their way while their tabs are linked: the toast is sent before the detach.
+      // Report prompts still on their way while their tabs are linked: the toast is sent before the detach. A prompt
+      // already submitting keeps the tabs linked until its outcome (sent, or the failure) is shown, at most 10 s.
+      const submitting = [...inFlight].filter((job) => job.settled).map((job) => job.run);
       for (const job of inFlight) void dropped(job);
-      stop();
+      if (!submitting.length) return stop();
+      void Promise.race([Promise.allSettled(submitting), new Promise((resolve) => setTimeout(resolve, 10_000))]).then(
+        stop,
+      );
     },
   };
   return { link, ready };

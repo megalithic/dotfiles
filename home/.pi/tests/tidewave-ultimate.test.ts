@@ -93,6 +93,7 @@ const linkedBrowser = async (url = 'http://admin.localhost:4123/x') => {
   let lease: Registry['apps'][number] | undefined;
   let forgotten = false;
   let refuse: string | undefined;
+  let submitting: Promise<void> | undefined;
   const alerts: string[] = [];
   const submitted: [number, string][] = [];
   const toasted = Promise.withResolvers<string>();
@@ -157,6 +158,8 @@ const linkedBrowser = async (url = 'http://admin.localhost:4123/x') => {
     attachedApp,
     38382,
     async (id, content) => {
+      await submitting;
+
       if (refuse) throw new Error(refuse);
       submitted.push([id, content]);
     },
@@ -188,6 +191,9 @@ const linkedBrowser = async (url = 'http://admin.localhost:4123/x') => {
     },
     hold: (until: Promise<void>) => {
       gate = until;
+    },
+    slow: (until: Promise<void>) => {
+      submitting = until;
     },
     refuses: (reason: string) => {
       refuse = reason;
@@ -308,6 +314,25 @@ test('a prompt the conversation refuses is reported to Seth, not only in the pag
     expect(await browser.toasted).toContain('Prompt not delivered: Conversation #38382 is unavailable');
     expect(browser.alerts).toEqual(['Conversation #38382 is unavailable']);
     expect(browser.submitted).toEqual([]);
+  } finally {
+    browser.stop();
+  }
+});
+
+test('a submission still running when the link stops shows its failure before the tab detaches', async () => {
+  const browser = await linkedBrowser();
+  const release = Promise.withResolvers<void>();
+
+  try {
+    browser.slow(release.promise);
+    browser.refuses('Conversation #38382 is unavailable');
+    browser.send({ kind: 'prompt', text: '<user_prompt>Explain</user_prompt>' });
+    await Bun.sleep(50);
+    browser.link.stop();
+    release.resolve();
+    expect(await browser.toasted).toContain('Prompt not delivered: Conversation #38382 is unavailable');
+    expect(browser.alerts).toEqual(['Conversation #38382 is unavailable']);
+    await browser.closed;
   } finally {
     browser.stop();
   }
