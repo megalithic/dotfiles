@@ -1,0 +1,5 @@
+{
+  "send": true,
+  "receive": true,
+  "credentials": "~/.local/share/fnox/generated/handoff.json"
+}

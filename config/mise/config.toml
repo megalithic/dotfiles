@@ -142,6 +142,8 @@ up = "cd $HOME/.dotfiles && mise run up"
   "/espanso",
   # bun tests, not app config
   "/hammerspoon2/tests",
+  # the NAS relay's bun tests
+  "/nas/handoff/tests",
 ] }
 
 "~" = { source = "~/.dotfiles/home", mode = "symlink-each", manifest = "git", exclude = [
@@ -191,6 +193,7 @@ pidewaved = "github:megalithic/swifties"
 avwatchd = "github:megalithic/swifties"
 shade = "github:megalithic/swifties"
 sup = "github:megalithic/swifties"
+# handoffd = "github:megalithic/swifties"
 tmux = "http:tmux"
 
 [tools]
@@ -378,6 +381,21 @@ version = "0.19.0"
 os = ["macos"]
 asset_pattern = "sup-{{ version }}-macos26-arm64.zip"
 bin_path = "Sup.app/Contents/MacOS"
+
+# handoffd: Handoff's Mac daemon (config/nas/handoff/README.md). Prepared, not
+# active: uncomment this, its [tool_alias] line and its LaunchAgent once a
+# swifties release ships handoffd (the swifties-cutover skill's prepare then
+# bumps it with the others).
+# [tools.handoffd]
+# version = "<release>"
+# os = ["macos"]
+# asset_pattern = "handoffd-{{ version }}-macos26-arm64.zip"
+# postinstall = '''
+# set -eu
+# mkdir -p "$HOME/.local/bin"
+# cp "$MISE_TOOL_INSTALL_PATH/handoffd" "$HOME/.local/bin/.handoffd.tmp"
+# mv -f "$HOME/.local/bin/.handoffd.tmp" "$HOME/.local/bin/handoffd"
+# '''
 
 [tools.tmux]
 version = "3.8"
@@ -827,6 +845,20 @@ throttle_interval = 10
 stdout_path = "~/.cache/sup-stdout.log"
 stderr_path = "~/.cache/sup-stderr.log"
 
+# handoffd: Handoff (config/nas/handoff). Sends this Mac's copies to the relay
+# and puts what other devices copy on its pasteboard. ~/.config/handoffd/config.json
+# holds the defaults (send and receive on); `handoffd send off` (or its hotkey,
+# cmd+ctrl+shift+v) overrides them in ~/.local/state/handoffd/state.json and
+# survives restarts. Credentials come from `mise run update:fnox`.
+# Prepared, not active: uncomment with [tools.handoffd] above.
+# [bootstrap.macos.launchd.agents."io.swifties.handoff"]
+# program = "~/.local/bin/handoffd"
+# run_at_load = true
+# keep_alive = true
+# throttle_interval = 10
+# stdout_path = "/dev/null"
+# stderr_path = "~/Library/Logs/handoffd.log"
+
 # Hammerspoon 2, beside v1 (config/hammerspoon2). Restarted only after a crash,
 # so quitting it from its menu keeps it quit. lib/seams.js calls the shade and
 # sup mise shims by absolute path, not through PATH.
@@ -998,6 +1030,11 @@ run = [
   '''nvim --headless "+Lazy! sync" +qa''',
   '''nvim --headless "+lua require('nvim-treesitter').update():wait(300000)" +qa''',
 ]
+
+[tasks."setup:handoff"]
+description = "Handoff relay: `-- nas` deploys it on the NAS (needs Seth's go), `-- render` writes this Mac's handoffd credentials"
+run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-handoff"
+raw = true
 
 [tasks."update:fnox"]
 description = "Refresh fnox cache and generated secret artifacts"

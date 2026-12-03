@@ -107,6 +107,12 @@ SYNCTHING_ID_WORKBOOKPRO = { provider = "onepass", value = "op://Crypt/syncthing
 COZI_USERNAME = { provider = "onepass", value = "op://Crypt/tsfx5wfd3kzuauzl5h4m3dct5i/COZI_USERNAME", env = false }
 COZI_PASSWORD = { provider = "onepass", value = "op://Crypt/tsfx5wfd3kzuauzl5h4m3dct5i/COZI_PASSWORD", env = false }
 
+# Handoff relay token (config/nas/handoff): its own profile, so update:fnox's
+# cache sync and coverage check never need the item; `setup-handoff render`
+# reads it at the end of update:fnox and skips while the item doesn't exist.
+[profiles.handoff.secrets]
+HANDOFF_TOKEN = { provider = "onepass", value = "op://Crypt/handoff/password", env = false }
+
 # Hardware-backed 1Password bootstrap token. Keep it outside the default
 # profile so routine `fnox exec` calls never prompt for a YubiKey touch.
 [profiles.bootstrap.secrets]

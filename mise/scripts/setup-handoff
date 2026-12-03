@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Handoff relay (config/nas/handoff) setup. Never prints the token or the login.
+#
+#   setup-handoff render [fnox-config]  Mac: write handoffd's credentials file
+#       (~/.local/share/fnox/generated/handoff.json, 0600: {url, token}) from
+#       fnox HANDOFF_TOKEN and the NAS's tailnet name. Runs at the end of
+#       `mise run update:fnox`; skips while the 1Password item doesn't exist.
+#   setup-handoff nas                   Deploy the relay on the NAS over ssh:
+#       create the 1Password item when missing, copy the compose project and its
+#       secrets, start it, and point `tailscale serve --https=8443` at its socket.
+#       Changes the NAS and its Tailscale serve config: only with Seth's go.
+set -euo pipefail
+
+die() {
+  echo "setup-handoff: $*" >&2
+  exit 1
+}
+
+nas="${HANDOFF_NAS:-wolfhall}"
+port=8443
+remote=/volume1/docker/handoff
+source_dir="${DOTFILES_DIR:-$HOME/.dotfiles}/config/nas/handoff"
+output="${XDG_DATA_HOME:-$HOME/.local/share}/fnox/generated/handoff.json"
+op_ref="op://Crypt/handoff/password"
+op_account=my.1password.com
+
+status_json() { tailscale status --json 2>/dev/null; }
+
+nas_url() {
+  local name
+  name="$(status_json | jq -r --arg n "$nas" '[.Peer[] | select(.HostName == $n) | .DNSName][0] // empty')"
+  [[ -n $name ]] || return 1
+  printf 'https://%s:%s' "${name%.}" "$port"
+}
+
+render() {
+  local config="${1:-}" args=(-P handoff get HANDOFF_TOKEN) token url tmp
+  [[ -z $config ]] || args+=(--config "$config" --no-daemon)
+  if ! token="$(fnox "${args[@]}" 2>/dev/null)" || [[ -z $token ]]; then
+    echo "setup-handoff: skipped, no 1Password item Crypt/handoff yet (setup-handoff nas creates it)"
+    return 0
+  fi
+  if ! url="$(nas_url)"; then
+    echo "setup-handoff: skipped, no tailnet device named $nas (is Tailscale up?)"
+    return 0
+  fi
+  umask 077
+  mkdir -p "$(dirname "$output")"
+  tmp="$(mktemp "$output.XXXXXX")"
+  trap 'rm -f "$tmp"' RETURN
+  jq -n --arg url "$url" --arg token "$token" '{url: $url, token: $token}' >"$tmp"
+  chmod 0600 "$tmp"
+  if [[ -f $output ]] && cmp -s "$tmp" "$output"; then
+    echo "setup-handoff: unchanged $output"
+    return 0
+  fi
+  mv -f "$tmp" "$output"
+  echo "setup-handoff: rendered $output"
+}
+
+deploy_nas() {
+  local login token
+  login="$(status_json | jq -r '.User[(.Self.UserID | tostring)].LoginName // empty')"
+  [[ -n $login ]] || die "could not read this Mac's tailnet login"
+
+  if ! op read --account "$op_account" "$op_ref" >/dev/null 2>&1; then
+    op item create --account "$op_account" --vault Crypt --category password --title handoff \
+      --generate-password='letters,digits,40' >/dev/null || die "could not create 1Password item Crypt/handoff"
+    echo "setup-handoff: created 1Password item Crypt/handoff"
+  fi
+  token="$(op read --account "$op_account" "$op_ref")"
+  [[ ${#token} -ge 32 ]] || die "Crypt/handoff password is shorter than 32 characters"
+
+  # Folders owned by seth (1000:10, the relay's user), 0700; secrets 0600.
+  # shellcheck disable=SC2029 # $remote expands here on purpose.
+  ssh "$nas" "mkdir -p $remote/secrets $remote/run && chmod 700 $remote $remote/secrets $remote/run"
+  for f in compose.yaml main.ts relay.ts; do
+    # shellcheck disable=SC2029
+    ssh "$nas" "cat > $remote/${f/compose.yaml/docker-compose.yaml}" <"$source_dir/$f"
+  done
+  # shellcheck disable=SC2029
+  printf '%s' "$login" | ssh "$nas" "umask 077 && cat > $remote/secrets/login"
+  # shellcheck disable=SC2029
+  printf '%s' "$token" | ssh "$nas" "umask 077 && cat > $remote/secrets/token"
+  # shellcheck disable=SC2029
+  ssh "$nas" "cd $remote && docker compose up -d"
+
+  # The tailscale container must mount $remote/run (config/nas/tailscale/compose.yaml).
+  ssh "$nas" "docker exec tailscale test -S /run/handoff/relay.sock" ||
+    die "the tailscale container can't see the socket: redeploy config/nas/tailscale/compose.yaml first"
+  # Funnel must never reach the relay.
+  if ssh "$nas" "docker exec tailscale tailscale serve status --json" | jq -e '.AllowFunnel // {} | length > 0' >/dev/null; then
+    die "Funnel is on for $nas; refusing to add the relay"
+  fi
+  # shellcheck disable=SC2029
+  ssh "$nas" "docker exec tailscale tailscale serve --bg --https=$port unix:/run/handoff/relay.sock" >/dev/null
+  url="$(nas_url)" || die "no tailnet device named $nas"
+  # Through Serve, both auth layers: the header file keeps the token out of argv.
+  curl -fsS --max-time 10 -H @<(printf 'Authorization: Bearer %s\n' "$token") "$url/v1/health" >/dev/null ||
+    die "relay health check through Serve failed: $url/v1/health"
+  echo "setup-handoff: relay up at $url"
+  render
+}
+
+case "${1:-}" in
+  render) render "${2:-}" ;;
+  nas) deploy_nas ;;
+  *) die "usage: setup-handoff render [fnox-config] | nas" ;;
+esac
