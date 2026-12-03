@@ -14,6 +14,9 @@ services:
       TS_EXTRA_ARGS: --accept-dns=false
     volumes:
       - tailscale-state:/var/lib/tailscale
+      # Handoff relay's socket for `tailscale serve --https=8443
+      # unix:/run/handoff/relay.sock` (config/nas/handoff/README.md).
+      - /volume1/docker/handoff/run:/run/handoff
     devices:
       - /dev/net/tun:/dev/net/tun
     cap_add:

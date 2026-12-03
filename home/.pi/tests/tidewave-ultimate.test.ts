@@ -2,7 +2,15 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appPorts, linkConversation, listing, openApp, type Run } from '../../.ultimate/extensions/tidewave/lib.ts';
+import {
+  appPorts,
+  conversationApp,
+  linkConversation,
+  listing,
+  openApp,
+  ownApps,
+  type Run,
+} from '../../.ultimate/extensions/tidewave/lib.ts';
 import type { Registry } from '../agent/lib/registry.ts';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'tidewave-')));
@@ -84,6 +92,9 @@ const linkedBrowser = async (url = 'http://admin.localhost:4123/x') => {
   let gate: Promise<void> | undefined;
   let lease: Registry['apps'][number] | undefined;
   let forgotten = false;
+  let refuse: string | undefined;
+  let submitting: Promise<void> | undefined;
+  const alerts: string[] = [];
   const submitted: [number, string][] = [];
   const toasted = Promise.withResolvers<string>();
   const closed = Promise.withResolvers<void>();
@@ -147,6 +158,9 @@ const linkedBrowser = async (url = 'http://admin.localhost:4123/x') => {
     attachedApp,
     38382,
     async (id, content) => {
+      await submitting;
+
+      if (refuse) throw new Error(refuse);
       submitted.push([id, content]);
     },
     async () => {
@@ -159,6 +173,7 @@ const linkedBrowser = async (url = 'http://admin.localhost:4123/x') => {
     },
     `http://127.0.0.1:${browser.port}`,
     () => lease,
+    (reason) => alerts.push(reason),
   );
 
   await ready;
@@ -167,6 +182,7 @@ const linkedBrowser = async (url = 'http://admin.localhost:4123/x') => {
     link,
     url,
     submitted,
+    alerts,
     toasted: toasted.promise,
     closed: closed.promise,
     forgotten: () => forgotten,
@@ -175,6 +191,12 @@ const linkedBrowser = async (url = 'http://admin.localhost:4123/x') => {
     },
     hold: (until: Promise<void>) => {
       gate = until;
+    },
+    slow: (until: Promise<void>) => {
+      submitting = until;
+    },
+    refuses: (reason: string) => {
+      refuse = reason;
     },
     leased: (app: Registry['apps'][number]) => {
       lease = app;
@@ -237,6 +259,8 @@ for (const kind of ['prompt', 'inspect'] as const) {
       expect(toast).toContain(', false)');
       await browser.closed;
       expect(browser.submitted).toEqual([]);
+      // Only a lost prompt reaches Seth outside the page.
+      expect(browser.alerts).toEqual(kind === 'prompt' ? [expect.stringContaining(error)] : []);
       expect(browser.forgotten()).toBe(true);
       expect(browser.link.state()).toBe('down');
       expect(browser.link.tabs()).toEqual([]);
@@ -258,6 +282,9 @@ test('a prompt still resolving ownership is dropped when the link stops', async 
     release.resolve();
     await Bun.sleep(50);
     expect(browser.submitted).toEqual([]);
+    // Lost, but never quietly: Seth hears it outside the page, and the page shows it before the link detaches.
+    expect(browser.alerts).toEqual([expect.stringContaining('copy it again')]);
+    expect(await browser.toasted).toContain('Prompt not delivered: the link to #38382 was replaced');
   } finally {
     browser.stop();
   }
@@ -275,6 +302,89 @@ test('a pi lease taken while ownership resolves wins over the prompt', async () 
     expect(browser.forgotten()).toBe(true);
   } finally {
     browser.stop();
+  }
+});
+
+test('a prompt the conversation refuses is reported to Seth, not only in the page', async () => {
+  const browser = await linkedBrowser();
+
+  try {
+    browser.refuses('Conversation #38382 is unavailable');
+    browser.send({ kind: 'prompt', text: '<user_prompt>Explain</user_prompt>' });
+    expect(await browser.toasted).toContain('Prompt not delivered: Conversation #38382 is unavailable');
+    expect(browser.alerts).toEqual(['Conversation #38382 is unavailable']);
+    expect(browser.submitted).toEqual([]);
+  } finally {
+    browser.stop();
+  }
+});
+
+test('a submission still running when the link stops shows its failure before the tab detaches', async () => {
+  const browser = await linkedBrowser();
+  const release = Promise.withResolvers<void>();
+
+  try {
+    browser.slow(release.promise);
+    browser.refuses('Conversation #38382 is unavailable');
+    browser.send({ kind: 'prompt', text: '<user_prompt>Explain</user_prompt>' });
+    await Bun.sleep(50);
+    browser.link.stop();
+    // However long the submission takes, the tab stays linked until its outcome is shown.
+    await Bun.sleep(300);
+    expect(browser.link.tabs()).toHaveLength(1);
+    release.resolve();
+    expect(await browser.toasted).toContain('Prompt not delivered: Conversation #38382 is unavailable');
+    expect(browser.alerts).toEqual(['Conversation #38382 is unavailable']);
+    await browser.closed;
+  } finally {
+    browser.stop();
+  }
+});
+
+test("a hub links only its own conversations' apps", async () => {
+  const other = realpathSync(mkdtempSync(join(tmpdir(), 'tidewave-other-')));
+
+  try {
+    const app = (port: number, home: string): Registry['apps'][number] => ({
+      ...attachedApp,
+      port,
+      owner: { kind: 'ultimate', home, project: '/app', conversation: port, url: 'http://127.0.0.1:4747' },
+    });
+
+    const pi: Registry['apps'][number] = { ...attachedApp, port: 3, owner: { kind: 'pi', pid: 12 } };
+    const registry = { machine: 'm', at: '', pis: [], ultimates: [], apps: [app(1, root), app(2, other), pi] };
+    expect((await ownApps(registry, root)).map(({ port }) => port)).toEqual([1]);
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test("an app named after a conversation but run from another directory is not that conversation's", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'tidewave-home-')));
+
+  try {
+    const named = (appRoot: string): Registry => ({
+      machine: 'm',
+      at: '',
+      pis: [],
+      ultimates: [],
+      apps: [
+        {
+          ...attachedApp,
+          root: appRoot,
+          owner: { kind: 'ultimate', home, project: '/app', conversation: 38382, url: 'http://127.0.0.1:4747' },
+        },
+      ],
+    });
+
+    const git: Run = async () => `${root}\n`;
+    // Any process can name its directory ult-<hash>-38382; only the conversation's own worktree counts.
+    await expect(conversationApp(home, 38382, root, async () => named(tmpdir()), git)).rejects.toThrow(
+      "not #38382's worktree",
+    );
+    expect((await conversationApp(home, 38382, root, async () => named(root), git)).port).toBe(4123);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });
 

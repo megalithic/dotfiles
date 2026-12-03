@@ -1,0 +1,36 @@
+# Handoff relay (PROTOCOL.md): the last item per type, in memory only, for
+# Seth's own devices. No network at all: it listens on a unix socket that the
+# tailscale container's `tailscale serve --https=8443` proxies to, so only the
+# tailnet reaches it, and Serve's identity header plus a bearer token gate it.
+#
+# Deployed over ssh by `mise run setup:handoff -- nas` (mise/scripts/setup-handoff),
+# into /volume1/docker/handoff. It also needs the run/ folder mounted into the
+# tailscale container (config/nas/tailscale/compose.yaml). README.md has the steps.
+services:
+  handoff:
+    # Same Bun as the repo's mise.toml. Bump deliberately.
+    image: oven/bun:1.4.2-slim
+    container_name: handoff
+    # seth on the NAS: owns secrets/ and run/ (both 0700).
+    user: "1000:10"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    tmpfs: [/tmp]
+    environment:
+      # Read-only root: no transpiler cache, and HOME on the tmpfs.
+      - BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
+      - HOME=/tmp
+      - HANDOFF_SECRETS=/secrets
+      - HANDOFF_SOCKET=/run/handoff/relay.sock
+    command: [bun, /app/main.ts]
+    volumes:
+      - ./main.ts:/app/main.ts:ro
+      - ./relay.ts:/app/relay.ts:ro
+      # login and token, 0600, written by setup:handoff; never in the repo.
+      - ./secrets:/secrets:ro
+      # The socket; the tailscale container mounts the same folder.
+      - ./run:/run/handoff
+    restart: unless-stopped

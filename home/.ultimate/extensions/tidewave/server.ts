@@ -7,13 +7,17 @@ import { defineExtension, defineTool } from '@earendil-works/pi-durable';
 import type { ConversationId, Harness } from '@earendil-works/pi-durable';
 import { toLlmContent } from '@earendil-works/pi-mcp';
 import { map, obj, opt, str, unknown } from '@earendil-works/pi-schema';
-import { conversationApp, linkConversation, listing, openApp, type LinkedApp } from './lib.ts';
+import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { readRegistry, withUltimateApps } from '../../../.pi/agent/lib/registry.ts';
+import { conversationApp, linkConversation, listing, openApp, ownApps, type LinkedApp } from './lib.ts';
 
 type Host = {
   home: string;
   harness(): Harness;
   resource<T>(key: string, create: () => T): T;
-  onOpen(callback: () => Promise<void>): void;
+  onOpen(callback: (opened: AsyncDisposableStack) => Promise<void>): void;
   onClose(callback: () => Promise<void>): void;
 };
 
@@ -54,6 +58,22 @@ const CALL_TIMEOUT = 10 * 60_000;
 const failure = (text: string) => ({ output: [{ type: 'text' as const, text }], isError: true });
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** How often a hub looks for its conversations' apps: a new or restarted dev server is linked within this. */
+const RECONCILE_MS = 5_000;
+
+/** A critical toast through notify (notiwatchd), opening the conversation; it names the reason, never the prompt. */
+function alertSeth(home: string, id: number, reason: string) {
+  let open: string[] = [];
+  try {
+    const { port } = JSON.parse(readFileSync(join(home, 'ultimate.lock'), 'utf8')) as { port?: unknown };
+    if (typeof port === 'number') open = ['-o', `http://127.0.0.1:${port}/?conversation=${id}`];
+  } catch {}
+  const args = ['-u', 'critical', '-s', 'tidewave', '-g', `tidewave-${id}`, '-t', 'Tidewave prompt not delivered'];
+  execFile(join(process.env.HOME ?? '', 'bin/notify'), [...args, '-m', `#${id}: ${reason}`, ...open], { timeout: 10_000 }, (error) => {
+    if (error) console.error(`Tidewave #${id}: notify failed: ${message(error)}`);
+  });
+}
 
 async function cwdOf(host: Host, id: number, ctx: Context): Promise<string> {
   const agent = await (await host.harness().conversation(id as ConversationId, ctx))?.agent(ctx);
@@ -97,17 +117,15 @@ export default function tidewave(host: Host) {
       () => {
         if (remembered.get(id) === entry) remembered.delete(id);
       },
+      undefined,
+      undefined,
+      (reason) => alertSeth(host.home, id, reason),
     );
     const entry = { port: app.port, origin: app.origin, link };
     remembered.set(id, entry);
-    try {
-      await ready;
-      return entry;
-    } catch (error) {
-      link.stop();
-      if (remembered.get(id) === entry) remembered.set(id, { port: app.port, origin: app.origin });
-      throw error;
-    }
+    // The link stays up without Helium or tabs: it reconnects to CDP itself and links tabs as they open.
+    await ready;
+    return entry;
   };
   const controller = {
     attach(id: number): Promise<LinkedApp> {
@@ -120,10 +138,47 @@ export default function tidewave(host: Host) {
     },
   };
   controllers.set(host, controller);
-  host.onOpen(async () => {
-    for (const id of remembered.keys()) {
-      await controller.attach(id).catch((error) => console.error(`Tidewave #${id}: ${message(error)}`));
+  // Every app a conversation of this hub runs gets a standing link, found by process each round: nothing to
+  // register, so a hub, dev-server or pidewaved restart needs nobody to attach again. A link whose app went away
+  // stays until a prompt finds it gone (and says so loudly) or the next round links the app's new port.
+  const lastError = new Map<number, string>();
+  const reconcile = async () => {
+    const own = await ownApps(await withUltimateApps(readRegistry()), host.home);
+    const ids = new Set(own.flatMap((app) => (app.owner.kind === 'ultimate' ? [app.owner.conversation] : [])));
+    // An app that stopped, moved to a pi or changed owner: drop its link now, so it never acts on another's tab.
+    for (const [id, entry] of remembered) {
+      if (ids.has(id) || pending.has(id)) continue;
+      entry.link?.stop();
+      remembered.delete(id);
     }
+    for (const app of own) {
+      if (closed || app.owner.kind !== 'ultimate') return;
+      const id = app.owner.conversation;
+      const current = remembered.get(id);
+      if (current?.link && current.port === app.port && current.origin === app.origin) continue;
+      await controller.attach(id).then(
+        () => lastError.delete(id),
+        (error) => {
+          // Logged once per reason, not every round (Helium closed, a pi lease on the worktree).
+          if (lastError.get(id) !== message(error)) console.error(`Tidewave #${id}: ${message(error)}`);
+          lastError.set(id, message(error));
+        },
+      );
+    }
+  };
+  host.onOpen(async (opened: AsyncDisposableStack) => {
+    let running = false;
+    const round = () => {
+      if (running || closed) return;
+      running = true;
+      void reconcile()
+        .catch((error) => console.error(`Tidewave: ${message(error)}`))
+        .finally(() => (running = false));
+    };
+    round();
+    const timer = setInterval(round, RECONCILE_MS);
+    timer.unref?.();
+    opened.defer(() => clearInterval(timer));
   });
   host.onClose(async () => {
     closed = true;
