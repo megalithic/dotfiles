@@ -34,7 +34,11 @@ expect "unrecorded commits are listed" "2" "$("$script" missing "$base" "$two" |
 if push_input "$two" "$base" | "$script" pre-push 2>/dev/null; then expect "pre-push refuses" refused passed; fi
 push_input "$two" "$base" other | "$script" pre-push # Only main is gated.
 
+if printf 'refs/heads/main %s refs/heads/main %s' "$two" "$base" | "$script" pre-push 2>/dev/null; then
+  expect "unterminated unreviewed row is refused" refused passed
+fi
 "$script" record "$base" "$two" '#42' >/dev/null
+printf 'refs/heads/main %s refs/heads/main %s' "$two" "$base" | "$script" pre-push
 expect "recorded range passes" "" "$("$script" missing "$base" "$two")"
 push_input "$two" "$base" | "$script" pre-push
 
@@ -47,6 +51,19 @@ expect "rebased commits stay recorded" "" "$("$script" missing "$base" HEAD)"
 git commit -q --amend -m "two, reworded"
 expect "reworded commit needs review" "1" "$("$script" missing "$base" HEAD | wc -l | tr -d ' ')"
 git reset -q --hard "$two"
+# Whitespace matters (indentation, string literals): same message, new review.
+sed -i 's/^two$/two /' file
+git commit -q -a --amend --no-edit
+expect "whitespace-only amend needs review" "1" "$("$script" missing "$base" HEAD | wc -l | tr -d ' ')"
+git reset -q --hard "$two"
+
+# Malformed hook input fails closed.
+if printf 'refs/heads/main %s refs/heads/main\n' "$two" | "$script" pre-push 2>/dev/null; then
+  expect "short row is rejected" refused passed
+fi
+if printf 'refs/heads/main main refs/heads/main %s\n' "$base" | "$script" pre-push 2>/dev/null; then
+  expect "non-oid row is rejected" refused passed
+fi
 
 # A clean merge needs no record; its side commit does.
 git checkout -q -b side "$base"

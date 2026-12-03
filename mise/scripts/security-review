@@ -5,10 +5,11 @@
 #   security-review missing <base> <head>          list commits in base..head with no record
 #   security-review pre-push                       hk pre-push step: refuse unreviewed commits to main
 #
-# Commits are keyed by content (patch-id plus message), not sha, so @ultimate's
-# signing rebase keeps them recorded. A merge needs no record when it is the clean
-# automatic merge of its parents; a merge with resolved conflicts is keyed by its tree. The record is local to the clone, shared by its
-# worktrees: <git-common-dir>/security-reviews.
+# Commits are keyed by exact content (the change's paths, modes and blob ids, plus
+# the message), not sha, so @ultimate's signing rebase keeps them recorded. A merge
+# needs no record when it is the clean automatic merge of its parents; a merge with
+# resolved conflicts is keyed by its tree. The record is local to the clone, shared
+# by its worktrees: <git-common-dir>/security-reviews.
 set -euo pipefail
 
 fail() {
@@ -16,20 +17,20 @@ fail() {
   exit 1
 }
 
+is_oid() { [[ "$1" =~ ^[0-9a-f]{40}$ || "$1" =~ ^[0-9a-f]{64}$ ]]; }
+
 store() { printf '%s/security-reviews' "$(git rev-parse --path-format=absolute --git-common-dir)"; }
 
 key() {
-  local patch
+  local diff
   if [[ "$(git log -1 --format=%P "$1" | wc -w)" -gt 1 ]]; then
-    {
-      printf 'merge %s\n' "$(git rev-parse "$1^{tree}")"
-      git log -1 --format=%B "$1"
-    } | git hash-object --stdin
-    return
+    diff="merge $(git rev-parse "$1^{tree}")"
+  else
+    # Exact content: paths, modes and blob ids of the change (patch-id ignores whitespace).
+    diff=$(git diff-tree -r --root --full-index --no-commit-id --no-renames "$1") || fail "cannot read $1"
   fi
-  patch=$(git show --format= --no-color "$1" | git patch-id --stable | cut -d' ' -f1)
   {
-    printf '%s\n' "${patch:-empty}"
+    printf '%s\n' "${diff:-empty}"
     git log -1 --format=%B "$1"
   } | git hash-object --stdin
 }
@@ -43,9 +44,10 @@ clean_merge() {
 }
 
 missing() {
-  local base=$1 head=$2 file commit
+  local base=$1 head=$2 file commit commits
   file=$(store)
-  for commit in $(git rev-list --reverse "$base..$head"); do
+  commits=$(git rev-list --reverse "$base..$head") || fail "cannot list $base..$head"
+  for commit in $commits; do
     if [[ "$(git log -1 --format=%P "$commit" | wc -w)" -gt 1 ]] && clean_merge "$commit"; then
       continue
     fi
@@ -56,12 +58,13 @@ missing() {
 }
 
 record() {
-  local base=$1 head=$2 review=$3 file commit when
+  local base=$1 head=$2 review=$3 file commit commits when
   [[ "$review" =~ ^#?[0-9]+$ ]] || fail "review must be the reviewer-security conversation id, like #12345"
   base=$(git rev-parse --verify "$base^{commit}") && head=$(git rev-parse --verify "$head^{commit}")
   file=$(store)
   when=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  for commit in $(git rev-list --reverse "$base..$head"); do
+  commits=$(git rev-list --reverse "$base..$head") || fail "cannot list $base..$head"
+  for commit in $commits; do
     printf '%s\t%s\t#%s\t%s..%s\t%s\n' "$(key "$commit")" "$commit" "${review#\#}" "$base" "$head" "$when" >>"$file"
   done
   printf 'recorded %s commits of %s..%s from %s\n' "$(git rev-list --count "$base..$head")" \
@@ -69,14 +72,17 @@ record() {
 }
 
 pre_push() {
-  local local_ref local_oid remote_ref remote_oid extra unreviewed status=0
-  while read -r local_ref local_oid remote_ref remote_oid extra; do
-    [[ -n "$local_ref" && -z "$extra" ]] || fail "invalid pre-push input"
+  local line _local_ref local_oid remote_ref remote_oid extra unreviewed status=0
+  # Fail closed: every row, an unterminated last one included, is checked whole.
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    read -r _local_ref local_oid remote_ref remote_oid extra <<<"$line"
+    [[ -n "$remote_oid" && -z "$extra" ]] || fail "invalid pre-push input"
+    if ! is_oid "$local_oid" || ! is_oid "$remote_oid"; then fail "invalid pre-push input"; fi
     [[ "$remote_ref" == refs/heads/main ]] || continue
     [[ "$local_oid" =~ ^0+$ ]] && continue
     [[ "$remote_oid" =~ ^0+$ ]] && fail "refusing to create main remotely; push it by hand with HK=0 if intended"
     git rev-parse --verify -q "${remote_oid}^{commit}" >/dev/null || fail "fetch the target remote before pushing main"
-    unreviewed=$(missing "$remote_oid" "$local_oid")
+    unreviewed=$(missing "$remote_oid" "$local_oid") || fail "cannot check $remote_oid..$local_oid"
     if [[ -n "$unreviewed" ]]; then
       printf 'security-review: these commits have no recorded reviewer-security APPROVED:\n%s\n' "$unreviewed" >&2
       printf 'Run reviewer-security on %s..%s, then: mise/scripts/security-review record %s %s <#review>\n' \
