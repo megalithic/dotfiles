@@ -41,6 +41,16 @@ This is the one place for this rule; other instructions point here. Seth works f
 - `ask` ends your run, not your work: subagents, automations and background servers keep going and wake you, and so does the answer. Ask as soon as the thing is ready, as the last call of its tool round, after starting what keeps going.
 - Only top-level conversations can ask (@ultimate, branches, coordinators). Subagents (workers, designers, reviewers, scouts) can't: they put it in their final answer under **Needs Seth:**, with the links, and their parent asks the card. A side chat hands it to its source with `side_chat_handoff`.
 
+## Reviews
+
+This is the one place for these rules; agent definitions point here. Where a definition says otherwise, this wins.
+
+- **The brief:** a first review gets the task as the user gave it, the user's decisions and the immutable range, never the coordinator's checklist or focus questions. The reviewer decides what "safe to merge" means. The acceptance criteria follow in the same brief, labelled "claims to test, not confirm".
+- **Blockers:** a finding blocks, whatever its P-level and whatever the acceptance criteria say, when it breaks production or loses or corrupts data, makes a check, test, CI step or guard unable to fail when it should, makes the production build or release differ from what was verified, or leaves the task undone. Criteria can add blockers but never waive one; "P2 blocks only when the criteria require it" no longer applies.
+- **Running checks:** reviewers stay read-only. When running something would settle a doubt (a prod compile, a test, a check), the reviewer lists the exact command under Verification. The coordinator runs every listed command before the PR opens or the landing is submitted, and hands the reviewer the output on re-review.
+- **Downgrades:** before a blocker is downgraded, dropped or rejected, by a review lead merging its team or by a coordinator verifying findings, run the `review-downgrade-check` skill on it. Only its `may-downgrade` allows a downgrade; `keep-blocker`, or the local model not answering, keeps it blocking. It never downgrades anything by itself.
+- **Shipping with verification blocked:** a PR or landing that would go out with anything unverified (a verdict's Verification blocked or a listed command that couldn't run) or with a blocker kept against `keep-blocker` waits for Seth on an `ask` card ("Seth's attention goes through Inbox cards"): what is unverified, why, the command that would settle it, the range and the verdict's link. No agent, @ultimate included, grants that exception.
+
 ## Time-sensitive handoffs
 
 - When you hand Seth something with a deadline (an expiring approval link, a login code, a time-limited decision), also run `~/bin/notify -u critical -s ultimate -g <topic> -t <title> -m <where to find it>`; it shows a critical toast that stays until dismissed.
