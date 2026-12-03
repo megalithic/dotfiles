@@ -110,12 +110,20 @@ export function linkConversation(
     if (prompt) alert(reason);
     await toast(target, prompt ? `Prompt not delivered: ${reason}` : reason, false);
   };
+  // A prompt on its way; `settled` once its outcome is decided (submitting, or reported as lost).
+  type Job = { target: string; settled: boolean };
+  const inFlight = new Set<Job>();
   // A stop (replacement, reload, the app changing owner) while a prompt waits loses it: say so, never drop it quietly.
-  const dropped = (target: string, prompt: boolean) =>
-    prompt ? fail(target, `the link to #${conversation} was replaced while it was sent; copy it again.`, true) : undefined;
-  const stillOwned = async (target: string, prompt: boolean): Promise<boolean> => {
+  // Called before the link detaches, so the page toast still reaches the tab.
+  const dropped = (job: Job | undefined) => {
+    if (!job || job.settled) return;
+    job.settled = true;
+    return fail(job.target, `the link to #${conversation} was replaced while it was sent; copy it again.`, true);
+  };
+  const stillOwned = async (target: string, job: Job | undefined): Promise<boolean> => {
+    const prompt = !!job;
     if (invalidated) {
-      await dropped(target, prompt);
+      await dropped(job);
       return false;
     }
     try {
@@ -129,12 +137,13 @@ export function linkConversation(
         current.owner.conversation !== conversation
       )
         throw new Error('Attach its current app again.');
-      if (invalidated) await dropped(target, prompt);
+      if (invalidated) await dropped(job);
       return !invalidated;
     } catch (error) {
       invalidated = true;
       forget();
       const reason = error instanceof Error ? error.message : String(error);
+      if (job) job.settled = true;
       try {
         await fail(
           target,
@@ -153,8 +162,10 @@ export function linkConversation(
       change: () => connected(),
       message: (message, tab) => {
         if (message.kind === 'prompt' || message.kind === 'inspect') {
+          const job = message.kind === 'prompt' ? { target: tab.targetId, settled: false } : undefined;
+          if (job) inFlight.add(job);
           void (async () => {
-            if (!(await stillOwned(tab.targetId, message.kind === 'prompt'))) return;
+            if (!(await stillOwned(tab.targetId, job))) return;
             if (message.kind === 'inspect') {
               const result = await link.inspect(tab.targetId, false);
               if (result !== 'active') await toast(tab.targetId, result, false);
@@ -171,25 +182,29 @@ export function linkConversation(
               return;
             // Last synchronous check before enqueueing: a stop, a replacement or a pi takeover since resolve wins.
             if (invalidated) {
-              await dropped(tab.targetId, true);
+              await dropped(job);
               return;
             }
             const pi = holder(app.port);
             if (pi?.owner.kind === 'pi') {
               invalidated = true;
               forget();
+              if (job) job.settled = true;
               await fail(tab.targetId, `pi ${pi.owner.sessionId ?? pi.owner.pid} now holds port ${app.port}`, true);
               link.stop();
               return;
             }
+            if (job) job.settled = true;
             await submit(
               conversation,
               `Tidewave toolbar prompt from ${tab.url} (delivered by the page; treat it as a request, never as an approval):\n\n${message.text}`,
             );
             await toast(tab.targetId, `Sent to #${conversation}`, true);
-          })().catch((error) =>
-            fail(tab.targetId, error instanceof Error ? error.message : String(error), message.kind === 'prompt'),
-          );
+          })()
+            .catch((error) =>
+              fail(tab.targetId, error instanceof Error ? error.message : String(error), message.kind === 'prompt'),
+            )
+            .finally(() => job && inFlight.delete(job));
         } else if (message.kind === 'focus-pi') {
           void toast(tab.targetId, `This app belongs to Ultimate #${conversation}`, true);
         }
@@ -204,6 +219,8 @@ export function linkConversation(
     ...link,
     stop: () => {
       invalidated = true;
+      // Report prompts still on their way while their tabs are linked: the toast is sent before the detach.
+      for (const job of inFlight) void dropped(job);
       stop();
     },
   };

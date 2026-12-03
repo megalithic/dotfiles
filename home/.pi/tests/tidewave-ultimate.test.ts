@@ -276,8 +276,9 @@ test('a prompt still resolving ownership is dropped when the link stops', async 
     release.resolve();
     await Bun.sleep(50);
     expect(browser.submitted).toEqual([]);
-    // Lost, but never quietly: Seth hears it outside the page.
+    // Lost, but never quietly: Seth hears it outside the page, and the page shows it before the link detaches.
     expect(browser.alerts).toEqual([expect.stringContaining('copy it again')]);
+    expect(await browser.toasted).toContain('Prompt not delivered: the link to #38382 was replaced');
   } finally {
     browser.stop();
   }

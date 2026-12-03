@@ -7,9 +7,9 @@
   if (window.__pidewaveShim) return;
   window.__pidewaveShim = true;
 
-  // Each link counts itself in on attach and out before it detaches (on the top window); with none left nothing is
-  // forwarded or swallowed. Unset (a fresh document) counts as linked: the binding decides who hears it.
-  const none = (w) => w.__pidewaveLinks === 0;
+  // Each link adds its id to __pidewaveLinks in every document and removes it before it detaches (on the top window
+  // too); with none left nothing is forwarded or swallowed. Unset counts as linked: the binding decides who hears it.
+  const none = (w) => Boolean(w.__pidewaveLinks) && w.__pidewaveLinks.size === 0;
 
   const off = () => {
     try {
