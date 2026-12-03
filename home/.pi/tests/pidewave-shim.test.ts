@@ -34,7 +34,7 @@ const page = (pathname = '/orders', top = true) => {
     addEventListener: typeof on;
     top?: FakeWindow | { other: true };
     __pidewaveToast?: (text: string, ok: boolean) => void;
-    __pidewaveOff?: boolean;
+    __pidewaveLinks?: Set<string>;
   };
 
   const window: FakeWindow = {
@@ -160,9 +160,16 @@ describe('pidewave page script', () => {
     expect(p.sent).toEqual([]);
   });
 
-  test('switched off by Pi before it detaches: nothing forwarded, no chord swallowed', async () => {
+  test('another link still on the page keeps it forwarding', async () => {
     const p = page();
-    p.window.__pidewaveOff = true;
+    p.window.__pidewaveLinks = new Set(['b']);
+    await p.writeText('<user_prompt>shared</user_prompt>');
+    expect(p.sent).toHaveLength(1);
+  });
+
+  test('switched off when the last link detaches: nothing forwarded, no chord swallowed', async () => {
+    const p = page();
+    p.window.__pidewaveLinks = new Set();
     await p.writeText('<user_prompt>late</user_prompt>');
     const chord = p.fire('keydown', { metaKey: true, ctrlKey: true, shiftKey: true, altKey: false, code: 'KeyC' });
     expect(p.sent).toEqual([]);
