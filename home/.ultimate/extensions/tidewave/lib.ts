@@ -15,6 +15,8 @@ export { run, type Run };
 
 export type LinkedApp = { port: number; origin: string; link: BrowserLink };
 export type Submit = (conversation: number, content: string) => Promise<void>;
+/** A toolbar prompt that was not delivered: told to Seth outside the page too, since a page toast is easy to miss. */
+export type Alert = (reason: string) => void;
 
 /** A live pi lease on the port (or, without one, the worktree), read fresh: leases change while discovery runs. */
 export function piHolder(port?: number, root?: string): Registry['apps'][number] | undefined {
@@ -56,6 +58,16 @@ export async function conversationApp(
   return app;
 }
 
+/** The apps this hub's conversations run (a pi lease on a port hides its Ultimate entry). */
+export async function ownApps(registry: Registry, home: string): Promise<Registry['apps']> {
+  const canonicalHome = await realpath(home);
+  const own: Registry['apps'] = [];
+  for (const app of registry.apps) {
+    if (app.owner.kind === 'ultimate' && (await realpath(app.owner.home).catch(() => '')) === canonicalHome) own.push(app);
+  }
+  return own;
+}
+
 /** One CDP owner; delivery is injected so tests and reloads need no retained harness. */
 export function linkConversation(
   app: Pick<LinkedApp, 'port' | 'origin'>,
@@ -65,6 +77,7 @@ export function linkConversation(
   forget: () => void,
   endpoint?: string,
   holder: (port: number) => Registry['apps'][number] | undefined = (port) => piHolder(port),
+  alert: Alert = () => {},
 ) {
   let link: BrowserLink;
   let invalidated = false;
@@ -85,7 +98,11 @@ export function linkConversation(
     link
       .evaluate(target, `window.__pidewaveToast && window.__pidewaveToast(${JSON.stringify(text)}, ${ok})`)
       .catch(() => {});
-  const stillOwned = async (target: string): Promise<boolean> => {
+  const fail = async (target: string, reason: string, prompt: boolean) => {
+    if (prompt) alert(reason);
+    await toast(target, prompt ? `Prompt not delivered: ${reason}` : reason, false);
+  };
+  const stillOwned = async (target: string, prompt: boolean): Promise<boolean> => {
     if (invalidated) return false;
     try {
       const current = await resolve();
@@ -104,10 +121,10 @@ export function linkConversation(
       forget();
       const reason = error instanceof Error ? error.message : String(error);
       try {
-        await toast(
+        await fail(
           target,
           reason.startsWith('pi ') ? reason : `This app no longer belongs to #${conversation}. ${reason}`,
-          false,
+          prompt,
         );
       } finally {
         link.stop();
@@ -122,14 +139,14 @@ export function linkConversation(
       message: (message, tab) => {
         if (message.kind === 'prompt' || message.kind === 'inspect') {
           void (async () => {
-            if (!(await stillOwned(tab.targetId))) return;
+            if (!(await stillOwned(tab.targetId, message.kind === 'prompt'))) return;
             if (message.kind === 'inspect') {
               const result = await link.inspect(tab.targetId, false);
               if (result !== 'active') await toast(tab.targetId, result, false);
               return;
             }
             if (Buffer.byteLength(message.text, 'utf8') > 32 * 1024) {
-              await toast(tab.targetId, 'Tidewave prompt exceeds 32 KB', false);
+              await fail(tab.targetId, 'it exceeds 32 KB', true);
               return;
             }
             if (
@@ -143,7 +160,7 @@ export function linkConversation(
             if (pi?.owner.kind === 'pi') {
               invalidated = true;
               forget();
-              await toast(tab.targetId, `pi ${pi.owner.sessionId ?? pi.owner.pid} now holds port ${app.port}`, false);
+              await fail(tab.targetId, `pi ${pi.owner.sessionId ?? pi.owner.pid} now holds port ${app.port}`, true);
               link.stop();
               return;
             }
@@ -153,7 +170,7 @@ export function linkConversation(
             );
             await toast(tab.targetId, `Sent to #${conversation}`, true);
           })().catch((error) =>
-            toast(tab.targetId, error instanceof Error ? error.message : String(error), false),
+            fail(tab.targetId, error instanceof Error ? error.message : String(error), message.kind === 'prompt'),
           );
         } else if (message.kind === 'focus-pi') {
           void toast(tab.targetId, `This app belongs to Ultimate #${conversation}`, true);

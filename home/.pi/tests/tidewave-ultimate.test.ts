@@ -2,7 +2,14 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appPorts, linkConversation, listing, openApp, type Run } from '../../.ultimate/extensions/tidewave/lib.ts';
+import {
+  appPorts,
+  linkConversation,
+  listing,
+  openApp,
+  ownApps,
+  type Run,
+} from '../../.ultimate/extensions/tidewave/lib.ts';
 import type { Registry } from '../agent/lib/registry.ts';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'tidewave-')));
@@ -84,6 +91,7 @@ const linkedBrowser = async (url = 'http://admin.localhost:4123/x') => {
   let gate: Promise<void> | undefined;
   let lease: Registry['apps'][number] | undefined;
   let forgotten = false;
+  const alerts: string[] = [];
   const submitted: [number, string][] = [];
   const toasted = Promise.withResolvers<string>();
   const closed = Promise.withResolvers<void>();
@@ -159,6 +167,7 @@ const linkedBrowser = async (url = 'http://admin.localhost:4123/x') => {
     },
     `http://127.0.0.1:${browser.port}`,
     () => lease,
+    (reason) => alerts.push(reason),
   );
 
   await ready;
@@ -167,6 +176,7 @@ const linkedBrowser = async (url = 'http://admin.localhost:4123/x') => {
     link,
     url,
     submitted,
+    alerts,
     toasted: toasted.promise,
     closed: closed.promise,
     forgotten: () => forgotten,
@@ -237,6 +247,8 @@ for (const kind of ['prompt', 'inspect'] as const) {
       expect(toast).toContain(', false)');
       await browser.closed;
       expect(browser.submitted).toEqual([]);
+      // Only a lost prompt reaches Seth outside the page.
+      expect(browser.alerts).toEqual(kind === 'prompt' ? [expect.stringContaining(error)] : []);
       expect(browser.forgotten()).toBe(true);
       expect(browser.link.state()).toBe('down');
       expect(browser.link.tabs()).toEqual([]);
@@ -275,6 +287,37 @@ test('a pi lease taken while ownership resolves wins over the prompt', async () 
     expect(browser.forgotten()).toBe(true);
   } finally {
     browser.stop();
+  }
+});
+
+test('a prompt the conversation refuses is reported to Seth, not only in the page', async () => {
+  const browser = await linkedBrowser();
+
+  try {
+    browser.ownership({ ...attachedApp, port: 4124, origin: 'http://localhost:4124' });
+    browser.send({ kind: 'prompt', text: '<user_prompt>Explain</user_prompt>' });
+    expect(await browser.toasted).toContain('Prompt not delivered: This app no longer belongs to #38382');
+    expect(browser.alerts).toHaveLength(1);
+  } finally {
+    browser.stop();
+  }
+});
+
+test("a hub links only its own conversations' apps", async () => {
+  const other = realpathSync(mkdtempSync(join(tmpdir(), 'tidewave-other-')));
+
+  try {
+    const app = (port: number, home: string): Registry['apps'][number] => ({
+      ...attachedApp,
+      port,
+      owner: { kind: 'ultimate', home, project: '/app', conversation: port, url: 'http://127.0.0.1:4747' },
+    });
+
+    const pi: Registry['apps'][number] = { ...attachedApp, port: 3, owner: { kind: 'pi', pid: 12 } };
+    const registry = { machine: 'm', at: '', pis: [], ultimates: [], apps: [app(1, root), app(2, other), pi] };
+    expect((await ownApps(registry, root)).map(({ port }) => port)).toEqual([1]);
+  } finally {
+    rmSync(other, { recursive: true, force: true });
   }
 });
 
