@@ -65,6 +65,7 @@ for _, link in ipairs({
   "http://example.com:4000/tidewave",
   "http://localhost.example.com:4000/tidewave",
   "http://localhost/tidewave",
+  "http://example.invalid\\.localhost:4000/tidewave",
 }) do
   check(not url.isTidewaveUrl(link), "not a Tidewave link: " .. link)
 end

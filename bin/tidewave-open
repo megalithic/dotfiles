@@ -21,6 +21,7 @@ Exit 2: not a loopback Tidewave URL; 1: Helium could not be reached.
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -40,26 +41,35 @@ def loopback(host):
     return host in LOOPBACK or host.endswith(".localhost")
 
 
+# Strict on purpose: Chromium normalizes what Python's urlsplit leaves alone (a backslash
+# ends the host, dot segments leave /tidewave), so accept only URLs both read the same way.
+HOST = re.compile(r"(?:localhost|(?:[a-z0-9-]+\.)+localhost|127\.0\.0\.1|\[::1\])")
+UNSAFE = re.compile(r"[\\\s\x00-\x1f\x7f]")
+
+
 def target(arg, path=None):
     """(port, url to open) for a port or a loopback Tidewave URL, else None."""
     if arg.isdigit():
-        port = int(arg)
         path = path or "/tidewave/connect"
         if not path.startswith("/"):
             path = "/" + path
-        url = f"http://localhost:{port}{path}"
+        url = f"http://localhost:{int(arg)}{path}"
     else:
         url = arg
+    if UNSAFE.search(url):
+        return None
     try:
         parts = urllib.parse.urlsplit(url)
         port = parts.port
     except ValueError:
         return None
-    if parts.scheme != "http" or not port or not loopback(parts.hostname or ""):
+    host = parts.netloc.rsplit(":", 1)[0].lower()
+    if parts.scheme != "http" or not port or parts.netloc != f"{host}:{port}" or not HOST.fullmatch(host):
         return None
-    if not tidewave_path(parts.path):
+    segments = urllib.parse.unquote(parts.path).split("/")
+    if not tidewave_path(parts.path) or "." in segments or ".." in segments:
         return None
-    host = parts.hostname if parts.hostname.endswith(".localhost") else "localhost"
+    host = host if host.endswith(".localhost") else "localhost"
     return port, urllib.parse.urlunsplit(("http", f"{host}:{port}", parts.path, parts.query, parts.fragment))
 
 
@@ -111,11 +121,14 @@ def raise_helium():
 
 
 def lock():
-    """Two clicks (or two hubs) at once must not both open a tab: serialize list-then-open."""
-    # A fixed path: Hammerspoon and the hubs run with different environments.
-    handle = open(f"/tmp/tidewave-open-{os.getuid()}.lock", "w")
-    fcntl.flock(handle, fcntl.LOCK_EX)
-    return handle
+    """Two clicks (or two hubs) at once must not both open a tab: serialize list-then-open.
+    The lock lives in a private directory under HOME, opened without truncating or following
+    a symlink, so no other user can point it at a file."""
+    directory = os.path.join(os.path.expanduser("~"), ".local", "state", "tidewave-open")
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(directory, "lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    return os.fdopen(fd, "r+")
 
 
 def focus_or_open(port, url):

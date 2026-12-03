@@ -657,6 +657,8 @@ end
 ---@return table|nil handler The matching handler, or nil
 --- A loopback Tidewave page: http://localhost|*.localhost|127.0.0.1|[::1]:PORT/tidewave[/...]
 function M.isTidewaveUrl(url)
+  -- A backslash or whitespace parses differently in the browser; bin/tidewave-open refuses those too.
+  if (url or ""):find("[\\%s]") then return false end
   local host, port, path = string.match(url or "", "^http://([^/:]+):(%d+)(/[^?#]*)")
   if not host then
     host, port, path = string.match(url or "", "^http://(%[::1%]):(%d+)(/[^?#]*)")

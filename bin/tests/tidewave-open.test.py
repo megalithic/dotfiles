@@ -100,6 +100,13 @@ class Target(unittest.TestCase):
             "http://localhost.example.com:4000/tidewave",
             "http://localhost/tidewave",
             "file:///tidewave",
+            # Chromium would read these differently from urlsplit: a remote host, or a path outside /tidewave.
+            "http://example.invalid\\.localhost:4000/tidewave",
+            "http://localhost:4000/tidewave/../../outside",
+            "http://localhost:4000/tidewave/%2e%2e/x",
+            "http://user@localhost:4000/tidewave",
+            "http://localhost:4000/tidewave connect",
+            "http://localhost:99999/tidewave",
         ):
             self.assertIsNone(tw.target(url), url)
 
@@ -156,6 +163,24 @@ class Pick(unittest.TestCase):
     def test_ignores_garbage(self):
         tabs = [{"id": "z"}, page("y", "not a url"), page("q", "http://localhost:99999/tidewave/connect")]
         self.assertIsNone(self.pick(tabs, "http://localhost:4100/tidewave/connect"))
+
+
+class Lock(unittest.TestCase):
+    def test_lock_is_private_and_never_follows_a_symlink(self):
+        home = tempfile.mkdtemp()
+        victim = Path(home) / "victim"
+        victim.write_text("keep")
+        state = Path(home) / ".local" / "state" / "tidewave-open"
+        state.mkdir(parents=True)
+        (state / "lock").symlink_to(victim)
+        old = os.environ["HOME"]
+        os.environ["HOME"] = home
+        try:
+            with self.assertRaises(OSError):
+                tw.lock()
+        finally:
+            os.environ["HOME"] = old
+        self.assertEqual(victim.read_text(), "keep")
 
 
 class Cli(unittest.TestCase):
