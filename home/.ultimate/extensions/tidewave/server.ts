@@ -7,9 +7,7 @@ import { defineExtension, defineTool } from '@earendil-works/pi-durable';
 import type { ConversationId, Harness } from '@earendil-works/pi-durable';
 import { toLlmContent } from '@earendil-works/pi-mcp';
 import { map, obj, opt, str, unknown } from '@earendil-works/pi-schema';
-import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { readRegistry, withUltimateApps } from '../../../.pi/agent/lib/registry.ts';
 import { conversationApp, linkConversation, listing, openApp, ownApps, type LinkedApp } from './lib.ts';
 

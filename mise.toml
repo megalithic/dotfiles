@@ -26,6 +26,11 @@ description = "Oxlint + vendored anti-slop over dotfiles-managed TS/JS (pi exten
 depends = ["deps:ts"]
 run = "node_modules/.bin/oxlint -c tools/oxlint/oxlint.config.ts home/.pi config/hammerspoon2 config/nas/handoff"
 
+[tasks."parse:ts"]
+description = "Parse every Ultimate extension (no lint rules): a file that doesn't parse never loads in a hub"
+depends = ["deps:ts"]
+run = "node_modules/.bin/oxlint -A all home/.ultimate/extensions .ultimate/extensions"
+
 [tasks."fmt:ts"]
 description = "Format dotfiles-managed TS/JS with oxfmt"
 depends = ["deps:ts"]
@@ -59,4 +64,4 @@ depends = ["check:ts", "test:mise"]
 
 [tasks."check:ts"]
 description = "Lint, format check, and test dotfiles-managed TS"
-depends = ["lint:ts", "fmt:ts:check", "test:ts"]
+depends = ["parse:ts", "lint:ts", "fmt:ts:check", "test:ts"]
