@@ -221,13 +221,13 @@ export function linkConversation(
     stop: () => {
       invalidated = true;
       // Report prompts still on their way while their tabs are linked: the toast is sent before the detach. A prompt
-      // already submitting keeps the tabs linked until its outcome (sent, or the failure) is shown, at most 10 s.
+      // already submitting keeps the tabs linked until its outcome (sent, or the failure) is shown; a commit always
+      // settles, and the wait delays only this link's detach. A prompt copied meanwhile finds the link invalidated
+      // and is reported as lost, loudly.
       const submitting = [...inFlight].filter((job) => job.settled).map((job) => job.run);
       for (const job of inFlight) void dropped(job);
       if (!submitting.length) return stop();
-      void Promise.race([Promise.allSettled(submitting), new Promise((resolve) => setTimeout(resolve, 10_000))]).then(
-        stop,
-      );
+      void Promise.allSettled(submitting).then(stop);
     },
   };
   return { link, ready };

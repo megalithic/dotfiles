@@ -329,6 +329,9 @@ test('a submission still running when the link stops shows its failure before th
     browser.send({ kind: 'prompt', text: '<user_prompt>Explain</user_prompt>' });
     await Bun.sleep(50);
     browser.link.stop();
+    // However long the submission takes, the tab stays linked until its outcome is shown.
+    await Bun.sleep(300);
+    expect(browser.link.tabs()).toHaveLength(1);
     release.resolve();
     expect(await browser.toasted).toContain('Prompt not delivered: Conversation #38382 is unavailable');
     expect(browser.alerts).toEqual(['Conversation #38382 is unavailable']);
