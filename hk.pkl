@@ -110,6 +110,14 @@ hooks {
                     effect = "read"
                 }
             }
+            // main is public: every outgoing commit needs a recorded reviewer-security pass.
+            ["security-review"] {
+                stdin = "{{hook_stdin}}"
+                check = new CommandSpec {
+                    command = "mise/scripts/security-review pre-push"
+                    effect = "read"
+                }
+            }
         }
     }
     ["fix"] {

@@ -41,6 +41,12 @@ main() {
     say pushed ok "origin/main $(git rev-parse --short origin/main) contains HEAD"
   else
     say pushed no "HEAD is $(git rev-list --count origin/main..HEAD) commits ahead of origin/main $(git rev-parse --short origin/main)"
+    unreviewed="$(mise/scripts/security-review missing origin/main HEAD 2>&1)"
+    if [[ -n $unreviewed ]]; then
+      say review no "not security-reviewed: $(echo "$unreviewed" | cut -d' ' -f1 | paste -sd' ' -)"
+    else
+      say review ok "every commit in origin/main..HEAD has a recorded reviewer-security APPROVED"
+    fi
   fi
 
   # What the landing deployed

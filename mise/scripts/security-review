@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Security-review record for commits bound for main (the repo is public).
+#
+#   security-review record <base> <head> <review>  after reviewer-security APPROVED base..head
+#   security-review missing <base> <head>          list commits in base..head with no record
+#   security-review pre-push                       hk pre-push step: refuse unreviewed commits to main
+#
+# Commits are keyed by content (patch-id plus message), not sha, so @ultimate's
+# signing rebase keeps them recorded. A merge needs no record when it is the clean
+# automatic merge of its parents; a merge with resolved conflicts is keyed by its tree. The record is local to the clone, shared by its
+# worktrees: <git-common-dir>/security-reviews.
+set -euo pipefail
+
+fail() {
+  printf 'security-review: %s\n' "$*" >&2
+  exit 1
+}
+
+store() { printf '%s/security-reviews' "$(git rev-parse --path-format=absolute --git-common-dir)"; }
+
+key() {
+  local patch
+  if [[ "$(git log -1 --format=%P "$1" | wc -w)" -gt 1 ]]; then
+    {
+      printf 'merge %s\n' "$(git rev-parse "$1^{tree}")"
+      git log -1 --format=%B "$1"
+    } | git hash-object --stdin
+    return
+  fi
+  patch=$(git show --format= --no-color "$1" | git patch-id --stable | cut -d' ' -f1)
+  {
+    printf '%s\n' "${patch:-empty}"
+    git log -1 --format=%B "$1"
+  } | git hash-object --stdin
+}
+
+# Clean automatic merge of two parents: its tree is what git merges on its own.
+clean_merge() {
+  local parents
+  read -r -a parents <<<"$(git log -1 --format=%P "$1")"
+  [[ ${#parents[@]} -eq 2 ]] || return 1
+  [[ "$(git merge-tree --write-tree "${parents[@]}" 2>/dev/null | head -1)" == "$(git rev-parse "$1^{tree}")" ]]
+}
+
+missing() {
+  local base=$1 head=$2 file commit
+  file=$(store)
+  for commit in $(git rev-list --reverse "$base..$head"); do
+    if [[ "$(git log -1 --format=%P "$commit" | wc -w)" -gt 1 ]] && clean_merge "$commit"; then
+      continue
+    fi
+    if [[ ! -f "$file" ]] || ! grep -q "^$(key "$commit")	" "$file"; then
+      git log -1 --format='%h %s' "$commit"
+    fi
+  done
+}
+
+record() {
+  local base=$1 head=$2 review=$3 file commit when
+  [[ "$review" =~ ^#?[0-9]+$ ]] || fail "review must be the reviewer-security conversation id, like #12345"
+  base=$(git rev-parse --verify "$base^{commit}") && head=$(git rev-parse --verify "$head^{commit}")
+  file=$(store)
+  when=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  for commit in $(git rev-list --reverse "$base..$head"); do
+    printf '%s\t%s\t#%s\t%s..%s\t%s\n' "$(key "$commit")" "$commit" "${review#\#}" "$base" "$head" "$when" >>"$file"
+  done
+  printf 'recorded %s commits of %s..%s from %s\n' "$(git rev-list --count "$base..$head")" \
+    "${base:0:9}" "${head:0:9}" "#${review#\#}"
+}
+
+pre_push() {
+  local local_ref local_oid remote_ref remote_oid extra unreviewed status=0
+  while read -r local_ref local_oid remote_ref remote_oid extra; do
+    [[ -n "$local_ref" && -z "$extra" ]] || fail "invalid pre-push input"
+    [[ "$remote_ref" == refs/heads/main ]] || continue
+    [[ "$local_oid" =~ ^0+$ ]] && continue
+    [[ "$remote_oid" =~ ^0+$ ]] && fail "refusing to create main remotely; push it by hand with HK=0 if intended"
+    git rev-parse --verify -q "${remote_oid}^{commit}" >/dev/null || fail "fetch the target remote before pushing main"
+    unreviewed=$(missing "$remote_oid" "$local_oid")
+    if [[ -n "$unreviewed" ]]; then
+      printf 'security-review: these commits have no recorded reviewer-security APPROVED:\n%s\n' "$unreviewed" >&2
+      printf 'Run reviewer-security on %s..%s, then: mise/scripts/security-review record %s %s <#review>\n' \
+        "$remote_oid" "$local_oid" "$remote_oid" "$local_oid" >&2
+      status=1
+    fi
+  done
+  return "$status"
+}
+
+case "${1:-}" in
+  record)
+    [[ $# -eq 4 ]] || fail "usage: record <base> <head> <#review>"
+    record "$2" "$3" "$4"
+    ;;
+  missing)
+    [[ $# -eq 3 ]] || fail "usage: missing <base> <head>"
+    missing "$2" "$3"
+    ;;
+  pre-push) pre_push ;;
+  *) fail "usage: security-review record <base> <head> <#review> | missing <base> <head> | pre-push" ;;
+esac
