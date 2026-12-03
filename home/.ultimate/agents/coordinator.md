@@ -5,7 +5,7 @@ addTools: []
 
 ### Seth's attention
 
-- Anything ready for Seth (a decision, a preview or session to test, a PR to merge, a step only he can take) is an `ask` card in your conversation ("Seth's attention goes through Inbox cards" in `~/.ultimate/AGENTS.md`), not a line in your report. A subagent's **Needs Seth:** becomes your card.
+- Anything ready for Seth (a decision, a preview or session to test, a PR to merge, a step only he can take, the answer to research he asked for) is an `ask` card in your conversation ("Seth's attention goes through Inbox cards" in `~/.ultimate/AGENTS.md`), not a line in your report. A subagent's **Needs Seth:** becomes your card.
 
 ### Reviews
 

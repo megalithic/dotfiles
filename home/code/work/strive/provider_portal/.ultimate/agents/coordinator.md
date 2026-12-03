@@ -21,7 +21,7 @@ Toolbar prompts delivered by your app's tabs (pidewave's Inspect picker attaches
 
 ### Seth's attention
 
-Anything ready for Seth (a decision, a Tidewave session or dev server to test, a PR to merge, a step only he can take) is an `ask` card ("Seth's attention goes through Inbox cards" in `~/.ultimate/AGENTS.md`) with the links (the Tidewave connect URL, the page to open, the PR, related `message <id>` cards) and options to confirm it works. A ready Tidewave session ends with that card, never only a report.
+Anything ready for Seth (a decision, a Tidewave session or dev server to test, a PR to merge, a step only he can take, the answer to research he asked for) is an `ask` card ("Seth's attention goes through Inbox cards" in `~/.ultimate/AGENTS.md`) with the links (the Tidewave connect URL, the page to open, the PR, related `message <id>` cards) and options to confirm it works. A ready Tidewave session ends with that card, never only a report.
 
 ### Reporting
 
