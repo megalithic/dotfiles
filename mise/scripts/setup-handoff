@@ -48,7 +48,8 @@ render() {
   mkdir -p "$(dirname "$output")"
   tmp="$(mktemp "$output.XXXXXX")"
   trap 'rm -f "$tmp"' RETURN
-  jq -n --arg url "$url" --arg token "$token" '{url: $url, token: $token}' >"$tmp"
+  # The token goes in on stdin, never argv, where any process listing sees it.
+  printf '%s' "$token" | jq -Rs --arg url "$url" '{url: $url, token: .}' >"$tmp"
   chmod 0600 "$tmp"
   if [[ -f $output ]] && cmp -s "$tmp" "$output"; then
     echo "setup-handoff: unchanged $output"
@@ -89,9 +90,13 @@ deploy_nas() {
   ssh "$nas" "docker exec tailscale test -S /run/handoff/relay.sock" ||
     die "the tailscale container can't see the socket: redeploy config/nas/tailscale/compose.yaml first"
   # Funnel must never reach the relay.
-  if ssh "$nas" "docker exec tailscale tailscale serve status --json" | jq -e '.AllowFunnel // {} | length > 0' >/dev/null; then
-    die "Funnel is on for $nas; refusing to add the relay"
-  fi
+  # Fails closed: an unreadable or unparsable status stops the deploy too.
+  local serve funnel
+  serve="$(ssh "$nas" "docker exec tailscale tailscale serve status --json")" ||
+    die "could not read $nas's serve status; refusing to add the relay"
+  funnel="$(jq -rs '(.[0] // {}) | .AllowFunnel // {} | length' <<<"$serve")" ||
+    die "could not parse $nas's serve status; refusing to add the relay"
+  [[ $funnel == 0 ]] || die "Funnel is on for $nas; refusing to add the relay"
   # shellcheck disable=SC2029
   ssh "$nas" "docker exec tailscale tailscale serve --bg --https=$port unix:/run/handoff/relay.sock" >/dev/null
   url="$(nas_url)" || die "no tailnet device named $nas"
