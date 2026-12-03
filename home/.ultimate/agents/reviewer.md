@@ -1,6 +1,7 @@
 ---
 name: reviewer
 addTools: []
+skills: [review-downgrade-check]
 ---
 
 ### Severity, downgrades and running checks
