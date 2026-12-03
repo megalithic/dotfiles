@@ -1,3 +1,7 @@
+import { execFile } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { BACKGROUND_CONTEXT, type Context } from '@earendil-works/chord/context';
 import { defineExtension, defineTool } from '@earendil-works/pi-durable';
 import type { ConversationId, Harness } from '@earendil-works/pi-durable';
@@ -25,7 +29,16 @@ async function attach(args: unknown, host: Host): Promise<LinkedApp> {
   return controller.attach(id);
 }
 
+const run = promisify(execFile);
+
 export const actions = {
+  /** Focus the port's Tidewave tab in Helium or open one: `bin/tidewave-open`, which refuses non-Tidewave URLs. */
+  async open(args: unknown, { signal }: { signal?: AbortSignal }) {
+    const url = (args as { url?: unknown } | null)?.url;
+    if (typeof url !== 'string') throw new Error('Expected {url: string}');
+    const { stdout } = await run(join(homedir(), 'bin', 'tidewave-open'), [url], { signal, timeout: 15_000 });
+    return JSON.parse(stdout) as { action: string; url: string; targetId?: string; ms: number };
+  },
   async attach(args: unknown, { host }: { host: Host }) {
     const { port, origin } = await attach(args, host);
     return { port, origin };
@@ -127,7 +140,7 @@ export default function tidewave(host: Host) {
       defineTool({
         name: 'tidewave',
         description:
-          "Use Tidewave MCP of the Phoenix app your own worktree runs (found by its process, on 127.0.0.1; no other app is reachable): tidewave {} lists its tools with input schemas, tidewave {tool, args} calls one. project_eval and execute_sql_query run code and SQL in that dev app. browser_eval needs a connected Helium tab: open -a Helium http://localhost:<PORT>/tidewave/connect (not 127.0.0.1; allowed_origins rejects it on /ws). A connected browser isn't a session: browser_eval {action:'help'} reserves one and returns 'Active session: <sid>'; drive it with {action:'eval', sid, action_inputs:{code}}. While pi holds the worktree's baton, only listing, get_logs, get_docs and get_source_location work.",
+          "Use Tidewave MCP of the Phoenix app your own worktree runs (found by its process, on 127.0.0.1; no other app is reachable): tidewave {} lists its tools with input schemas, tidewave {tool, args} calls one. project_eval and execute_sql_query run code and SQL in that dev app. browser_eval needs a connected Helium tab: run ~/bin/tidewave-open <PORT>, which focuses the port's existing Connect tab or opens one (never open -a Helium: a second tab is a second client without the sessions). A connected browser isn't a session: browser_eval {action:'help'} reserves a new one and returns 'Active session: <sid>'; keep that sid and drive it with {action:'eval', sid, action_inputs:{code}}. While pi holds the worktree's baton, only listing, get_logs, get_docs and get_source_location work.",
         parameters: obj({
           tool: opt(str({ description: 'The Tidewave tool to call; omit to list the tools' })),
           args: opt(map(unknown(), { description: "The tool's arguments, matching its input schema" })),

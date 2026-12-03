@@ -1,0 +1,159 @@
+#!/usr/bin/python3
+"""Focus the Helium tab already showing Tidewave for a port, or open one.
+
+  tidewave-open PORT [PATH]     PATH defaults to /tidewave/connect
+  tidewave-open URL             http://localhost:PORT/tidewave...
+
+Tidewave Connect is one browser client per tab, and its sessions live inside that tab:
+a second tab for the same port is a second client with none of them. So this never
+navigates, reloads or duplicates a Tidewave tab for the port. It activates the one that
+is there (raising Helium) and opens a new tab only when the port has none.
+
+Only loopback Tidewave URLs are accepted; a new tab always uses `localhost`, since the
+app's allowed_origins rejects 127.0.0.1 on /ws. Tabs are found through Helium's CDP HTTP
+endpoint (port 9223, PIDEWAVE_CDP_PORT overrides): URLs and target ids only, never page
+content. Without CDP it falls back to `open -a Helium URL`.
+
+Prints one JSON line: {"action": "focused"|"opened"|"launched", "url", "targetId"?, "ms"}.
+Exit 2: not a loopback Tidewave URL; 1: Helium could not be reached.
+"""
+
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+BUNDLE = "net.imput.helium"
+LOOPBACK = ("localhost", "127.0.0.1", "[::1]", "::1")
+
+
+def endpoint():
+    return f"http://127.0.0.1:{os.environ.get('PIDEWAVE_CDP_PORT') or '9223'}"
+
+
+def loopback(host):
+    return host in LOOPBACK or host.endswith(".localhost")
+
+
+def target(arg, path=None):
+    """(port, url to open) for a port or a loopback Tidewave URL, else None."""
+    if arg.isdigit():
+        port = int(arg)
+        path = path or "/tidewave/connect"
+        if not path.startswith("/"):
+            path = "/" + path
+        url = f"http://localhost:{port}{path}"
+    else:
+        url = arg
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme != "http" or not port or not loopback(parts.hostname or ""):
+        return None
+    if not tidewave_path(parts.path):
+        return None
+    host = parts.hostname if parts.hostname.endswith(".localhost") else "localhost"
+    return port, urllib.parse.urlunsplit(("http", f"{host}:{port}", parts.path, parts.query, parts.fragment))
+
+
+def tidewave_path(path):
+    return path == "/tidewave" or path.startswith("/tidewave/")
+
+
+def connect_path(path):
+    return path.rstrip("/") == "/tidewave/connect"
+
+
+def pick(tabs, port, url):
+    """The tab to reuse: same port on localhost or *.localhost (a 127.0.0.1 tab never
+    connects: allowed_origins), a Tidewave path; for a Connect link only a Connect tab (the
+    IDE page at /tidewave is no browser client). The exact URL first, then a Connect tab,
+    then any; None when the port has no usable Tidewave tab."""
+    wanted = urllib.parse.urlsplit(url)
+    found = []
+    for tab in tabs:
+        if tab.get("type") != "page" or not isinstance(tab.get("url"), str):
+            continue
+        try:
+            parts = urllib.parse.urlsplit(tab["url"])
+            host = parts.hostname or ""
+            if parts.scheme != "http" or parts.port != port or not (host == "localhost" or host.endswith(".localhost")):
+                continue
+        except ValueError:
+            continue
+        if not tidewave_path(parts.path):
+            continue
+        if connect_path(wanted.path) and not connect_path(parts.path):
+            continue
+        found.append((tab["url"].rstrip("/") != url.rstrip("/"), not connect_path(parts.path), tab))
+    return min(found, key=lambda item: item[:2])[2] if found else None
+
+
+def cdp(path, method="GET"):
+    request = urllib.request.Request(endpoint() + path, method=method)
+    with urllib.request.urlopen(request, timeout=3) as response:
+        body = response.read().decode()
+    try:
+        return json.loads(body)
+    except ValueError:
+        return body
+
+
+def raise_helium():
+    subprocess.run(["open", "-b", BUNDLE], timeout=5, check=False)
+
+
+def lock():
+    """Two clicks (or two hubs) at once must not both open a tab: serialize list-then-open."""
+    # A fixed path: Hammerspoon and the hubs run with different environments.
+    handle = open(f"/tmp/tidewave-open-{os.getuid()}.lock", "w")
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    return handle
+
+
+def focus_or_open(port, url):
+    with lock():
+        try:
+            tabs = cdp("/json/list")
+        except (OSError, urllib.error.URLError):
+            subprocess.run(["open", "-a", "Helium", url], timeout=10, check=True)
+            return {"action": "launched", "url": url}
+        tab = pick(tabs, port, url)
+        if tab:
+            cdp(f"/json/activate/{tab['id']}")
+            raise_helium()
+            return {"action": "focused", "url": tab["url"], "targetId": tab["id"]}
+        created = cdp("/json/new?" + urllib.parse.quote(url, safe=""), method="PUT")
+        cdp(f"/json/activate/{created['id']}")
+        raise_helium()
+        return {"action": "opened", "url": url, "targetId": created["id"]}
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help") or len(argv) > 2 or (len(argv) == 2 and not argv[0].isdigit()):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    found = target(*argv)
+    if not found:
+        print(f"tidewave-open: not a loopback Tidewave URL: {' '.join(argv)}", file=sys.stderr)
+        return 2
+    start = time.monotonic()
+    try:
+        result = focus_or_open(*found)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(f"tidewave-open: Helium could not be reached: {error}", file=sys.stderr)
+        return 1
+    result["ms"] = round((time.monotonic() - start) * 1000)
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

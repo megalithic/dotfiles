@@ -16,15 +16,25 @@ So a conversation reaches only the app its own worktree runs, always on loopback
 
 ## Browser
 
-Open `http://localhost:<PORT>/tidewave/connect` in Helium:
+Each Tidewave Connect tab (`/tidewave/connect`) is one browser client, and its sessions live inside that tab: a second tab for the same port is a second client with none of them, and reloading or closing the tab ends them all. So there is one tab per port, and everything reuses it:
 
 ```sh
-open -a Helium http://localhost:<PORT>/tidewave/connect
+~/bin/tidewave-open <PORT>          # or a full URL: tidewave-open http://localhost:<PORT>/tidewave/connect
 ```
 
-Never use `127.0.0.1` for that page: the app's `allowed_origins` (`//*.localhost`) rejects it on `/ws`. App tabs on `*.localhost` also work. A plain `open` without `-a Helium` hands the URL to Hammerspoon, which may pick another browser. An HTTP 200 from the app isn't proof a browser is connected.
+`bin/tidewave-open` lists Helium's tabs over CDP (`http://127.0.0.1:9223/json`, URLs and target ids only), activates the tab on `localhost` or `*.localhost` with that port and a Tidewave path, and raises Helium; it opens `http://localhost:<PORT>/tidewave/connect` only when there is none (a Connect link reuses only a Connect tab, never the `/tidewave` IDE page). It never navigates or reloads a tab, so the sessions survive. A lock serializes callers, so simultaneous clicks open one tab. It prints `{"action":"focused"|"opened"|"launched","url","targetId","ms"}`; without CDP it falls back to `open -a Helium` (`launched`). Focusing takes about 0.1–0.3 s. Never `open -a Helium` a Tidewave URL yourself.
 
-A connected browser isn't a session. Call `browser_eval` with `{"action":"help"}` to reserve one; it returns e.g. `Active session: quiet-zephyr#1`. Drive that session with `{"action":"eval","sid":"quiet-zephyr#1","action_inputs":{"code":"document.title"}}`.
+The same path serves every way a link is opened:
+
+- **Agents:** run `~/bin/tidewave-open <PORT>`.
+- **Links in Ultimate** (messages, reports, Inbox card buttons, in any hub): `web.solid.tsx` catches clicks on `http://localhost|*.localhost|127.0.0.1:<port>/tidewave…` links and calls this extension's `open {url}` action, which runs `tidewave-open` (a failure falls back to a new tab with a notice). Only on pages served from loopback: a viewer on the tailnet keeps the plain link.
+- **External links** (Slack, a terminal, `open <url>`): Hammerspoon's URL handler (`config/hammerspoon/watchers/url.lua`, the `Tidewave` handler) runs `tidewave-open`, and falls back to the browser on failure.
+
+`open` reveals nothing an agent couldn't do with `tidewave-open` itself; it only raises or opens a loopback Tidewave tab and is not user-only. It never attaches CDP sessions to a page, unlike `attach`.
+
+Never use `127.0.0.1` for that page: the app's `allowed_origins` (`//*.localhost`) rejects it on `/ws`, so `tidewave-open` opens `localhost` and never reuses a `127.0.0.1` tab. An HTTP 200 from the app isn't proof a browser is connected.
+
+A connected browser isn't a session. Call `browser_eval` with `{"action":"help"}` (no `sid`) to reserve a new one in the Connect tab; it returns e.g. `Active session: quiet-zephyr#1`. Keep that sid and drive it with `{"action":"eval","sid":"quiet-zephyr#1","action_inputs":{"code":"document.title"}}`; Seth sees it in the same tab.
 
 ### Toolbar routing and Inspect
 
@@ -48,7 +58,7 @@ While pi holds the worktree's baton (`pi-sessions`), only read-only calls pass t
 
 ## Tests
 
-`home/.pi/tests/tidewave-ultimate.test.ts` (resolution, a fake Tidewave MCP server) and `pi-sessions-ultimate.test.ts` (the baton guard), run by `mise run check:ts`.
+`home/.pi/tests/tidewave-ultimate.test.ts` (resolution, a fake Tidewave MCP server) and `pi-sessions-ultimate.test.ts` (the baton guard), run by `mise run check:ts`. `bin/tests/tidewave-open.test.py` (port matching against a fake CDP endpoint) and `config/hammerspoon/tests/url-tidewave.test.lua` (the URL handler) run by `mise run test:mise`.
 
 ## Reload
 

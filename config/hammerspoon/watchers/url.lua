@@ -190,6 +190,15 @@ M.handlers = {
   },
 
   -- VS Code: open in app (vscode.dev links)
+  -- Tidewave: one Connect tab per port holds every session; reuse it, never duplicate it.
+  {
+    name = "Tidewave",
+    match = function(url) return M.isTidewaveUrl(url) end,
+    action = function(url)
+      M.openTidewave(url)
+    end,
+  },
+
   {
     name = "VS Code",
     pattern = "vscode%.dev/",
@@ -646,10 +655,40 @@ end
 ---@param url string URL to match
 ---@param sourceBundle string|nil Source application bundle ID
 ---@return table|nil handler The matching handler, or nil
+--- A loopback Tidewave page: http://localhost|*.localhost|127.0.0.1|[::1]:PORT/tidewave[/...]
+function M.isTidewaveUrl(url)
+  local host, port, path = string.match(url or "", "^http://([^/:]+):(%d+)(/[^?#]*)")
+  if not host then
+    host, port, path = string.match(url or "", "^http://(%[::1%]):(%d+)(/[^?#]*)")
+  end
+  if not host then return false end
+  local loopback = host == "localhost" or host == "127.0.0.1" or host == "[::1]" or host:match("%.localhost$") ~= nil
+  return loopback and (path == "/tidewave" or path:sub(1, 10) == "/tidewave/")
+end
+
+M.tidewaveOpen = os.getenv("HOME") .. "/.dotfiles/bin/tidewave-open"
+
+--- Focus the port's Tidewave tab or open one (bin/tidewave-open); plain open on failure.
+function M.openTidewave(url)
+  local task = hs.task.new(M.tidewaveOpen, function(exitCode, stdOut, stdErr)
+    if exitCode == 0 then
+      U.log.f("[%s] Tidewave: %s", M.name, (stdOut or ""):gsub("%s+$", ""))
+    else
+      U.log.wf("[%s] tidewave-open failed (%s): %s", M.name, exitCode, stdErr or "")
+      openUrlWithApp(url, BROWSER)
+    end
+  end, { url })
+  if not task or task:start() == false then openUrlWithApp(url, BROWSER) end
+end
+
 local function findHandler(url, sourceBundle)
   return fnutils.find(M.handlers, function(handler)
-    -- Check URL pattern
-    if not string.match(url, handler.pattern) then return false end
+    -- Check URL pattern (or a match function)
+    if handler.match then
+      if not handler.match(url) then return false end
+    elseif not string.match(url, handler.pattern) then
+      return false
+    end
     -- Check source app restriction (if specified)
     if handler.sourceApp and handler.sourceApp ~= sourceBundle then return false end
     return true

@@ -85,8 +85,10 @@ Local tooling is managed by mise (`.config/mise.toml`).
     `eval` errors, re-read `help` before retrying.
     Start with `action: "new-session"`: it opens a session on its own, so never
     create one through the control page UI. If it reports no browser connected:
-    1. Run `open http://localhost:$PHX_PORT/tidewave/connect`. Never open bare
-       `/tidewave`: it loads the Tidewave IDE, which never connects.
+    1. Run `~/bin/tidewave-open $PHX_PORT`: it focuses this port's Connect tab
+       or opens one, never a second (a second tab is a second client without
+       the sessions). Never open bare `/tidewave`: it loads the Tidewave IDE,
+       which never connects.
     2. Do not sleep. Make one `mcp__tidewave__project_eval` call that waits
        for the page to register:
        `Enum.find_value(1..200, fn _ -> Tidewave.BrowserSessions.list_clients() != [] || (Process.sleep(50) && nil) end) || :timeout`.

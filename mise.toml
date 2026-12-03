@@ -48,6 +48,8 @@ run = '''
 set -eu
 for test in mise/tests/*.test.sh; do bash "$test"; done
 for test in mise/tests/*.test.py; do python "$test"; done
+python3 -B bin/tests/tidewave-open.test.py
+(cd config/hammerspoon && lua tests/url-tidewave.test.lua)
 '''
 
 # Keep check:ts scoped to TS; check is the unsurprising all-checks entrypoint.
