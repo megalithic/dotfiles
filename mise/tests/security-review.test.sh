@@ -87,5 +87,23 @@ git commit -q --no-edit
 expect "conflicted merge needs review" "yes" \
   "$("$script" missing "$merged" HEAD | grep -q "Merge branch 'clash'" && echo yes)"
 
+# A modify/delete conflict resolved by keeping one side's tree as is: merge-tree's
+# tree matches, but the resolution is still a decision that needs review.
+tip=$(git rev-parse HEAD)
+git checkout -q -b gone "$tip"
+git rm -q other
+git commit -qm "drop other"
+git checkout -q main
+commit kept other >/dev/null
+"$script" record "$tip" gone '#44' >/dev/null
+"$script" record "$tip" main '#45' >/dev/null
+git merge -q --no-edit gone >/dev/null 2>&1 || true
+git add other
+git commit -q --no-edit
+expect "merge-tree reproduces the kept tree" "$(git rev-parse 'HEAD^{tree}')" \
+  "$(git merge-tree --write-tree --no-messages HEAD^1 HEAD^2 | head -1)"
+expect "modify/delete resolution needs review" "yes" \
+  "$("$script" missing "$tip" HEAD | grep -q "Merge branch 'gone'" && echo yes)"
+
 expect "record rejects a non-id review" "1" "$("$script" record "$base" "$two" approved 2>/dev/null || echo 1)"
 echo "security-review: rebase-stable records, clean merges pass, unreviewed pushes to main refused"

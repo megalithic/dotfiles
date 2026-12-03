@@ -35,12 +35,14 @@ key() {
   } | git hash-object --stdin
 }
 
-# Clean automatic merge of two parents: its tree is what git merges on its own.
+# Clean automatic merge of two parents: git merges them with no conflict (merge-tree
+# exits 0; it prints a tree on conflicts too) and the commit's tree is that result.
 clean_merge() {
-  local parents
+  local parents merged
   read -r -a parents <<<"$(git log -1 --format=%P "$1")"
   [[ ${#parents[@]} -eq 2 ]] || return 1
-  [[ "$(git merge-tree --write-tree "${parents[@]}" 2>/dev/null | head -1)" == "$(git rev-parse "$1^{tree}")" ]]
+  merged=$(git merge-tree --write-tree --no-messages "${parents[@]}" 2>/dev/null) || return 1
+  [[ "${merged%%$'\n'*}" == "$(git rev-parse "$1^{tree}")" ]]
 }
 
 missing() {
