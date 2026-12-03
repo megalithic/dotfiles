@@ -17,6 +17,11 @@ const BINDING = '__pidewave';
 
 const RETRY_MS = 10_000;
 
+/** Links on this page, read by the shim's off(); a reload starts it unset, which counts as linked. */
+export const LINK_IN = 'window.__pidewaveLinks = Math.max(0, window.__pidewaveLinks || 0) + 1';
+
+export const LINK_OUT = 'window.__pidewaveLinks = Math.max(0, (window.__pidewaveLinks || 1) - 1)';
+
 const COMMAND_TIMEOUT_MS = 5_000;
 
 const BROWSER_BUNDLE = 'net.imput.helium';
@@ -155,9 +160,10 @@ export const createBrowserLink = (
       ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
     });
 
-  // The shim stays in the page after detaching; switch it off first so its chords stop being swallowed.
+  // The shim stays in the page after detaching. Another owner's link (a pi, another hub) may share the tab, so each
+  // link counts itself in and out; the shim stops forwarding and swallowing chords only when none is left.
   const detach = (sessionId: string): void => {
-    void send('Runtime.evaluate', { expression: 'window.__pidewaveOff = true' }, sessionId).catch(() => {});
+    void send('Runtime.evaluate', { expression: LINK_OUT }, sessionId).catch(() => {});
     void send('Target.detachFromTarget', { sessionId }).catch(() => {});
   };
 
@@ -180,8 +186,7 @@ export const createBrowserLink = (
         ['Runtime.addBinding', { name: BINDING }],
         ['Page.enable', {}],
         ['Page.addScriptToEvaluateOnNewDocument', { source: SHIM, runImmediately: true }],
-        // A shim left by an earlier holder is still installed; switch it back on.
-        ['Runtime.evaluate', { expression: 'window.__pidewaveOff = false' }],
+        ['Runtime.evaluate', { expression: LINK_IN }],
       ] as const) {
         await send(method, params, sessionId);
 

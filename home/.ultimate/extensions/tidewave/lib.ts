@@ -25,28 +25,36 @@ export function piHolder(port?: number, root?: string): Registry['apps'][number]
   );
 }
 
-/** The shared registry gives pi precedence, so check the worktree too when its Ultimate entry is hidden. */
+/**
+ * The app conversation `conversation` of the hub at `home` runs. The registry names an app's owner by its worktree's
+ * directory name, which any process can choose, so the app's root must also be the conversation's own worktree.
+ * The shared registry gives pi precedence, so check the worktree too when its Ultimate entry is hidden.
+ */
 export async function conversationApp(
   home: string,
   conversation: number,
   cwd: string,
+  load: () => Promise<Registry> = async () => withUltimateApps(readRegistry()),
+  exec: Run = run,
 ): Promise<Registry['apps'][number]> {
-  const registry = await withUltimateApps(readRegistry());
+  const registry = await load();
   const canonicalHome = await realpath(home);
+  const root = await worktreeRoot(cwd, exec);
   let app: Registry['apps'][number] | undefined;
   for (const candidate of registry.apps) {
     const owner = candidate.owner;
     if (
       owner.kind === 'ultimate' &&
       owner.conversation === conversation &&
-      (await realpath(owner.home)) === canonicalHome
+      (await realpath(owner.home).catch(() => '')) === canonicalHome
     ) {
+      if (!candidate.root || (await realpath(candidate.root).catch(() => '')) !== root)
+        throw new Error(`Port ${candidate.port} runs from ${candidate.root ?? 'an unknown root'}, not #${conversation}'s worktree ${root}.`);
       app = candidate;
       break;
     }
   }
-  const root = app ? undefined : await worktreeRoot(cwd);
-  const pi = piHolder(app?.port, root);
+  const pi = piHolder(app?.port, app ? undefined : root);
   if (pi?.owner.kind === 'pi')
     throw new Error(
       `pi ${pi.owner.sessionId ?? pi.owner.pid} now holds port ${pi.port}; detach its Tidewave link first.`,
@@ -102,8 +110,14 @@ export function linkConversation(
     if (prompt) alert(reason);
     await toast(target, prompt ? `Prompt not delivered: ${reason}` : reason, false);
   };
+  // A stop (replacement, reload, the app changing owner) while a prompt waits loses it: say so, never drop it quietly.
+  const dropped = (target: string, prompt: boolean) =>
+    prompt ? fail(target, `the link to #${conversation} was replaced while it was sent; copy it again.`, true) : undefined;
   const stillOwned = async (target: string, prompt: boolean): Promise<boolean> => {
-    if (invalidated) return false;
+    if (invalidated) {
+      await dropped(target, prompt);
+      return false;
+    }
     try {
       const current = await resolve();
       const pi = current.owner.kind === 'pi' ? current.owner : current.holder;
@@ -115,6 +129,7 @@ export function linkConversation(
         current.owner.conversation !== conversation
       )
         throw new Error('Attach its current app again.');
+      if (invalidated) await dropped(target, prompt);
       return !invalidated;
     } catch (error) {
       invalidated = true;
@@ -155,7 +170,10 @@ export function linkConversation(
             )
               return;
             // Last synchronous check before enqueueing: a stop, a replacement or a pi takeover since resolve wins.
-            if (invalidated) return;
+            if (invalidated) {
+              await dropped(tab.targetId, true);
+              return;
+            }
             const pi = holder(app.port);
             if (pi?.owner.kind === 'pi') {
               invalidated = true;

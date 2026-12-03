@@ -130,7 +130,15 @@ export default function tidewave(host: Host) {
   // stays until a prompt finds it gone (and says so loudly) or the next round links the app's new port.
   const lastError = new Map<number, string>();
   const reconcile = async () => {
-    for (const app of await ownApps(await withUltimateApps(readRegistry()), host.home)) {
+    const own = await ownApps(await withUltimateApps(readRegistry()), host.home);
+    const ids = new Set(own.flatMap((app) => (app.owner.kind === 'ultimate' ? [app.owner.conversation] : [])));
+    // An app that stopped, moved to a pi or changed owner: drop its link now, so it never acts on another's tab.
+    for (const [id, entry] of remembered) {
+      if (ids.has(id) || pending.has(id)) continue;
+      entry.link?.stop();
+      remembered.delete(id);
+    }
+    for (const app of own) {
       if (closed || app.owner.kind !== 'ultimate') return;
       const id = app.owner.conversation;
       const current = remembered.get(id);

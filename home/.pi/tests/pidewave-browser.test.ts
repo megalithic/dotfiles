@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
+  LINK_OUT,
   appOrigins,
   createBrowserLink,
   type PageMessage,
@@ -278,9 +279,7 @@ describe('browser link', () => {
     const order = browser.sent.filter((message) => message.sessionId === 's-app').map((message) => message.method);
     expect(order.slice(-1)).toEqual(['Runtime.evaluate']);
     expect(
-      browser
-        .commands('Runtime.evaluate')
-        .filter((message) => message.params.expression === 'window.__pidewaveOff = true'),
+      browser.commands('Runtime.evaluate').filter((message) => message.params.expression === LINK_OUT),
     ).toHaveLength(3);
 
     const offline = linked('http://127.0.0.1:9');

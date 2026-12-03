@@ -7,12 +7,15 @@
   if (window.__pidewaveShim) return;
   window.__pidewaveShim = true;
 
-  // Pi sets this on the top window before it detaches; then nothing is forwarded or swallowed.
+  // Each link counts itself in on attach and out before it detaches (on the top window); with none left nothing is
+  // forwarded or swallowed. Unset (a fresh document) counts as linked: the binding decides who hears it.
+  const none = (w) => w.__pidewaveLinks === 0;
+
   const off = () => {
     try {
-      return window.__pidewaveOff === true || window.top.__pidewaveOff === true;
+      return none(window) || none(window.top);
     } catch {
-      return window.__pidewaveOff === true;
+      return none(window);
     }
   };
 
