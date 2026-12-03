@@ -20,6 +20,12 @@ usually reload live, but not always: an instance gets restarted only when it sho
 - **revision:** `main`, the landed sha, a `warn` listing dirty files. A dirty file an app wrote through its link
   (`home/.claude/settings.json`, `home/.pi/agent/settings.json`) is fine; anything else unlanded: stop and ask.
 - **pushed:** whether `origin/main` contains `HEAD` (it fetches first).
+- **review:** when not pushed, whether every commit in `origin/main..HEAD` has a recorded `reviewer-security`
+  APPROVED (`mise/scripts/security-review missing origin/main HEAD`). The hk pre-push hook refuses to push `main`
+  otherwise. For each listed commit, start `reviewer-security` on `origin/main..main` (full SHAs); on APPROVED, run
+  `mise/scripts/security-review record <base> <head> <#review>` in `~/.dotfiles`, then push. NEEDS CHANGES: no push,
+  a fix branch. The record keys commits by content, so the signing rebase ("Commit signing" in
+  `~/.ultimate/AGENTS.md`) keeps them recorded. Never bypass it with `HK=0`.
 - **changed:** the deployed files since `base`, then one `ult` line per changed `~/.ultimate` file with its commit
   time. A change to `mise/templates/ultimate/settings.json` counts as `~/.ultimate/settings.json`.
 - **links:** `mise run update:dotfiles` (never `--force`), then `mise dotfiles diff` must say "all files are
