@@ -1,5 +1,6 @@
 {
   "defaultSurface": "fleet",
+  "extensions": { "enable": ["showme"] },
   "lander": {
     "checks": [{ "command": "bash .ultimate/lander-check", "timeout": 600 }]
   },
