@@ -1,0 +1,8 @@
+{
+  "name": "lucid",
+  "description": "Lucidchart and Lucidspark through Lucid's MCP server: search, read, create and export diagrams. Writes ask for approval.",
+  "dependencies": {
+    "apps": "0.0.1-beta.126",
+    "@modelcontextprotocol/sdk": "1.32.1"
+  }
+}

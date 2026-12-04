@@ -17,12 +17,17 @@ die() {
   exit 1
 }
 
-for key in api_key encryption_key; do
-  if [[ ! -s "$key_dir/$key" ]]; then
-    echo "executor-launchd: skipped: missing $key_dir/$key; run mise run setup:ai in a terminal" >&2
-    exit 0
-  fi
-done
+# launchd keeps this agent alive, so without keys wait for them instead of
+# exiting into a respawn every few seconds; setup-executor writes them.
+keys_present() {
+  [[ -s "$key_dir/api_key" && -s "$key_dir/encryption_key" ]]
+}
+if ! keys_present; then
+  echo "executor-launchd: waiting: missing keys in $key_dir; run mise run setup:ai in a terminal" >&2
+  until keys_present; do
+    sleep "${EXECUTOR_LAUNCHD_KEY_POLL:-30}"
+  done
+fi
 
 executor="$(cd "$HOME" && "$mise" which executor 2>/dev/null)" ||
   die "executor is not installed; run mise install"
