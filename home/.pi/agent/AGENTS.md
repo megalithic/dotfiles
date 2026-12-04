@@ -11,6 +11,10 @@
 
 - Pi cannot put an answer card in Ultimate's Inbox: `rtm inbox` only shows what the hubs hold, the pi-bridge carries instructions to @ultimate, and the only Inbox entry pi makes is `/review-pr`'s Done-only draft artifact. Ask Seth in your own session, in one message that stands alone: a bold lead, what it is, why it waits on him, the links in full (PR, preview, files) and the choices.
 
+## Executor
+
+- Before using Executor (MCP server `executor`) or its CLI, read and follow "Executor" in `~/.ultimate/AGENTS.md`: never run bare `executor` or `executor service` subcommands other than `status`, never read its pairing log or key files, and pairing and approving are Seth's steps.
+
 ## Time-sensitive handoffs
 
 - When you hand Seth something with a deadline (an expiring approval link, a login code, a time-limited decision), also run `~/bin/notify -u critical -s ultimate -g <topic> -t <title> -m <where to find it>`; it shows a critical toast that stays until dismissed.

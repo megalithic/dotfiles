@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# executor-launchd: skips cleanly without keys, hands the keys to
+# executor-launchd: waits for its keys, hands the keys to
 # `executor serve`, and backs up the data directory on a version change
 # (keeping two backups). mise and executor are stubs.
 set -euo pipefail
@@ -54,15 +54,24 @@ install_version() {
 export VERSION=2.0.0-beta.1
 install_version "$VERSION"
 
-run
-[ "$status" -eq 0 ] || fail "missing keys should stop restart-on-failure"
-[[ "$output" == *"skipped: missing"*"run mise run setup:ai in a terminal"* ]] || fail "missing-key message"
+# Without keys it waits (launchd keeps it alive), then starts once they appear.
+export EXECUTOR_LAUNCHD_KEY_POLL=0.2
+"$launcher" >"$test_root/waiting.log" 2>&1 &
+waiter=$!
+sleep 1
+kill -0 "$waiter" 2>/dev/null || fail "exited without keys"
+output="$(cat "$test_root/waiting.log")"
+[[ "$output" == *"waiting: missing keys"*"run mise run setup:ai in a terminal"* ]] || fail "missing-key message"
+[ "$(grep -c waiting "$test_root/waiting.log")" -eq 1 ] || fail "logs the wait more than once"
 [ ! -e "$test_root/calls" ] || fail "starts without keys"
 [ ! -d "$data" ] || fail "writes data without keys"
 
 mkdir -p "$XDG_CONFIG_HOME/executor"
 printf 'api-key-0123456789abcdef0123456789abcdef\n' >"$XDG_CONFIG_HOME/executor/api_key"
 printf '%064d\n' 7 >"$XDG_CONFIG_HOME/executor/encryption_key"
+
+wait "$waiter" || fail "start after the keys appeared"
+[ -e "$test_root/calls" ] || fail "did not start once the keys appeared"
 
 run
 [ "$status" -eq 0 ] || fail "first start"

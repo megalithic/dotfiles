@@ -28,6 +28,17 @@ This is the one place for this rule; other instructions point here.
 - Before naming a cause, check the user's own config and history (key mappings, captures, recent changes) and the logs, and reproduce it. Until then, call the cause unverified.
 - Every completion says who acts next and on which machine: "Seth, on workbookpro: approve card 12", never just "waits on @ultimate".
 
+## Executor
+
+This is the one place for these rules; other instructions point here. Executor (MCP server `executor`, `http://127.0.0.1:4312`) runs under launchd with keys only its wrapper holds. Every agent runs as Seth, so these rules, not file permissions, are what keep an agent from answering its own approvals.
+
+- Never run bare `executor`, `executor upgrade`, or `executor service start|stop|restart|set|unset|rotate-key|pair`: they restart or stop the shared server and lose pending approvals, or mint a browser pairing link. `executor service status` and `--help` are fine.
+- Never read `~/Library/Logs/executor/stdout.log`, `~/.executor/v2/cli/server.json` or `~/.config/executor/{api_key,encryption_key}`, and never pass those keys to a command yourself.
+- Pairing a browser (`executor service pair` in his own terminal) and answering approvals are Seth's steps. Hand him the `approvalUrl` and stop; never pair, approve or resume with an answer of your own.
+- Change an app's source or approval policy (an app's deploy or commit, or its files in `tools/executor/apps/`) only on Seth's own words, through a dotfiles branch, and report it to the dotfiles hub's @ultimate. `mise run setup:ai` deploys the tracked source.
+- Run a destructive app tool (deleting, sharing or changing settings, or running scripts on a document) only when Seth's request plainly covers it, and name what it changed in your report. On workbookpro Lucid asks for no approval at all, so nothing else stops it.
+- Restarting Executor is `launchctl kickstart -k gui/$(id -u)/dev.mise.com.megadots.executor`, by the dotfiles hub's @ultimate only, with Seth's go and no approval pending.
+
 ## Seth's attention goes through Inbox cards
 
 This is the one place for this rule; other instructions point here. Seth works from the Inbox: if it is not there, he loses it.

@@ -24,10 +24,11 @@ ollama = "latest"
 
 # Executor v2 (executor.sh) local MCP gateway, run by the com.megadots.executor
 # LaunchAgent. v2 ships only as GitHub prereleases ("latest" release is still
-# v1), so follow the newest beta; executor-launchd backs up its data on each
-# version change.
+# v1). Pinned: an install never restarts the running server, so a bump is its
+# own landing, activated with a kickstart once no approval is pending.
+# executor-launchd backs up its data on each version change.
 [tools.executor]
-version = "latest"
+version = "2.0.0-beta.79"
 prerelease = true
 os = ["macos"]
 asset_pattern = "executor-{{ version }}-darwin-arm64.tgz"
@@ -79,12 +80,15 @@ stderr_path = "~/Library/Logs/rex-golden.log"
 # 1Password: run `mise run setup:ai` once per machine before loading it.
 # Clients connect with ?elicitation_mode=browser, so approvals are answered in
 # the browser, never by the agent.
+# Always kept alive: a clean exit (`executor service stop`, a stop after the
+# binary changed) must come back too. stdout carries only the startup block
+# with a one-use browser pairing link, which never belongs in a file.
 [bootstrap.macos.launchd.agents."com.megadots.executor"]
 program = "~/.dotfiles/mise/scripts/executor-launchd"
 run_at_load = true
-keep_alive_on_failure = true
+keep_alive = true
 throttle_interval = 10
-stdout_path = "~/Library/Logs/executor/stdout.log"
+stdout_path = "/dev/null"
 stderr_path = "~/Library/Logs/executor/stderr.log"
 
 # The Ultimate hub (~/.dotfiles, Fleet surface) on 127.0.0.1:4749, always on, on

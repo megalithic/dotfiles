@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Keep Executor's local apps equal to their tracked source in
+# tools/executor/apps/<slug>/ (index.ts, package.json, ...).
+#
+# Usage:
+#   executor-apps sync    create missing apps, deploy apps whose source differs
+#   executor-apps check   exit 1 when an app is missing or its source differs
+#
+# Executor keeps each app's source in a private Git repository inside its data
+# directory; nothing there is versioned by the dotfiles. Tracking the source
+# here makes an app's approval policy a reviewed change and lets a new Mac get
+# the same apps. Account sign-ins stay in Executor and are Seth's step.
+# Talks only to the LaunchAgent's server on 127.0.0.1:4312 (never lets the CLI
+# start its own) with the key setup-executor installed.
+set -euo pipefail
+
+dotfiles="${DOTFILES_DIR:-$HOME/.dotfiles}"
+apps_dir="${EXECUTOR_APPS_DIR:-$dotfiles/tools/executor/apps}"
+key_file="${XDG_CONFIG_HOME:-$HOME/.config}/executor/api_key"
+host="http://127.0.0.1:${EXECUTOR_PORT:-4312}"
+mise="$(command -v mise || echo "$HOME/.local/bin/mise")"
+
+die() {
+  echo "executor-apps: $1" >&2
+  exit 1
+}
+
+mode="${1:-}"
+[[ $# == 1 && ($mode == sync || $mode == check) ]] || die "usage: executor-apps sync|check"
+[[ -s "$key_file" ]] || die "missing $key_file; run mise run setup:ai in a terminal"
+curl --silent --fail --connect-timeout 1 --max-time 3 "$host/auth/session" >/dev/null ||
+  die "Executor isn't answering on $host"
+executor="$(cd "$HOME" && "$mise" which executor 2>/dev/null)" || die "executor is not installed"
+
+ex() {
+  EXECUTOR_API_KEY="$(tr -d '\r\n' <"$key_file")" EXECUTOR_NO_UPDATE_CHECK=1 DO_NOT_TRACK=1 \
+    "$executor" apps "$@" --host "$host"
+}
+
+# The directory as Executor's source listing, sorted {path, content}; the CLI
+# skips .git, node_modules and .DS_Store the same way.
+tracked() {
+  (cd "$1" && find . -type f ! -name .DS_Store ! -path './node_modules/*' ! -path './.git/*' |
+    sed 's#^\./##' | while IFS= read -r file; do
+    jq -n --arg path "$file" --rawfile content "$file" '{path: $path, content: $content}'
+  done) | jq -s 'sort_by(.path)'
+}
+
+list="$(ex list)"
+status=0
+for dir in "$apps_dir"/*/; do
+  dir="${dir%/}"
+  slug="$(basename "$dir")"
+  id="$(jq -r --arg slug "$slug" '.[] | select(.slug == $slug and .owner == "local") | .id' <<<"$list")"
+  if [[ -z "$id" ]]; then
+    if [[ "$mode" == check ]]; then
+      echo "executor-apps: $slug is not installed" >&2
+      status=1
+      continue
+    fi
+    name="$(jq -r '.displayName // (.name | (.[:1] | ascii_upcase) + .[1:])' "$dir/package.json")"
+    id="$(ex create --name "$name" --files "$dir" | jq -er .id)"
+    ex deploy --app "$id" --commit "$(ex source --app "$id" | jq -er .revision.commit)" >/dev/null
+    echo "executor-apps: $slug created and deployed; sign in to its accounts in the Executor dashboard"
+    continue
+  fi
+  installed="$(ex source --app "$id" | jq '[.files[] | {path, content}] | sort_by(.path)')"
+  if [[ "$installed" == "$(tracked "$dir")" ]]; then
+    echo "executor-apps: $slug matches its tracked source"
+  elif [[ "$mode" == check ]]; then
+    echo "executor-apps: $slug differs from tools/executor/apps/$slug" >&2
+    status=1
+  else
+    ex deploy --app "$id" --files "$dir" --message "Deploy from dotfiles" >/dev/null
+    echo "executor-apps: $slug deployed from its tracked source"
+  fi
+done
+exit "$status"
