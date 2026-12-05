@@ -9,7 +9,7 @@ import { toLlmContent } from '@earendil-works/pi-mcp';
 import { map, obj, opt, str, unknown } from '@earendil-works/pi-schema';
 import { readFileSync } from 'node:fs';
 import { readRegistry, withUltimateApps } from '../../../.pi/agent/lib/registry.ts';
-import { conversationApp, linkConversation, listing, openApp, ownApps, type LinkedApp } from './lib.ts';
+import { conversationApp, linkConversation, listing, openApp, ownApps, rewriteOpenHint, type LinkedApp } from './lib.ts';
 
 type Host = {
   home: string;
@@ -204,18 +204,28 @@ export default function tidewave(host: Host) {
           try {
             app = await openApp(await cwdOf(host, api.conversationId, ctx));
           } catch (error) {
-            return failure(message(error));
+            return failure(rewriteOpenHint(message(error)));
           }
           try {
-            if (!tool) return { output: [{ type: 'text' as const, text: listing(app, await app.client.listTools()) }] };
+            if (!tool)
+              return {
+                output: [{ type: 'text' as const, text: rewriteOpenHint(listing(app, await app.client.listTools())) }],
+              };
             const result = await app.client.callTool(tool, args ?? {}, {
               signal: ctx.abortSignal,
               timeoutMs: CALL_TIMEOUT,
               onProgress: () => {},
             });
-            return { output: toLlmContent(result), isError: result.isError === true };
+            return {
+              output: toLlmContent(result).map((part) =>
+                part.type === 'text' ? { ...part, text: rewriteOpenHint(part.text) } : part,
+              ),
+              isError: result.isError === true,
+            };
           } catch (error) {
-            return failure(`Tidewave ${tool ?? 'tools/list'} at 127.0.0.1:${app.port} failed: ${message(error)}`);
+            return failure(
+              rewriteOpenHint(`Tidewave ${tool ?? 'tools/list'} at 127.0.0.1:${app.port} failed: ${message(error)}`),
+            );
           } finally {
             await app.client.close().catch(() => {});
           }

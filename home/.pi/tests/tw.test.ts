@@ -1,0 +1,708 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import type { CallToolResult, McpClient } from '@earendil-works/pi-mcp';
+import {
+  browserWait,
+  checkCode,
+  execute,
+  help,
+  main,
+  owner,
+  recordSession,
+  sessions,
+  withLock,
+  type Dependencies,
+  type Tab,
+} from '../agent/lib/tw.ts';
+import { rewriteOpenHint } from '../../.ultimate/extensions/tidewave/lib.ts';
+import { writeBaton } from '../../.ultimate/extensions/pi-sessions/lib.ts';
+
+const cleanup: (() => Promise<void> | void)[] = [];
+
+afterEach(async () => {
+  for (const clean of cleanup.splice(0).reverse()) await clean();
+});
+
+const text = (value: string): CallToolResult => ({ content: [{ type: 'text', text: value }] });
+
+const hint = 'Use the `open` command (or similar) to open http://any-host:4567/tidewave in the browser and try again';
+
+const page = (id: string, url: string, type = 'page'): Tab => ({ id, url, type });
+
+const repo = resolve(import.meta.dir, '../../..');
+
+async function fixture(tabs: Tab[] = []) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'tw-test-')));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const output: string[] = [];
+  const launches: string[][] = [];
+  const requests: string[] = [];
+  const calls: { name: string; args: NonNullable<Parameters<McpClient['callTool']>[1]> }[] = [];
+  let result = (_name: string, _args: NonNullable<Parameters<McpClient['callTool']>[1]>): CallToolResult => text('ok');
+
+  const mcp = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const message = await request.json();
+
+      if (message.id === undefined) return new Response(null, { status: 202 });
+      let reply;
+
+      if (message.method === 'initialize')
+        reply = {
+          protocolVersion: message.params.protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: 'fake', version: '0' },
+        };
+      else if (message.method === 'tools/list')
+        reply = {
+          tools: [{ name: 'get_logs', inputSchema: { type: 'object', properties: { tail: { type: 'integer' } } } }],
+        };
+      else {
+        calls.push({ name: message.params.name, args: message.params.arguments });
+        reply = result(message.params.name, message.params.arguments);
+      }
+
+      return Response.json({ jsonrpc: '2.0', id: message.id, result: reply });
+    },
+  });
+
+  cleanup.push(() => {
+    mcp.stop(true);
+  });
+
+  const cdp = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url);
+      requests.push(`${request.method} ${url.pathname}${url.search}`);
+
+      if (url.pathname === '/json/list') return Response.json(tabs);
+
+      if (url.pathname.startsWith('/json/activate/')) return new Response('Target activated');
+
+      if (url.pathname === '/json/new' && request.method === 'PUT') {
+        const tab = page(`new${tabs.length}`, decodeURIComponent(url.search.slice(1)));
+        tabs.push(tab);
+
+        return Response.json(tab);
+      }
+
+      return new Response('no', { status: 404 });
+    },
+  });
+
+  cleanup.push(() => {
+    cdp.stop(true);
+  });
+  const openBin = join(root, 'fake-open');
+  const openLog = join(root, 'open.log');
+  await writeFile(openBin, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${openLog}'\n`, { mode: 0o755 });
+
+  const deps: Dependencies = {
+    cwd: root,
+    env: { TW_STATE_DIR: join(root, 'state'), PIDEWAVE_CDP_PORT: String(cdp.port), TW_OPEN_BIN: openBin },
+    exec: async (command, args) =>
+      command === 'git'
+        ? root
+        : args.includes('cwd')
+          ? `p10\nn${root}\np20\nn${root}-other\n`
+          : `p10\nn*:${mcp.port}\np20\nn*:65534\n`,
+    connect: (await import('../../.ultimate/extensions/tidewave/lib.ts')).connect,
+    fetch,
+    launch: async (args) => {
+      launches.push(args);
+    },
+    stdin: async () => 'stdin',
+    print: (line) => output.push(line),
+  };
+
+  const run = async (...args: string[]) => {
+    output.length = 0;
+
+    return execute(args, deps);
+  };
+
+  const cli = async (alias: boolean, ...args: string[]) => {
+    const child = Bun.spawn(
+      [join(repo, 'bin', alias ? 'tidewave-open' : 'tw'), ...(alias ? args : ['open', '--link', ...args])],
+      {
+        cwd: root,
+        env: { ...process.env, ...deps.env },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
+    );
+
+    const [out, err, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+
+    return { out, err, code };
+  };
+
+  return {
+    root,
+    output,
+    launches,
+    requests,
+    calls,
+    mcp,
+    cdp,
+    deps,
+    tabs,
+    openLog,
+    run,
+    cli,
+    respond: (fn: typeof result) => {
+      result = fn;
+    },
+  };
+}
+
+async function refuses(f: Awaited<ReturnType<typeof fixture>>, args: string[], message: string) {
+  await expect(f.run(...args)).rejects.toMatchObject({ exitCode: 2, message: expect.stringContaining(message) });
+  expect(f.calls).toEqual([]);
+  expect(f.launches).toEqual([]);
+}
+
+describe('agent rules', () => {
+  test.each(['attach', 'inspect'])('%s belongs to Seth, including call', async (command) => {
+    const f = await fixture();
+    await refuses(f, [command], "attach and inspect are Seth's");
+    await refuses(f, ['call', command], "attach and inspect are Seth's");
+  });
+  test.each(['http://127.0.0.1:4000/tidewave/connect', '/tidewave', 'http://localhost:4000/tidewave/connect'])(
+    'agent open refuses URL %s',
+    async (url) => {
+      const f = await fixture();
+      await refuses(f, ['open', url], 'tw open takes no URL');
+      expect(f.requests).toEqual([]);
+    },
+  );
+  test('call browser_eval is refused', async () => {
+    const f = await fixture();
+    await refuses(f, ['call', 'browser_eval', '{}'], 'use tw session new / tw eval');
+  });
+  test.each([
+    'location.reload()',
+    'window.close()',
+    "location = '/x'",
+    "location.href = '/x'",
+    "window.location.href='/x'",
+    "location.assign('/x')",
+    "location.replace('/x')",
+    'top.location',
+    'parent.location',
+  ])('eval refuses Connect navigation: %s', async (code) => {
+    const f = await fixture();
+    await refuses(f, ['eval', 'calm-fox#1', code], 'use browser.reload(path)');
+  });
+  test.each(["browser.eval('x')", 'browser.eval("x")', 'browser.eval(`x`)'])(
+    'eval refuses strings: %s',
+    async (code) => {
+      const f = await fixture();
+      await refuses(f, ['eval', 'calm-fox#1', code], 'browser.eval takes a function');
+    },
+  );
+  test('resolver refuses a foreign port without probing it', async () => {
+    const f = await fixture();
+    const ports: number[] = [];
+    f.deps.connect = async (port) => {
+      ports.push(port);
+      throw new Error('must not connect');
+    };
+
+    await refuses(f, ['--port', '65534', 'tools'], `port 65534 is not served by a beam.smp in ${f.root}`);
+    expect(ports).toEqual([]);
+  });
+  test('eval refuses an unrecorded or other-owner sid; near does too', async () => {
+    const f = await fixture();
+    await refuses(f, ['eval', 'calm-fox#1', 'console.log(1)'], "wasn't created by you");
+    await recordSession(f.deps.env.TW_STATE_DIR!, {
+      sid: 'calm-fox#1',
+      owner: 'pi:another',
+      root: f.root,
+      port: f.mcp.port,
+      createdAt: 'now',
+    });
+    await refuses(f, ['eval', 'calm-fox#1', 'console.log(1)'], "never touch another agent's session");
+    await refuses(f, ['session', 'new', '--near', 'calm-fox#1'], "wasn't created by you");
+  });
+  test('pi baton refuses writing paths and permits only listed reading paths', async () => {
+    const f = await fixture();
+    await writeBaton({ v: 1, holder: 'pi', worktree: f.root, at: 'now', by: 'take' });
+
+    for (const args of [
+      ['open'],
+      ['ex', '1'],
+      ['sql', 'select 1'],
+      ['call', 'project_eval', '{}'],
+      ['session', 'new'],
+      ['session', 'ls'],
+      ['eval', 'calm-fox#1', '1'],
+      ['canvas', 'new'],
+    ])
+      await refuses(f, args, `pi holds the baton for ${f.root}; only reading works`);
+
+    for (const args of [
+      ['tools'],
+      ['logs'],
+      ['docs', 'Enum'],
+      ['src', 'Enum'],
+      ['status'],
+      ['help'],
+      ...['get_logs', 'get_docs', 'get_source_location'].map((tool) => ['call', tool]),
+    ])
+      expect(await f.run(...args)).toBe(0);
+    f.deps.env.PI_SOCKET = '/pi/socket';
+    expect(await f.run('ex', '1')).toBe(0);
+  });
+  test('canvas refuses a bad name and an existing path', async () => {
+    const f = await fixture();
+
+    for (const name of ['../x', 'Bad', '-x', 'x'.repeat(65)])
+      await refuses(f, ['canvas', name], 'canvas name must match');
+    const path = join(f.root, 'tmp/tidewave/canvas/existing.html');
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, 'keep');
+    await refuses(f, ['canvas', 'existing'], 'canvas already exists');
+    expect(await readFile(path, 'utf8')).toBe('keep');
+  });
+});
+
+describe('app commands', () => {
+  test('resolver picks own answering port and accepts a second own --port', async () => {
+    const f = await fixture();
+    const extra = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('not MCP', { status: 404 }) });
+    cleanup.push(() => {
+      extra.stop(true);
+    });
+    const base = f.deps.exec;
+    f.deps.exec = async (command, args) =>
+      command !== 'git' && !args.includes('cwd')
+        ? `${await base(command, args)}p10\nn*:${extra.port}\n`
+        : base(command, args);
+    expect(await f.run('tools')).toBe(0);
+    expect(f.output).toEqual(['get_logs: tail']);
+    expect(await f.run('--port', String(f.mcp.port), 'tools')).toBe(0);
+    // Prove selection of another owned listener, not just explicit selection of the first.
+    f.deps.connect = async (port) => {
+      expect(port).toBe(extra.port);
+
+      return (await import('../../.ultimate/extensions/tidewave/lib.ts')).connect(f.mcp.port);
+    };
+
+    expect(await f.run('tools', '--port', String(extra.port))).toBe(0);
+  });
+  test('status reports root, ports, answering MCP, Connect, baton and sessions without writes', async () => {
+    const f = await fixture();
+    f.tabs.push(page('a', `http://localhost:${f.mcp.port}/tidewave/connect`));
+    expect(await f.run('status', '--json')).toBe(0);
+    expect(JSON.parse(f.output[0]!)).toEqual({
+      root: f.root,
+      ports: [f.mcp.port],
+      port: f.mcp.port,
+      connectTab: true,
+      baton: null,
+      sessions: [],
+    });
+    expect(await stat(f.deps.env.TW_STATE_DIR!).catch(() => null)).toBeNull();
+    expect(f.calls).toEqual([]);
+    expect(f.launches).toEqual([]);
+    f.cdp.stop(true);
+    await f.run('status');
+    expect(JSON.parse(f.output[0]!).connectTab).toBe('unknown');
+    f.deps.connect = async () => {
+      throw new Error('no MCP');
+    };
+
+    await f.run('status', '--json');
+    expect(JSON.parse(f.output[0]!).port).toBeNull();
+  });
+  test('open agent mode focuses its own Connect only', async () => {
+    const f = await fixture();
+    expect(await f.run('open')).toBe(0);
+    expect(JSON.parse(f.output[0]!).url).toBe(`http://localhost:${f.mcp.port}/tidewave/connect`);
+    expect(await f.run('open')).toBe(0);
+    expect(JSON.parse(f.output[0]!).action).toBe('focused');
+    expect(f.requests.filter((request) => request.startsWith('PUT'))).toHaveLength(1);
+  });
+  test('call and shorthands send arguments including stdin', async () => {
+    const f = await fixture();
+
+    const cases = [
+      { args: ['call', 'custom', '{"a":1}'], name: 'custom', input: { a: 1 } },
+      { args: ['ex', '-'], name: 'project_eval', input: { code: 'stdin' } },
+      { args: ['sql', 'select 1'], name: 'execute_sql_query', input: { query: 'select 1' } },
+      { args: ['docs', 'Enum.map/2'], name: 'get_docs', input: { reference: 'Enum.map/2' } },
+      { args: ['src', 'Enum'], name: 'get_source_location', input: { reference: 'Enum' } },
+      { args: ['logs'], name: 'get_logs', input: { tail: 100 } },
+      { args: ['logs', '--tail', '12', '--grep', 'error'], name: 'get_logs', input: { tail: 12, grep: 'error' } },
+    ];
+
+    for (const item of cases) {
+      expect(await f.run(...item.args)).toBe(0);
+      expect(f.calls.at(-1)).toEqual({ name: item.name, args: item.input });
+    }
+
+    f.deps.stdin = async () => '{"x":2}';
+    await f.run('call', 'custom', '-');
+    expect(f.calls.at(-1)?.args).toEqual({ x: 2 });
+  });
+  test('MCP calls include progress and ten minute timeout', async () => {
+    const f = await fixture();
+    f.deps.connect = async () => ({
+      close: async () => {},
+      listTools: async () => [],
+      callTool: async (_tool, _args, options) => {
+        expect(options?.timeoutMs).toBe(600_000);
+        expect(options?.onProgress).toBeFunction();
+
+        return text('ok');
+      },
+    });
+    expect(await f.run('ex', '1')).toBe(0);
+  });
+  test('session new waits once, records owner and near; ls and eval use that record', async () => {
+    const f = await fixture();
+    let next = 0;
+    f.deps.env.ULTIMATE_HOME = '/hub';
+    f.respond((name) => (name === 'browser_eval' ? text(`Active session: calm-fox#${++next}`) : text('true')));
+    expect(await f.run('session', 'new')).toBe(0);
+    expect(f.calls).toEqual([
+      { name: 'project_eval', args: { code: browserWait } },
+      { name: 'browser_eval', args: { action: 'new-session' } },
+    ]);
+    expect(f.launches).toEqual([]);
+    expect(f.requests).toEqual([]);
+    const records = await sessions(f.deps.env.TW_STATE_DIR!, f.mcp.port);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      sid: 'calm-fox#1',
+      owner: `ultimate:/hub:${f.root}`,
+      root: f.root,
+      port: f.mcp.port,
+    });
+    expect(Date.parse(records[0]!.createdAt)).not.toBeNaN();
+    expect((await stat(f.deps.env.TW_STATE_DIR!)).mode & 0o777).toBe(0o700);
+    expect((await stat(join(f.deps.env.TW_STATE_DIR!, `${f.mcp.port}.json`))).mode & 0o777).toBe(0o600);
+    await f.run('session', 'new', '--near', 'calm-fox#1');
+    expect(f.calls.at(-1)?.args).toEqual({ action: 'new-session', sid: 'calm-fox#1' });
+    f.deps.stdin = async () => "await browser.reload('/new'); await browser.eval(() => console.log(document.title))";
+    expect(await f.run('eval', 'calm-fox#1', '-')).toBe(0);
+    expect(f.calls.at(-1)?.args).toEqual({
+      action: 'eval',
+      sid: 'calm-fox#1',
+      action_inputs: { code: await f.deps.stdin() },
+    });
+    await f.run('session', 'ls');
+    expect(f.output[0]).toContain('mine');
+    f.deps.env.ULTIMATE_HOME = '/other';
+    await f.run('session', 'ls');
+    expect(f.output[0]).toContain('other');
+    expect(owner(f.root, { PI_SOCKET: '/socket' })).toBe('pi:/socket');
+    expect(owner(f.root, {})).toBe(`shell:${f.root}`);
+  });
+  test('session timeout never opens a tab or creates a session', async () => {
+    const f = await fixture();
+    f.respond(() => text(':timeout'));
+    await expect(f.run('session', 'new')).rejects.toMatchObject({
+      exitCode: 1,
+      message: `no browser is connected to port ${f.mcp.port}'s Connect page: run tw open, then tw session new`,
+    });
+    expect(f.calls.map((call) => call.name)).toEqual(['project_eval']);
+    expect(f.launches).toEqual([]);
+  });
+  test('canvas calls create at the new worktree path', async () => {
+    const f = await fixture();
+    expect(await f.run('canvas', 'layout-1')).toBe(0);
+    const path = join(f.root, 'tmp/tidewave/canvas/layout-1.html');
+    expect(f.calls).toEqual([{ name: 'create_design_canvas', args: { path } }]);
+    expect(f.output).toEqual([path]);
+  });
+  test('shared tool-path and CLI rewrite every open hint; images become files', async () => {
+    const f = await fixture();
+    expect(rewriteOpenHint(hint)).toBe(
+      "Run `tw open` (it focuses this port's Connect tab or opens one; never `open` or bare /tidewave) and try again.",
+    );
+    expect(rewriteOpenHint(hint.replace('http://any-host:4567', 'https://different.example/base') + '.')).not.toContain(
+      'Use the `open`',
+    );
+    expect(rewriteOpenHint('unchanged')).toBe('unchanged');
+    f.respond(() => ({
+      isError: true,
+      content: [
+        { type: 'text', text: hint },
+        { type: 'image', data: Buffer.from('fake image').toString('base64'), mimeType: 'image/png' },
+      ],
+    }));
+    expect(await f.run('ex', '1')).toBe(1);
+    expect(f.output[0]).toBe(rewriteOpenHint(hint));
+    expect(f.output[1]).toStartWith(join(f.root, 'tmp/tidewave/'));
+    expect(await readFile(f.output[1]!, 'utf8')).toBe('fake image');
+  });
+  test('help topics point to rules and describe the workflows', async () => {
+    const f = await fixture();
+
+    for (const topic of [undefined, 'open', 'sessions', 'variants', 'canvas']) {
+      expect(help(topic)).toStartWith('See "Tidewave" in ~/.ultimate/AGENTS.md.');
+      expect(await f.run('help', ...(topic ? [topic] : []))).toBe(0);
+    }
+
+    expect(help('open')).toContain('not agents');
+    expect(help('sessions')).toContain('--near');
+    expect(help('variants')).toContain('data-tw-container');
+    expect(help('canvas')).toContain('static');
+    expect(f.calls).toEqual([]);
+  });
+});
+
+// These cases port every Target/Pick/Lock/Cli check of the former Python suite.
+// Both real entrypoints use only a stub open and fake CDP; neither can reach Helium.
+for (const alias of [false, true])
+  describe(alias ? 'tidewave-open alias' : 'tw open --link', () => {
+    test.each([
+      ['25840', undefined, 'http://localhost:25840/tidewave/connect'],
+      ['25840', 'tidewave', 'http://localhost:25840/tidewave'],
+      ['http://127.0.0.1:2584/tidewave/connect?x=1', undefined, 'http://localhost:2584/tidewave/connect?x=1'],
+      ['http://admin.localhost:4000/tidewave', undefined, 'http://admin.localhost:4000/tidewave'],
+      ['http://localhost:4100/tidewave?a=1&b=2#f', undefined, 'http://localhost:4100/tidewave?a=1&b=2#f'],
+    ])('target %s %s', async (arg, path, expected) => {
+      const f = await fixture();
+      const result = await f.cli(alias, arg!, ...(path ? [path] : []));
+      expect(result.code).toBe(0);
+      expect(JSON.parse(result.out).url).toBe(expected);
+      expect(f.tabs[0]?.url).toBe(expected);
+    });
+    test.each([
+      'http://localhost:4749/?conversation=1',
+      'http://localhost:4000/tidewavex',
+      'https://localhost:4000/tidewave',
+      'http://example.com:4000/tidewave',
+      'http://localhost.example.com:4000/tidewave',
+      'http://localhost/tidewave',
+      'file:///tidewave',
+      'http://example.invalid\\.localhost:4000/tidewave',
+      'http://localhost:4000/tidewave/../../outside',
+      'http://localhost:4000/tidewave/%2e%2e/x',
+      'http://user@localhost:4000/tidewave',
+      'http://localhost:4000/tidewave connect',
+      'http://localhost:99999/tidewave',
+    ])('refuses remote or non-Tidewave target %s', async (url) => {
+      const f = await fixture();
+      const result = await f.cli(alias, url);
+      expect(result.code).toBe(2);
+      expect(result.err.trim().split('\n')).toHaveLength(1);
+      expect(f.requests).toEqual([]);
+      expect(await readFile(f.openLog, 'utf8').catch(() => '')).toBe('');
+    });
+    test.each([
+      {
+        name: 'existing tab',
+        tabs: [
+          page('a', 'http://localhost:25840/tidewave/connect'),
+          page('w', 'http://localhost:25840/tidewave/connect', 'worker'),
+        ],
+        port: '25840',
+        id: 'a',
+      },
+      { name: 'no tab', tabs: [page('a', 'http://localhost:25840/tidewave/connect')], port: '31877', id: undefined },
+      {
+        name: 'two ports',
+        tabs: [
+          page('a', 'http://localhost:25840/tidewave/connect'),
+          page('b', 'http://localhost:20610/tidewave/connect'),
+        ],
+        port: '20610',
+        id: 'b',
+      },
+      {
+        name: 'similar port',
+        tabs: [
+          page('a', 'http://localhost:25840/tidewave/connect'),
+          page('c', 'http://localhost:2584/tidewave/connect'),
+        ],
+        port: '2584',
+        id: 'c',
+      },
+      {
+        name: 'similar port absent',
+        tabs: [
+          page('c', 'http://localhost:2584/tidewave/connect'),
+          page('x', 'http://localhost:258400/tidewave/connect'),
+        ],
+        port: '25840',
+        id: undefined,
+      },
+      { name: 'trailing slash', tabs: [page('e', 'http://localhost:4100/tidewave/connect/')], port: '4100', id: 'e' },
+      { name: 'subdomain', tabs: [page('s', 'http://admin.localhost:4100/tidewave/connect')], port: '4100', id: 's' },
+      {
+        name: 'never 127 or IPv6',
+        tabs: [page('e', 'http://127.0.0.1:4100/tidewave/connect'), page('v', 'http://[::1]:4100/tidewave/connect')],
+        port: '4100',
+        id: undefined,
+      },
+      {
+        name: 'app and IDE are not Connect',
+        tabs: [page('d', 'http://localhost:25840/records'), page('i', 'http://localhost:25840/tidewave')],
+        port: '25840',
+        id: undefined,
+      },
+      {
+        name: 'ignores garbage',
+        tabs: [page('z', ''), page('y', 'not a url'), page('q', 'http://localhost:99999/tidewave/connect')],
+        port: '4100',
+        id: undefined,
+      },
+    ])('pick: $name', async ({ tabs, port, id }) => {
+      const f = await fixture([...tabs]);
+      const result = await f.cli(alias, port);
+      expect(result.code).toBe(0);
+      const out = JSON.parse(result.out);
+      expect(out.action).toBe(id ? 'focused' : 'opened');
+      expect(out.ms).toBeNumber();
+
+      if (id) {
+        expect(out.targetId).toBe(id);
+        expect(f.requests).toContain(`GET /json/activate/${id}`);
+        expect(f.requests.some((request) => request.startsWith('PUT'))).toBeFalse();
+      }
+
+      expect((await readFile(f.openLog, 'utf8')).trim()).toBe('-b net.imput.helium');
+    });
+    test('path prefers exact then Connect then any Tidewave', async () => {
+      const f = await fixture([
+        page('i', 'http://localhost:4100/tidewave'),
+        page('k', 'http://localhost:4100/tidewave/connect'),
+      ]);
+
+      expect(JSON.parse((await f.cli(alias, 'http://localhost:4100/tidewave')).out).targetId).toBe('i');
+      expect(JSON.parse((await f.cli(alias, 'http://localhost:4100/tidewave/mcp')).out).targetId).toBe('k');
+      f.tabs.pop();
+      expect(JSON.parse((await f.cli(alias, 'http://localhost:4100/tidewave/mcp')).out).targetId).toBe('i');
+    });
+    test('opens once then reuses, rewriting 127 to localhost', async () => {
+      const f = await fixture();
+      const first = await f.cli(alias, 'http://127.0.0.1:2584/tidewave/connect');
+      const second = await f.cli(alias, '2584');
+      expect(JSON.parse(first.out).action).toBe('opened');
+      expect(JSON.parse(first.out).url).toBe('http://localhost:2584/tidewave/connect');
+      expect(JSON.parse(second.out).action).toBe('focused');
+      expect(f.requests.filter((request) => request.startsWith('PUT'))).toHaveLength(1);
+    });
+    test('concurrent clicks open one tab across processes', async () => {
+      const f = await fixture();
+      const results = await Promise.all(Array.from({ length: 4 }, () => f.cli(alias, '31877')));
+      expect(results.map((result) => result.code)).toEqual([0, 0, 0, 0]);
+      expect(f.requests.filter((request) => request.startsWith('PUT'))).toHaveLength(1);
+    });
+    test('without CDP launches Helium through the injected open', async () => {
+      const f = await fixture();
+      f.cdp.stop(true);
+      const result = await f.cli(alias, '4100');
+      expect(result.code).toBe(0);
+      expect(JSON.parse(result.out).action).toBe('launched');
+      expect((await readFile(f.openLog, 'utf8')).trim()).toBe('-a Helium http://localhost:4100/tidewave/connect');
+    });
+    test('lock is private and never follows a symlink', async () => {
+      const f = await fixture();
+      const victim = join(f.root, 'victim');
+      await writeFile(victim, 'keep');
+      await mkdir(f.deps.env.TW_STATE_DIR!, { mode: 0o700 });
+      await symlink(victim, join(f.deps.env.TW_STATE_DIR!, 'lock'));
+      expect((await f.cli(alias, '4100')).code).toBe(1);
+      expect(await readFile(victim, 'utf8')).toBe('keep');
+      expect(f.requests).toEqual([]);
+    });
+  });
+
+describe('state and exit codes', () => {
+  test('state rejects symlink directories and session files; concurrent records survive', async () => {
+    const f = await fixture();
+    const directory = f.deps.env.TW_STATE_DIR!;
+    await mkdir(directory);
+    await symlink(directory, join(f.root, 'linked'));
+    await expect(withLock(join(f.root, 'linked'), async () => {})).rejects.toThrow('not a real directory');
+    const session = { sid: 'calm-fox#1', owner: 'shell', root: f.root, port: f.mcp.port, createdAt: 'now' };
+    await Promise.all([recordSession(directory, session), recordSession(directory, { ...session, sid: 'calm-fox#2' })]);
+    expect(await sessions(directory, f.mcp.port)).toHaveLength(2);
+    const victim = join(f.root, 'victim');
+    await writeFile(victim, 'keep');
+    const file = join(directory, `${f.mcp.port}.json`);
+    await rm(file);
+    await symlink(victim, file);
+    await expect(recordSession(directory, session)).rejects.toThrow();
+    expect(await readFile(victim, 'utf8')).toBe('keep');
+  });
+  test('stale dead-pid lock is reclaimed by concurrent callers without duplicate tabs', async () => {
+    const f = await fixture();
+    const child = Bun.spawn(['sh', '-c', 'exit 0']);
+    await child.exited;
+    await mkdir(f.deps.env.TW_STATE_DIR!);
+    await writeFile(join(f.deps.env.TW_STATE_DIR!, 'lock'), String(child.pid));
+    const results = await Promise.all(Array.from({ length: 4 }, () => f.cli(false, '31877')));
+    expect(results.map((result) => result.code)).toEqual([0, 0, 0, 0]);
+    expect(f.requests.filter((request) => request.startsWith('PUT'))).toHaveLength(1);
+  });
+  test('lock release during contention never loses a caller or admits two holders', async () => {
+    const f = await fixture();
+    let active = 0;
+    let completed = 0;
+
+    for (let round = 0; round < 5; round++) {
+      await Promise.all(
+        Array.from({ length: 20 }, () =>
+          withLock(f.deps.env.TW_STATE_DIR!, async () => {
+            expect(++active).toBe(1);
+            await new Promise(setImmediate);
+            active--;
+            completed++;
+          }),
+        ),
+      );
+    }
+
+    expect(completed).toBe(100);
+  });
+  test('CLI usage exits 2, failures exit 1 and refusals are one stderr line', async () => {
+    const f = await fixture();
+
+    const child = Bun.spawn([join(repo, 'bin/tw'), 'attach'], {
+      env: { ...process.env, ...f.deps.env },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+
+    expect(await child.exited).toBe(2);
+    expect((await new Response(child.stderr).text()).trim()).toBe(
+      "attach and inspect are Seth's (⌘⌃⇧C); agents never call them",
+    );
+    f.deps.connect = async () => {
+      throw new Error('offline');
+    };
+
+    // main itself handles the operational error; capture stderr without mocking any module.
+    const lines: string[] = [];
+    const original = console.error;
+    console.error = (line: string) => {
+      lines.push(line);
+    };
+
+    try {
+      expect(await main(['tools'], f.deps)).toBe(1);
+    } finally {
+      console.error = original;
+    }
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('No Phoenix app');
+    checkCode("await browser.reload('/x'); await browser.eval(() => console.log(location.href))");
+  });
+});

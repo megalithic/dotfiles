@@ -302,3 +302,11 @@ export const listing = (app: Pick<App, 'root' | 'port'>, tools: Tool[]): string 
       (tool) => `\n${tool.name}: ${tool.description?.trim() ?? ''}\n  input: ${JSON.stringify(tool.inputSchema)}`,
     ),
   ].join('\n');
+
+/** Upstream's generic opener would duplicate the Connect client and lose its sessions. */
+export function rewriteOpenHint(text: string): string {
+  return text.replace(
+    /Use the `open` command \(or similar\) to open \S+\/tidewave in the browser and try again\.?/g,
+    "Run `tw open` (it focuses this port's Connect tab or opens one; never `open` or bare /tidewave) and try again.",
+  );
+}
