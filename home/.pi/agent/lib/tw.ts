@@ -278,12 +278,47 @@ async function safeRead(file: string): Promise<string> {
 
 export type Session = { sid: string; owner: string; root: string; port: number; createdAt: string };
 
-export function owner(root: string, env: Env): string {
-  return env.ULTIMATE_HOME
-    ? `ultimate:${env.ULTIMATE_HOME}:${root}`
-    : env.PI_SOCKET
-      ? `pi:${env.PI_SOCKET}`
-      : `shell:${root}`;
+/** The hook is injected by Ultimate's bash tool; never infer identity from the hub or worktree. */
+export function ultimateConversation(env: Env): string | undefined {
+  const ids = new Set<string>();
+
+  for (const [key, name] of Object.entries(env)) {
+    const index = /^GIT_CONFIG_KEY_(\d+)$/.exec(key)?.[1];
+
+    if (index === undefined || name !== 'hook.ultimate-prepare-commit-msg.command') continue;
+
+    const id = /--trailer\s+["']Ultimate-Conversation:\s*([1-9]\d*)["']/.exec(
+      env[`GIT_CONFIG_VALUE_${index}`] || '',
+    )?.[1];
+
+    if (id && Number.isSafeInteger(Number(id))) ids.add(id);
+  }
+
+  return ids.size === 1 ? [...ids][0] : undefined;
+}
+
+export function owner(root: string, env: Env): string | undefined {
+  if (env.ULTIMATE_HOME) {
+    const conversation = ultimateConversation(env);
+
+    return conversation ? `ultimate:${env.ULTIMATE_HOME}:${conversation}:${root}` : undefined;
+  }
+
+  return env.PI_SOCKET ? `pi:${env.PI_SOCKET}` : `shell:${root}`;
+}
+
+function requireOwner(mine: string | undefined): string {
+  if (!mine)
+    refuse(
+      "Ultimate conversation id is unavailable; run tw session new or tw eval from your conversation's bash tool (with its Ultimate-Conversation git hook)",
+    );
+
+  return mine;
+}
+
+/** Missing identity and legacy hub-wide records must never be treated as this agent's sessions. */
+export function ownsSession(session: Session, mine: string | undefined, root: string, port: number): boolean {
+  return !!mine && session.owner === mine && session.root === root && session.port === port;
 }
 
 export async function sessions(directory: string, port: number): Promise<Session[]> {
@@ -315,10 +350,14 @@ export async function recordSession(directory: string, session: Session): Promis
   });
 }
 
-export function requireSession(recorded: Session[], sid: string, mine: string, root: string, port: number): void {
-  if (
-    !recorded.some((entry) => entry.sid === sid && entry.owner === mine && entry.root === root && entry.port === port)
-  )
+export function requireSession(
+  recorded: Session[],
+  sid: string,
+  mine: string | undefined,
+  root: string,
+  port: number,
+): void {
+  if (!recorded.some((entry) => entry.sid === sid && ownsSession(entry, mine, root, port)))
     refuse(`sid ${sid} wasn't created by you through tw session new; never touch another agent's session`);
 }
 
@@ -331,6 +370,33 @@ export function checkCode(code: string): void {
     refuse('never reload or close the Connect tab; use browser.reload(path) inside your session instead');
 
   if (/\bbrowser\s*\.\s*eval\s*\(\s*['"`]/.test(code)) refuse('browser.eval takes a function');
+}
+
+function isTab(value: unknown): value is Tab {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('id' in value) ||
+    typeof value.id !== 'string' ||
+    !value.id ||
+    !('type' in value) ||
+    typeof value.type !== 'string' ||
+    !('url' in value) ||
+    typeof value.url !== 'string'
+  )
+    return false;
+
+  try {
+    new URL(value.url);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isTabList(value: unknown): value is Tab[] {
+  return Array.isArray(value) && value.every(isTab);
 }
 
 async function cdp(path: string, deps: Dependencies, method = 'GET') {
@@ -354,23 +420,40 @@ async function cdp(path: string, deps: Dependencies, method = 'GET') {
   }
 }
 
-export async function focusOrOpen(destination: Target, deps: Dependencies) {
+/** In agent mode only a valid CDP listing can authorize creation; only Seth's link clicks may launch. */
+export async function focusOrOpen(destination: Target, deps: Dependencies, mode: 'agent' | 'link') {
   const start = Date.now();
 
   return withLock(stateDirectory(deps.env), async () => {
     const { port, url } = destination;
-    let tabs: Tab[];
+    let tabs;
 
     try {
       tabs = await cdp('/json/list', deps);
     } catch {
+      if (mode === 'agent')
+        throw new TwError(
+          `Helium's CDP (127.0.0.1:${deps.env.PIDEWAVE_CDP_PORT || '9223'}) is not reachable; ask Seth to open Helium, then run tw open again`,
+          1,
+        );
       await deps.launch(['-a', 'Helium', url]);
 
       return { action: 'launched', url, ms: Date.now() - start };
     }
 
+    if (mode === 'agent' && !isTabList(tabs))
+      throw new TwError(
+        "Helium's CDP returned a malformed tab list; ask Seth to check Helium, then run tw open again",
+        1,
+      );
     const tab = pick(tabs, port, url);
-    const selected: Tab = tab || (await cdp(`/json/new?${encodeURIComponent(url)}`, deps, 'PUT'));
+    const selected = tab || (await cdp(`/json/new?${encodeURIComponent(url)}`, deps, 'PUT'));
+
+    if (mode === 'agent' && !isTab(selected))
+      throw new TwError(
+        "Helium's CDP returned a malformed new tab; ask Seth to check Helium, then run tw open again",
+        1,
+      );
     await cdp(`/json/activate/${encodeURIComponent(selected.id)}`, deps);
     await deps.launch(['-b', 'net.imput.helium']);
 
@@ -469,7 +552,7 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
     const destination = target(args[0]!, args[1]);
 
     if (!destination) refuse(`not a loopback Tidewave URL: ${args.join(' ')}`);
-    deps.print(JSON.stringify(await focusOrOpen(destination, deps)));
+    deps.print(JSON.stringify(await focusOrOpen(destination, deps, 'link')));
 
     return 0;
   }
@@ -564,6 +647,9 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
   }
 
   const root = await worktreeRoot(deps.cwd, deps.exec);
+  const mine = owner(root, deps.env);
+
+  if (command === 'eval' || (command === 'session' && args[0] === 'new')) requireOwner(mine);
   const baton = await readBaton(root);
 
   if (
@@ -592,7 +678,6 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
 
   const { port, client } = app;
   const directory = stateDirectory(deps.env);
-  const mine = owner(root, deps.env);
 
   const call = async (name: string, values: ToolArgs) =>
     client.callTool(name, values, { timeoutMs: 600_000, onProgress: () => {} });
@@ -622,7 +707,10 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
       let connectTab: boolean | string = 'unknown';
 
       try {
-        connectTab = !!pick(await cdp('/json/list', deps), port, `http://localhost:${port}/tidewave/connect`);
+        const tabs = await cdp('/json/list', deps);
+
+        if (!isTabList(tabs)) throw new Error('malformed CDP tab list');
+        connectTab = !!pick(tabs, port, `http://localhost:${port}/tidewave/connect`);
       } catch {}
 
       const status = {
@@ -631,7 +719,10 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
         port,
         connectTab,
         baton: baton?.holder ?? null,
-        sessions: await sessions(directory, port),
+        sessions: (await sessions(directory, port)).map((session) => ({
+          ...session,
+          mine: ownsSession(session, mine, root, port),
+        })),
       };
 
       deps.print(args[0] === '--json' ? JSON.stringify(status) : JSON.stringify(status, null, 2));
@@ -640,7 +731,9 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
     }
 
     if (command === 'open') {
-      deps.print(JSON.stringify(await focusOrOpen({ port, url: `http://localhost:${port}/tidewave/connect` }, deps)));
+      deps.print(
+        JSON.stringify(await focusOrOpen({ port, url: `http://localhost:${port}/tidewave/connect` }, deps, 'agent')),
+      );
 
       return 0;
     }
@@ -657,7 +750,7 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
 
       if (args[0] === 'ls') {
         for (const session of recorded)
-          deps.print(`${session.sid} ${session.owner === mine ? 'mine' : 'other'} ${session.owner}`);
+          deps.print(`${session.sid} ${ownsSession(session, mine, root, port) ? 'mine' : 'other'} ${session.owner}`);
 
         return 0;
       }
@@ -684,7 +777,13 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
       const sid = /[a-z]+-[a-z]+#\d+/.exec(textOf(result))?.[0];
 
       if (!sid) throw new TwError(`browser_eval returned no sid: ${textOf(result)}`, 1);
-      await recordSession(directory, { sid, owner: mine, root, port, createdAt: new Date().toISOString() });
+      await recordSession(directory, {
+        sid,
+        owner: requireOwner(mine),
+        root,
+        port,
+        createdAt: new Date().toISOString(),
+      });
 
       return printResult(result);
     }
