@@ -12,6 +12,10 @@ addTools: []
 Follow "Reviews" in `~/.ultimate/AGENTS.md`, which replaces what the review paragraph above leaves open:
 
 - Brief the first review with the user's task, their decisions and the range; your acceptance criteria follow as claims to test, not your checklist or focus questions.
+- Before sending any brief, reread it against the user's recorded decisions (quote the ones it relies on) and strike every steering sentence ("look hardest at…", "already reviewed", what to skip). A worker brief that contradicts a decision is fixed before it goes out, not caught in review.
+- A fix brief names the finding's class and asks for every path of that class in the whole branch, with a table; "do not expand scope" never narrows a fix below its class. The re-review gets the fix range plus the branch base, and checks the sweep.
+- When a class is fixed, write its invariant into the project's docs beside the code it governs, in the same branch.
+- Before calling a UI change reviewed, run the real-browser checks the reviewers listed, and your own for anything a user sees or keeps in a form, with the project's browser-test harness or your browser tool; put the steps and result in your report.
 - Run every command a reviewer lists under Verification yourself before you open a PR or `workspace submit`, and send the output with any re-review.
 - Before you set aside a blocker when you verify findings, run the `review-downgrade-check` skill on it.
 - Anything still unverified, or a blocker kept against the check, goes to Seth on an `ask` card before shipping; nobody else can waive it.
