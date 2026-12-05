@@ -1,0 +1,740 @@
+/** Agent-facing Tidewave CLI. Desktop and process discovery are injectable for offline tests. */
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { chmod, link, lstat, mkdir, open, rename, unlink, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import type { McpClient } from '@earendil-works/pi-mcp';
+import {
+  appPorts,
+  connect,
+  rewriteOpenHint,
+  run,
+  worktreeRoot,
+  type Run,
+} from '../../../.ultimate/extensions/tidewave/lib.ts';
+import { readBaton } from '../../../.ultimate/extensions/pi-sessions/lib.ts';
+
+export class TwError extends Error {
+  readonly exitCode: number;
+
+  constructor(message: string, exitCode = 2) {
+    super(message);
+    this.exitCode = exitCode;
+  }
+}
+
+const refuse = (message: string): never => {
+  throw new TwError(message);
+};
+
+const openRule = 'tw open takes no URL; it opens http://localhost:<port>/tidewave/connect';
+
+const attachRule = "attach and inspect are Seth's (⌘⌃⇧C); agents never call them";
+
+const readTools = new Set(['get_logs', 'get_docs', 'get_source_location']);
+
+export type Env = NodeJS.ProcessEnv;
+
+type ToolArgs = NonNullable<Parameters<McpClient['callTool']>[1]>;
+
+export type Client = Pick<McpClient, 'callTool' | 'listTools' | 'close'>;
+
+export type Dependencies = {
+  cwd: string;
+  env: Env;
+  exec: Run;
+  connect: (port: number) => Promise<Client>;
+  fetch: typeof fetch;
+  launch: (args: string[]) => Promise<void>;
+  stdin: () => Promise<string>;
+  print: (text: string) => void;
+};
+
+const exec = promisify(execFile);
+
+export function dependencies(): Dependencies {
+  return {
+    cwd: process.cwd(),
+    env: process.env,
+    exec: run,
+    connect,
+    fetch,
+    launch: async (args) => {
+      await exec(process.env.TW_OPEN_BIN || 'open', args, { timeout: 10_000 });
+    },
+    stdin: async () => {
+      let text = '';
+
+      for await (const chunk of process.stdin) text += chunk;
+
+      return text;
+    },
+    print: (text) => console.log(text),
+  };
+}
+
+export type Target = { port: number; url: string };
+
+const tidewavePath = (path: string) => path === '/tidewave' || path.startsWith('/tidewave/');
+
+const connectPath = (path: string) => path.replace(/\/+$/, '') === '/tidewave/connect';
+
+/** Parse before URL normalization: Chromium would otherwise hide dot segments and backslashes. */
+export function target(arg: string, path?: string): Target | undefined {
+  const url = /^\d+$/.test(arg)
+    ? `http://localhost:${Number(arg)}${path ? (path.startsWith('/') ? path : `/${path}`) : '/tidewave/connect'}`
+    : arg;
+
+  // Control characters and backslashes normalize differently in Chromium.
+  // eslint-disable-next-line no-control-regex
+  if (/[\\\s\x00-\x1f\x7f]/.test(url)) return;
+
+  const match =
+    /^http:\/\/((?:localhost|(?:[a-z0-9-]+\.)+localhost|127\.0\.0\.1|\[::1\])):([1-9]\d*)(\/[^?#]*)(\?[^#]*)?(#.*)?$/.exec(
+      url.replace(/^http:/i, 'http:'),
+    );
+
+  if (!match) return;
+  const [, host, rawPort, pathname, query = '', hash = ''] = match;
+  const port = Number(rawPort);
+
+  if (port > 65535 || !tidewavePath(pathname!)) return;
+
+  if (
+    pathname!
+      .replace(/%([0-9a-f]{2})/gi, (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
+      .split('/')
+      .some((part) => part === '.' || part === '..')
+  )
+    return;
+
+  return { port, url: `http://${host!.endsWith('.localhost') ? host : 'localhost'}:${port}${pathname}${query}${hash}` };
+}
+
+export type Tab = { id: string; type: string; url: string };
+
+export function pick(tabs: Tab[], port: number, url: string): Tab | undefined {
+  const wanted = new URL(url);
+
+  const found = tabs.filter((tab) => {
+    if (tab.type !== 'page') return false;
+
+    try {
+      const parsed = new URL(tab.url);
+
+      return (
+        parsed.protocol === 'http:' &&
+        Number(/^[^:]+:\/\/[^/]+:(\d+)(?:\/|$)/.exec(tab.url)?.[1]) === port &&
+        (parsed.hostname === 'localhost' || parsed.hostname.endsWith('.localhost')) &&
+        tidewavePath(parsed.pathname) &&
+        (!connectPath(wanted.pathname) || connectPath(parsed.pathname))
+      );
+    } catch {
+      return false;
+    }
+  });
+
+  const rank = (tab: Tab) =>
+    tab.url.replace(/\/+$/, '') === url.replace(/\/+$/, '') ? 0 : connectPath(new URL(tab.url).pathname) ? 1 : 2;
+
+  return found.sort((a, b) => rank(a) - rank(b))[0];
+}
+
+export const stateDirectory = (env: Env) => env.TW_STATE_DIR || join(homedir(), '.local', 'state', 'tw');
+
+const missing = (error: NodeJS.ErrnoException) => error.code === 'ENOENT';
+
+/** Check each component: neither state nor lock/session files may follow a symlink. */
+async function privateDirectory(directory: string, create: boolean): Promise<boolean> {
+  const path = resolve(directory);
+  const parent = dirname(path);
+
+  if (parent !== path && !(await privateDirectory(parent, false))) {
+    if (!create) return false;
+    await privateDirectory(parent, true);
+  }
+
+  try {
+    const info = await lstat(path);
+
+    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(`not a real directory: ${path}`);
+  } catch (error) {
+    // SAFETY: Node filesystem failures carry optional errno codes; only that code is read.
+    if (!missing(error as NodeJS.ErrnoException)) throw error;
+
+    if (!create) return false;
+    await mkdir(path, { mode: 0o700 }).catch(async (error) => {
+      // A concurrent caller may have created it; still check that it is not a link.
+      if (error.code !== 'EEXIST') throw error;
+
+      if (!(await lstat(path)).isDirectory() || (await lstat(path)).isSymbolicLink()) throw error;
+    });
+  }
+
+  return true;
+}
+
+async function stateDir(directory: string, create: boolean) {
+  const exists = await privateDirectory(directory, create);
+
+  if (exists && create) await chmod(directory, 0o700);
+
+  return exists;
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A complete pid record is published atomically; even a crash cannot leave an empty lock. */
+async function acquire(file: string, deadline: number): Promise<() => Promise<void>> {
+  const candidate = `${file}.${process.pid}.${randomUUID()}`;
+  await writeFile(candidate, String(process.pid), { flag: 'wx', mode: 0o600 });
+
+  try {
+    while (true) {
+      try {
+        // link is create-only: an existing lock, including a symlink, is never followed.
+        await link(candidate, file);
+
+        return () => unlink(file);
+      } catch (error) {
+        // SAFETY: Node link failures carry optional errno codes; only EEXIST is contention.
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+
+      if (Date.now() >= deadline) throw new Error('timed out waiting for tw state lock');
+
+      if (await deadLock(file)) {
+        // Serialize stale reclaim, then read again: another reaper may already have replaced it.
+        // The same protocol recovers this claim too if its holder dies during reclamation.
+        const release = await acquire(`${file}.reap`, deadline);
+
+        try {
+          if (await deadLock(file)) await unlink(file);
+        } finally {
+          await release();
+        }
+
+        continue;
+      }
+
+      await pause(25);
+    }
+  } finally {
+    await unlink(candidate);
+  }
+}
+
+async function deadLock(file: string): Promise<boolean> {
+  try {
+    const info = await lstat(file);
+
+    if (!info.isFile() || info.isSymbolicLink()) throw new Error('tw state lock is not a regular file');
+    const pid = Number(await safeRead(file));
+
+    if (Number.isInteger(pid) && pid > 0) {
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        // SAFETY: process.kill failures carry optional errno codes; EPERM is not stale.
+        return (error as NodeJS.ErrnoException).code === 'ESRCH';
+      }
+    }
+
+    return false;
+  } catch (error) {
+    // SAFETY: Node filesystem failures carry optional errno codes; a holder can release between reads.
+    if (missing(error as NodeJS.ErrnoException)) return false;
+    throw error;
+  }
+}
+
+/** A short, bounded cross-process lock for list/open and atomic session updates. */
+export async function withLock<T>(directory: string, task: () => Promise<T>): Promise<T> {
+  await stateDir(directory, true);
+  const release = await acquire(join(directory, 'lock'), Date.now() + 10_000);
+
+  try {
+    return await task();
+  } finally {
+    await release();
+  }
+}
+
+async function safeRead(file: string): Promise<string> {
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error(`not a regular file: ${file}`);
+
+    return await handle.readFile('utf8');
+  } finally {
+    await handle.close();
+  }
+}
+
+export type Session = { sid: string; owner: string; root: string; port: number; createdAt: string };
+
+export function owner(root: string, env: Env): string {
+  return env.ULTIMATE_HOME
+    ? `ultimate:${env.ULTIMATE_HOME}:${root}`
+    : env.PI_SOCKET
+      ? `pi:${env.PI_SOCKET}`
+      : `shell:${root}`;
+}
+
+export async function sessions(directory: string, port: number): Promise<Session[]> {
+  if (!(await stateDir(directory, false))) return [];
+
+  try {
+    return JSON.parse(await safeRead(join(directory, `${port}.json`)));
+  } catch (error) {
+    // SAFETY: Node filesystem failures carry optional errno codes; malformed records are not replaced.
+    if (missing(error as NodeJS.ErrnoException)) return [];
+    throw error;
+  }
+}
+
+export async function recordSession(directory: string, session: Session): Promise<void> {
+  await withLock(directory, async () => {
+    const recorded = await sessions(directory, session.port);
+    const file = join(directory, `${session.port}.json`);
+    const temporary = join(directory, `${session.port}.${randomUUID()}.tmp`);
+
+    try {
+      await writeFile(temporary, `${JSON.stringify([...recorded, session])}\n`, { mode: 0o600, flag: 'wx' });
+      await rename(temporary, file);
+    } finally {
+      await unlink(temporary).catch((error) => {
+        if (!missing(error)) throw error;
+      });
+    }
+  });
+}
+
+export function requireSession(recorded: Session[], sid: string, mine: string, root: string, port: number): void {
+  if (
+    !recorded.some((entry) => entry.sid === sid && entry.owner === mine && entry.root === root && entry.port === port)
+  )
+    refuse(`sid ${sid} wasn't created by you through tw session new; never touch another agent's session`);
+}
+
+export function checkCode(code: string): void {
+  if (
+    /\b(?:location\s*\.\s*(?:reload|assign|replace)\s*\(|window\s*\.\s*close\s*\(|(?:window\s*\.\s*)?location(?:\s*\.\s*href)?\s*=(?!=)|(?:top|parent)\s*\.\s*location\b)/.test(
+      code,
+    )
+  )
+    refuse('never reload or close the Connect tab; use browser.reload(path) inside your session instead');
+
+  if (/\bbrowser\s*\.\s*eval\s*\(\s*['"`]/.test(code)) refuse('browser.eval takes a function');
+}
+
+async function cdp(path: string, deps: Dependencies, method = 'GET') {
+  const port = deps.env.PIDEWAVE_CDP_PORT || '9223';
+
+  if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw new Error('invalid PIDEWAVE_CDP_PORT');
+
+  const response = await deps.fetch(`http://127.0.0.1:${port}${path}`, {
+    method,
+    signal: AbortSignal.timeout(3_000),
+    redirect: 'error',
+  });
+
+  if (!response.ok) throw new Error(`CDP ${path}: ${response.status}`);
+  const text = await response.text();
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+export async function focusOrOpen(destination: Target, deps: Dependencies) {
+  const start = Date.now();
+
+  return withLock(stateDirectory(deps.env), async () => {
+    const { port, url } = destination;
+    let tabs: Tab[];
+
+    try {
+      tabs = await cdp('/json/list', deps);
+    } catch {
+      await deps.launch(['-a', 'Helium', url]);
+
+      return { action: 'launched', url, ms: Date.now() - start };
+    }
+
+    const tab = pick(tabs, port, url);
+    const selected: Tab = tab || (await cdp(`/json/new?${encodeURIComponent(url)}`, deps, 'PUT'));
+    await cdp(`/json/activate/${encodeURIComponent(selected.id)}`, deps);
+    await deps.launch(['-b', 'net.imput.helium']);
+
+    return {
+      action: tab ? 'focused' : 'opened',
+      url: tab ? tab.url : url,
+      targetId: selected.id,
+      ms: Date.now() - start,
+    };
+  });
+}
+
+export async function resolveApp(
+  root: string,
+  ports: number[],
+  requested: number | undefined,
+  openClient: (port: number) => Promise<Client> = connect,
+): Promise<{ port: number; client: Client }> {
+  if (requested !== undefined && !ports.includes(requested))
+    refuse(`port ${requested} is not served by a beam.smp in ${root}; tw reaches only your own worktree's app`);
+
+  for (const port of requested === undefined ? ports : [requested]) {
+    try {
+      return { port, client: await openClient(port) };
+    } catch {}
+  }
+
+  throw new TwError(
+    `No Phoenix app with Tidewave runs from ${root}. Start its server in that worktree, then call again.`,
+    1,
+  );
+}
+
+export const browserWait =
+  'Enum.find_value(1..200, fn _ -> Tidewave.BrowserSessions.list_clients() != [] || (Process.sleep(50) && nil) end) || :timeout';
+
+const helpTopics = {
+  open: "Run tw open once from your worktree. It focuses the existing Connect tab or opens one. Keep it foreground.\n--link <url|port> [path] is for Seth's link clicks, not agents.",
+  sessions:
+    'tw open; tw session new; keep the returned sid. Use tw session new --near SID for another session in that tab.\ntw eval SID "await browser.reload(\'/path\')"; log in as the project docs say. browser.eval takes a function; report with console.log.\nHand Seth one Connect URL, the page and the sids in an ask card. If sessions vanish, ask him to foreground the tab.',
+  variants:
+    'Use UI variants inside a real page: data-tw-container on a wrapper, data-tw-variant on alternatives; enable the toolbar UI Variants toggle. Exact attribute grammar remains unverified.\nFor real forms avoid duplicate field ids: use one dev route and one session per variant, plus an index that frames them. Use tw session new --near SID to keep sessions in one tab.',
+  canvas:
+    'tw canvas <name> creates tmp/tidewave/canvas/<name>.html. Read its header and author the static exploration there; it cannot run LiveView validation.\nCanvas templates and the variant switcher load from tidewave.ai. How to view a canvas outside the IDE remains unverified.',
+};
+
+export function help(topic?: string): string {
+  if (topic && !Object.hasOwn(helpTopics, topic)) refuse(`unknown help topic ${topic}; use tw help`);
+
+  // SAFETY: topic was checked against the own keys above.
+  return `See "Tidewave" in ~/.ultimate/AGENTS.md.\n${topic ? helpTopics[topic as keyof typeof helpTopics] : 'tw [--port N] status [--json] | open | tools | call TOOL [JSON|-]\ntw ex CODE|- | sql QUERY|- | logs [--tail N] [--grep RE] | docs REF | src REF\ntw session new [--near SID] | session ls | eval SID [CODE|-] | canvas NAME\ntw help [open|sessions|variants|canvas]'}`;
+}
+
+async function argument(text: string | undefined, deps: Dependencies): Promise<string> {
+  if (text === undefined) return refuse('missing argument; use tw help');
+
+  return text === '-' ? deps.stdin() : text;
+}
+
+function count(args: string[], min: number, max = min): void {
+  if (args.length < min || args.length > max) refuse('invalid arguments; use tw help');
+}
+
+/** Return an exit status; only main owns stdout/stderr and process exit. */
+export async function execute(argv: string[], deps: Dependencies): Promise<number> {
+  const args = [...argv];
+  let requested: number | undefined;
+
+  for (let index = 0; index < args.length; index++) {
+    if (args[index] !== '--port') continue;
+
+    if (requested !== undefined || !/^[1-9]\d*$/.test(args[index + 1] || '') || Number(args[index + 1]) > 65535)
+      refuse('--port needs one TCP port');
+    requested = Number(args[index + 1]);
+    args.splice(index, 2);
+    index--;
+  }
+
+  const command = args.shift() || 'help';
+
+  if (command === 'help' || command === '--help' || command === '-h') {
+    count(args, 0, 1);
+    deps.print(help(args[0]));
+
+    return 0;
+  }
+
+  if (command === 'attach' || command === 'inspect') refuse(attachRule);
+
+  if (command === 'open' && args[0] === '--link') {
+    args.shift();
+    count(args, 1, 2);
+
+    if (requested !== undefined || (args.length === 2 && !/^\d+$/.test(args[0]!)))
+      refuse('invalid link arguments; use tw help open');
+    const destination = target(args[0]!, args[1]);
+
+    if (!destination) refuse(`not a loopback Tidewave URL: ${args.join(' ')}`);
+    deps.print(JSON.stringify(await focusOrOpen(destination, deps)));
+
+    return 0;
+  }
+
+  if (command === 'open' && args.length) refuse(openRule);
+  let tool: string | undefined;
+  let input: ToolArgs = {};
+  let evalCode = '';
+
+  switch (command) {
+    case 'status':
+      if (args.length && args[0] !== '--json') refuse('use tw status [--json]');
+      count(args, 0, 1);
+      break;
+    case 'open':
+    case 'tools':
+      count(args, 0);
+      break;
+    case 'call': {
+      count(args, 1, 2);
+      tool = args[0];
+
+      if (tool === 'browser_eval') refuse('use tw session new / tw eval');
+
+      if (tool === 'attach' || tool === 'inspect') refuse(attachRule);
+
+      try {
+        input = JSON.parse(await argument(args[1] ?? '{}', deps));
+      } catch {
+        refuse('tool arguments must be a JSON object');
+      }
+
+      if (!input || Array.isArray(input) || Object(input) !== input) refuse('tool arguments must be a JSON object');
+      break;
+    }
+
+    case 'ex':
+    case 'sql':
+    case 'docs':
+    case 'src': {
+      count(args, 1);
+
+      const names = {
+        ex: ['project_eval', 'code'],
+        sql: ['execute_sql_query', 'query'],
+        docs: ['get_docs', 'reference'],
+        src: ['get_source_location', 'reference'],
+      };
+
+      const [name, key] = names[command];
+      tool = name;
+      input[key!] = await argument(args[0], deps);
+      break;
+    }
+
+    case 'logs': {
+      tool = 'get_logs';
+      input.tail = 100;
+
+      while (args.length) {
+        const flag = args.shift();
+        const value = args.shift();
+
+        if (flag === '--tail' && /^\d+$/.test(value || '')) input.tail = Number(value);
+        else if (flag === '--grep' && value !== undefined) input.grep = value;
+        else refuse('use tw logs [--tail N] [--grep RE]');
+      }
+
+      break;
+    }
+
+    case 'session':
+      if (args[0] === 'ls') count(args, 1);
+      else if (args[0] === 'new') {
+        if (args.length !== 1 && !(args.length === 3 && args[1] === '--near'))
+          refuse('use tw session new [--near SID]');
+      } else refuse('use tw session new [--near SID] / tw session ls');
+      break;
+    case 'eval':
+      count(args, 1, 2);
+      evalCode = await argument(args[1] ?? '-', deps);
+      checkCode(evalCode);
+      break;
+    case 'canvas':
+      count(args, 1);
+
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(args[0]!))
+        refuse('canvas name must match ^[a-z0-9][a-z0-9-]{0,63}$; choose a new name');
+      break;
+    default:
+      refuse(`unknown command ${command}; use tw help`);
+  }
+
+  const root = await worktreeRoot(deps.cwd, deps.exec);
+  const baton = await readBaton(root);
+
+  if (
+    baton?.holder === 'pi' &&
+    !deps.env.PI_SOCKET &&
+    command !== 'status' &&
+    command !== 'tools' &&
+    !(tool && readTools.has(tool))
+  )
+    refuse(`pi holds the baton for ${root}; only reading works`);
+  const ports = await appPorts(root, deps.exec);
+
+  if (requested !== undefined && !ports.includes(requested))
+    refuse(`port ${requested} is not served by a beam.smp in ${root}; tw reaches only your own worktree's app`);
+  let app: { port: number; client: Client };
+
+  try {
+    app = await resolveApp(root, ports, requested, deps.connect);
+  } catch (error) {
+    if (command !== 'status') throw error;
+    const status = { root, ports, port: null, connectTab: 'unknown', baton: baton?.holder ?? null, sessions: [] };
+    deps.print(args[0] === '--json' ? JSON.stringify(status) : JSON.stringify(status, null, 2));
+
+    return 0;
+  }
+
+  const { port, client } = app;
+  const directory = stateDirectory(deps.env);
+  const mine = owner(root, deps.env);
+
+  const call = async (name: string, values: ToolArgs) =>
+    client.callTool(name, values, { timeoutMs: 600_000, onProgress: () => {} });
+
+  const textOf = (result: Awaited<ReturnType<Client['callTool']>>) =>
+    result.content.flatMap((part) => (part.type === 'text' ? [rewriteOpenHint(part.text)] : [])).join('\n');
+
+  const printResult = async (result: Awaited<ReturnType<Client['callTool']>>) => {
+    for (const part of result.content) {
+      if (part.type === 'text') deps.print(rewriteOpenHint(part.text));
+
+      if (part.type === 'image') {
+        const directory = join(root, 'tmp', 'tidewave');
+        await mkdir(directory, { recursive: true });
+        const extension = part.mimeType === 'image/jpeg' ? 'jpg' : part.mimeType === 'image/webp' ? 'webp' : 'png';
+        const path = join(directory, `${randomUUID()}.${extension}`);
+        await writeFile(path, Buffer.from(part.data, 'base64'), { flag: 'wx' });
+        deps.print(path);
+      }
+    }
+
+    return result.isError ? 1 : 0;
+  };
+
+  try {
+    if (command === 'status') {
+      let connectTab: boolean | string = 'unknown';
+
+      try {
+        connectTab = !!pick(await cdp('/json/list', deps), port, `http://localhost:${port}/tidewave/connect`);
+      } catch {}
+
+      const status = {
+        root,
+        ports,
+        port,
+        connectTab,
+        baton: baton?.holder ?? null,
+        sessions: await sessions(directory, port),
+      };
+
+      deps.print(args[0] === '--json' ? JSON.stringify(status) : JSON.stringify(status, null, 2));
+
+      return 0;
+    }
+
+    if (command === 'open') {
+      deps.print(JSON.stringify(await focusOrOpen({ port, url: `http://localhost:${port}/tidewave/connect` }, deps)));
+
+      return 0;
+    }
+
+    if (command === 'tools') {
+      for (const tool of await client.listTools())
+        deps.print(`${tool.name}: ${Object.keys(tool.inputSchema.properties ?? {}).join(', ')}`);
+
+      return 0;
+    }
+
+    if (command === 'session') {
+      const recorded = await sessions(directory, port);
+
+      if (args[0] === 'ls') {
+        for (const session of recorded)
+          deps.print(`${session.sid} ${session.owner === mine ? 'mine' : 'other'} ${session.owner}`);
+
+        return 0;
+      }
+
+      const near = args[2];
+
+      if (near) requireSession(recorded, near, mine, root, port);
+      const waiting = await call('project_eval', { code: browserWait });
+
+      if (waiting.isError) return printResult(waiting);
+
+      if (textOf(waiting).includes(':timeout'))
+        throw new TwError(
+          `no browser is connected to port ${port}'s Connect page: run tw open, then tw session new`,
+          1,
+        );
+
+      const result = await call(
+        'browser_eval',
+        near ? { action: 'new-session', sid: near } : { action: 'new-session' },
+      );
+
+      if (result.isError) return printResult(result);
+      const sid = /[a-z]+-[a-z]+#\d+/.exec(textOf(result))?.[0];
+
+      if (!sid) throw new TwError(`browser_eval returned no sid: ${textOf(result)}`, 1);
+      await recordSession(directory, { sid, owner: mine, root, port, createdAt: new Date().toISOString() });
+
+      return printResult(result);
+    }
+
+    if (command === 'eval') {
+      requireSession(await sessions(directory, port), args[0]!, mine, root, port);
+
+      return printResult(
+        await call('browser_eval', { action: 'eval', sid: args[0], action_inputs: { code: evalCode } }),
+      );
+    }
+
+    if (command === 'canvas') {
+      const path = join(root, 'tmp', 'tidewave', 'canvas', `${args[0]}.html`);
+
+      if (
+        await lstat(path).then(
+          () => true,
+          (error) => {
+            if (missing(error)) return false;
+            throw error;
+          },
+        )
+      )
+        refuse(`canvas already exists: ${path}; choose a new name`);
+      await mkdir(dirname(path), { recursive: true });
+      const result = await call('create_design_canvas', { path });
+
+      if (result.isError) return printResult(result);
+      deps.print(path);
+
+      return 0;
+    }
+
+    return printResult(await call(tool!, input));
+  } finally {
+    await client.close();
+  }
+}
+
+export async function main(argv: string[], deps = dependencies()): Promise<number> {
+  try {
+    return await execute(argv, deps);
+  } catch (error) {
+    // A refusal is one actionable stderr line, including if upstream embeds newlines.
+    console.error(rewriteOpenHint(error instanceof Error ? error.message : String(error)).replace(/[\r\n]+/g, ' '));
+
+    return error instanceof TwError ? error.exitCode : 1;
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  process.exitCode = await main(process.argv.slice(2));
