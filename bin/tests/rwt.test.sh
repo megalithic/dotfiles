@@ -49,7 +49,7 @@ mkdir -p "$repo"
 cd "$repo"
 git init -q -b main
 printf '.worktrees/\n.local/\n' >.gitignore
-git add . && git -c user.email=t@t -c user.name=t commit -qm init
+git add . && git -c commit.gpgsign=false -c user.email=t@t -c user.name=t commit -qm init
 git worktree add -q --detach "$tmp/lander" HEAD
 git worktree add -q --detach .worktrees/loose HEAD
 
@@ -95,7 +95,7 @@ strive="$tmp/strive/acme"
 mkdir -p "$strive"
 git -C "$strive" init -q -b main
 cp .gitignore "$strive/"
-git -C "$strive" add . && git -C "$strive" -c user.email=t@t -c user.name=t commit -qm init
+git -C "$strive" add . && git -C "$strive" -c commit.gpgsign=false -c user.email=t@t -c user.name=t commit -qm init
 cd "$strive"
 out="$("$RWT" new expand-reporting --json --no-services --no-agent 2>"$tmp/err")" || fail "strive new: $out"
 jq -e --arg p "$strive/.worktrees/sm-expand-reporting" '.worktree.path == $p and .worktree.branch == "sm-expand-reporting" and
@@ -122,7 +122,7 @@ git remote add origin "$tmp/origin.git"
 git push -q -u origin main
 git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 git clone -q "$tmp/origin.git" "$tmp/upstream"
-git -C "$tmp/upstream" -c user.email=t@t -c user.name=t commit -qm newer --allow-empty
+git -C "$tmp/upstream" -c commit.gpgsign=false -c user.email=t@t -c user.name=t commit -qm newer --allow-empty
 git -C "$tmp/upstream" push -q origin main
 newer="$(git -C "$tmp/upstream" rev-parse HEAD)"
 [ "$(git rev-parse main)" != "$newer" ] || fail "origin fixture did not advance"
@@ -335,7 +335,7 @@ ok "pr: cached 60 s, stale when gh fails, null without a PR or on main"
 # a/b and a-b slug alike; neither reads the other's PR, fresh or stale.
 for r in a/b a-b; do
   git init -q -b main "$tmp/$r"
-  HK=0 git -C "$tmp/$r" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+  HK=0 git -C "$tmp/$r" -c commit.gpgsign=false -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
   git -C "$tmp/$r" worktree add -q -b feat/y "$tmp/$r/.worktrees/feat-y"
 done
 RWT_TEST_GH="$(pr "[$ok_run]" APPROVED CLEAN false)" "$RWT" pr "$tmp/a/b/.worktrees/feat-y" --refresh |
@@ -348,7 +348,7 @@ RWT_TEST_GH_FAIL=1 "$RWT" pr "$tmp/a-b/.worktrees/feat-y" --refresh | jq -e '.pr
 ok "pr: the cache belongs to one checkout"
 
 # A squash merge leaves no ancestry; prune trusts only a merged PR of the head.
-HK=0 git -C .worktrees/feat-y -c user.email=t@t -c user.name=t commit -q --allow-empty -m work
+HK=0 git -C .worktrees/feat-y -c commit.gpgsign=false -c user.email=t@t -c user.name=t commit -q --allow-empty -m work
 head="$(git rev-parse feat/y)"
 merged_pr() { jq -cn --arg h "$1" '[{number:7, url:"u", state:"MERGED", isDraft:false, headRefOid:$h, statusCheckRollup:[]}]'; }
 set +e
@@ -366,7 +366,7 @@ ok "prune: a merged PR of the current head counts; another head or a stale cache
 # detached and Ultimate-owned ones stay.
 for b in gone dirty wip owned; do git worktree add -q -b "$b" ".worktrees/$b" main; done
 touch .worktrees/dirty/new-file
-HK=0 git -C .worktrees/wip -c user.email=t@t -c user.name=t commit -q --allow-empty -m wip
+HK=0 git -C .worktrees/wip -c commit.gpgsign=false -c user.email=t@t -c user.name=t commit -q --allow-empty -m wip
 export RWT_TEST_INSTANCES='[{"pid":99999999,"url":"http://ultimate.test","port":1,"project":"unused"}]'
 RWT_TEST_CONVERSATIONS="$(jq -cn --arg cwd "$repo/.worktrees/owned" '{result:[{id:42,cwd:$cwd,concluded:false}]}')"
 out="$(RWT_TEST_GH='[]' "$RWT" prune --all --json 2>/dev/null)" || fail "prune --all: $out"

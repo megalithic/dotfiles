@@ -36,7 +36,7 @@ cd "$repo"
 git init -q -b main
 printf 'deps/\n_build/\n.config/\n.local/\n.worktreeinclude\n' >.gitignore
 echo 'IO.puts("hi")' >app.exs
-git add . && git -c user.email=t@t -c user.name=t commit -qm init
+git add . && git -c commit.gpgsign=false -c user.email=t@t -c user.name=t commit -qm init
 echo "seeded" >deps/fake_dep/marker
 printf '# copied into new worktrees\n.config/\ndeps/\n' >.worktreeinclude
 cat >.config/port.sh <<'EOF'
@@ -151,7 +151,7 @@ set -e
 ok "setup failure exits 4 and keeps the setup tab"
 
 # ---- prune refuses unmerged, then removes merged -----------------------------
-(cd "$wt" && echo change >>app.exs && git -c user.email=t@t -c user.name=t commit -qam change)
+(cd "$wt" && echo change >>app.exs && git -c commit.gpgsign=false -c user.email=t@t -c user.name=t commit -qam change)
 set +e
 "$RWT" prune feat-x --json >/dev/null 2>&1
 rc=$?
