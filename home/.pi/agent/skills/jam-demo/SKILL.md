@@ -156,18 +156,11 @@ Rules:
 
 ### 1. Connect Tidewave
 
-Call `mcp__tidewave__browser_eval` with `action: "new-session"` and note the
-`sid`. Only if it fails with "No browser is connected...":
-
-1. `~/bin/tidewave-open $PHX_PORT` (focuses the port's Connect tab or opens
-   one, never a second). Never open bare `/tidewave`.
-2. Wait with one `mcp__tidewave__project_eval` call:
-   `Enum.find_value(1..200, fn _ -> Tidewave.BrowserSessions.list_clients() != [] || (Process.sleep(50) && nil) end) || :timeout`.
-   Report `:timeout` to the user instead of retrying.
-3. `action: "new-session"` again.
-
-Sessions change whenever the browser drops, so re-read the `sid` after any
-failure.
+Follow "Tidewave" in `~/.ultimate/AGENTS.md`. Run `tw session new` and note
+the `sid` it prints. If it reports no browser connected, run `tw open`, then
+`tw session new` again; report a second failure to the user instead of
+retrying. Sessions change whenever the browser drops, so after any failure run
+`tw session new` again and use the new `sid`.
 
 ### 2. Claim the recorder and turn vision mode on
 
@@ -236,7 +229,7 @@ again:
 - Fill `input[name="user[email]"]` and `input[name="user[password]"]`, then
   click `#login-form-wrapper button[type="submit"]`.
 - The login POST is a full-page redirect and can drop the Tidewave client. On
-  any session error, run `new-session` and continue.
+  any session error, run `tw session new` and continue.
 - On `/login/verify`, fill `input[aria-label="Digit N of 6"]` for N = 1..6 with
   `123456`. It auto-submits on the sixth digit.
 - `/testing/setup/login/:user_id` does not work (ActionClauseError).

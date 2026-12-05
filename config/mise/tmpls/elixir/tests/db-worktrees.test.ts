@@ -16,7 +16,9 @@ esac
 `;
 
 const git = (cwd: string, ...args: string[]) => {
-  const r = Bun.spawnSync(['git', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd });
+  const r = Bun.spawnSync(['git', '-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], {
+    cwd,
+  });
   if (r.exitCode !== 0) throw new Error(r.stderr.toString());
 };
 

@@ -55,63 +55,26 @@ Local tooling is managed by mise (`.config/mise.toml`).
 
 ## Development requirements
 
-- Tidewave (MCP server `tidewave`, registered by Pi's `pidewave` extension) is the
-  required tool for anything that touches the running Elixir app. Its tools are
-  declared directly as `mcp__tidewave__<tool>`. Codemode's `ALL_TOOLS` and
+- Tidewave rules (which tools, your own app only, one Connect tab, sessions,
+  toolbar prompts) are "Tidewave" in `~/.ultimate/AGENTS.md`: read and follow
+  it. `~/bin/tw` enforces them; `tw help` has the steps.
+- In pi, Tidewave is MCP server `tidewave`, registered by the `pidewave`
+  extension; its tools are `mcp__tidewave__<tool>`. Codemode's `ALL_TOOLS` and
   `searchTools` never list them, so never use codemode to decide whether they
-  exist, and never call `/tidewave/mcp` with curl. Their liveness check is one
-  `mcp__tidewave__project_eval` call; if it errors, the server is down.
-  - Never run `mix run -e`, `iex`, `elixir -e`, or `mix run` scripts through
-    bash to evaluate code; use `mcp__tidewave__project_eval`.
-  - Never run `psql` or `mix ecto` queries to inspect data; use
-    `mcp__tidewave__execute_sql_query`.
-  - Never look up a dependency's docs with `rg` in `deps/` or
-    `mix usage_rules.docs`; use `mcp__tidewave__get_docs`.
-  - Never `rg 'def name'` to find a definition; use
-    `mcp__tidewave__get_source_location`.
-  - Never tail `log/` files for runtime errors; use `mcp__tidewave__get_logs`.
-  - Never run `mix compile` through bash to check an edit. The running
-    server's code reloader recompiles on the next request (such as a
-    `browser.reload`), and its warnings appear in `mcp__tidewave__get_logs`.
-    To compile before a page load, call `recompile()` through
-    `mcp__tidewave__project_eval`.
-  - Never drive the dev site with curl or a browser MCP for LiveView checks;
-    use `mcp__tidewave__browser_eval`. It takes `action` (`help`, `new-session`,
-    `eval`), `sid`, and `action_inputs` (`code` using the `browser` object).
-    Call `action: "help"` once per Pi session before the first `eval` and
-    follow it exactly. `browser.eval` takes a function, not a string, and
-    reports only through `console.log`; nothing is returned:
-    `await browser.eval(() => { console.log(location.href); });`. When an
-    `eval` errors, re-read `help` before retrying.
-    Start with `action: "new-session"`: it opens a session on its own, so never
-    create one through the control page UI. If it reports no browser connected:
-    1. Run `~/bin/tidewave-open $PHX_PORT`: it focuses this port's Connect tab
-       or opens one, never a second (a second tab is a second client without
-       the sessions). Never open bare `/tidewave`: it loads the Tidewave IDE,
-       which never connects.
-    2. Do not sleep. Make one `mcp__tidewave__project_eval` call that waits
-       for the page to register:
-       `Enum.find_value(1..200, fn _ -> Tidewave.BrowserSessions.list_clients() != [] || (Process.sleep(50) && nil) end) || :timeout`.
-       It returns `true` as soon as the page connects (usually under a
-       second) or `:timeout` after 10s. On `:timeout`, report it to the user
-       instead of retrying.
-    3. Call `new-session` again and continue. Do not fall back to curl or
-       another browser tool.
-    The Connect tab must stay in the foreground. Hidden, Chrome freezes rAF
-    and CSS transitions, and after five minutes throttles timers to one per
-    minute: evals stall, the channel rejoins, every `sid` is lost, and
-    `new-session` reports "No browser is connected" even though
-    `Tidewave.BrowserSessions.list_clients()` is non-empty (that message also
-    covers a 5s broadcast timeout). Ask the user to foreground the tab; do
-    not open a second one. `document.hasFocus()` stays false until the user
-    clicks inside the preview, so `focusin`/`focusout`, `phx-focus` and
-    `phx-blur` never fire even though `activeElement` moves; `:focus-within`
-    and class checks still work.
-  - Bash remains for git, mise tasks, `mix format`, `mix test`, `mix check`,
-    and file searches outside the running app.
-  - If Tidewave is unreachable (Phoenix down, port changed), say so and
-    reconnect (`/pidewave`, or `/mcp reconnect tidewave`) before falling back
-    to bash.
+  exist. One `mcp__tidewave__project_eval` call is the liveness check.
+- Never run `mix compile` through bash to check an edit: the running server
+  recompiles on the next request, and its warnings appear in `get_logs`. To
+  compile first, call `recompile()` through `project_eval`.
+- `browser_eval` details: call `action: "help"` once before the first `eval`
+  and again after an `eval` error. `browser.eval` takes a function, not a
+  string, and reports only through `console.log`:
+  `await browser.eval(() => { console.log(location.href); });`.
+  `document.hasFocus()` stays false until the user clicks inside the preview,
+  so `focusin`/`focusout`, `phx-focus` and `phx-blur` never fire; check
+  `:focus-within` or classes instead.
+- If Tidewave is unreachable (Phoenix down, port changed), say so and
+  reconnect (`/pidewave`, or `/mcp reconnect tidewave`) before falling back
+  to bash.
 
 ## Testing requirements
 
@@ -131,9 +94,8 @@ Local tooling is managed by mise (`.config/mise.toml`).
 - Pidewave pings Tidewave every 10s; the footer port shows only while it answers.
 - One interactive Pi per port holds the browser link (`/pidewave status`). Its
   Tidewave toolbar and Connect prompts arrive here as tells from the Tidewave
-  browser panel; they are the user's requests. `/pidewave claim` or Ctrl+Shift+I
-  moves the link to another Pi.
-- Do not add Tidewave to `.mcp.json` or `mcpServers`; that shadows the pidewave
+  browser panel. `/pidewave claim` or Ctrl+Shift+I moves the link to another Pi.
+- Tidewave in `.mcp.json` or `mcpServers` would shadow the pidewave
   registration.
 
 ## Tasks

@@ -14,6 +14,9 @@ the current holder. Without a live Pi target, Inspect discovers the owning
 Ultimate through the sibling agents command and calls its Tidewave action.
 For Rex, the block's foreground cwd is used; --cwd can override it.
 Runs on the system python so a Rex key action needs no mise PATH.
+
+Inspect is Seth's hotkey path (Cmd+Ctrl+Shift+C): agents never run it ("Tidewave" in
+~/.ultimate/AGENTS.md).
 """
 
 import argparse

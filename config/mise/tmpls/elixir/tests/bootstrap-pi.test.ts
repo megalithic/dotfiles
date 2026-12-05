@@ -48,17 +48,16 @@ for (const bash of shells) {
       expect(guidance).toEndWith('<!-- mise-tmpl-gen:elixir:end -->\n');
       expect(guidance).toContain('pidewave.url');
       expect(guidance).toContain('mcp__tidewave__project_eval');
-      expect(guidance).toContain('~/bin/tidewave-open $PHX_PORT');
-      expect(guidance).toContain('Tidewave.BrowserSessions.list_clients() != []');
-      expect(guidance).not.toContain('wait a few seconds');
-      expect(guidance).toContain(
-        'never use codemode to decide whether they\n  exist, and never call `/tidewave/mcp` with curl',
-      );
-      expect(guidance).toContain('`browser.eval` takes a function, not a string');
+      expect(guidance).toContain('"Tidewave" in `~/.ultimate/AGENTS.md`');
+      expect(guidance).toContain('`~/bin/tw` enforces them');
+      expect(guidance).not.toContain('open http://localhost');
+      expect(guidance).not.toContain("they are the user's requests");
+      expect(guidance).not.toContain('127.0.0.1');
+      expect(guidance).toContain('never use codemode to decide whether they\n  exist');
+      expect(guidance).toContain('`browser.eval` takes a function, not a\n  string');
       expect(guidance).toContain('await browser.eval(() => { console.log(location.href); });');
-      expect(guidance).toContain('The Connect tab must stay in the foreground');
       expect(guidance).toContain('Never run `mix compile` through bash to check an edit');
-      expect(guidance).toContain('`document.hasFocus()` stays false until the user\n    clicks inside the preview');
+      expect(guidance).toContain('`document.hasFocus()` stays false until the user clicks inside the preview');
       expect(guidance).toContain('One interactive Pi per port holds the browser link');
       expect(fs.readFileSync(path.join(h.cwd, 'AGENTS.md'), 'utf8')).toBe('Project-owned guidance\n');
       expect(h.run().exitCode).toBe(0);

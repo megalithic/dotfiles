@@ -15,6 +15,10 @@
 
 - Before using Executor (MCP server `executor`) or its CLI, read and follow "Executor" in `~/.ultimate/AGENTS.md`: never run bare `executor` or `executor service` subcommands other than `status`, never read its pairing log or key files, and pairing and approving are Seth's steps.
 
+## Tidewave
+
+- Before using Tidewave (`mcp__tidewave__*`, the Connect page, `~/bin/tw`), read and follow "Tidewave" in `~/.ultimate/AGENTS.md`.
+
 ## Time-sensitive handoffs
 
 - When you hand Seth something with a deadline (an expiring approval link, a login code, a time-limited decision), also run `~/bin/notify -u critical -s ultimate -g <topic> -t <title> -m <where to find it>`; it shows a critical toast that stays until dismissed.

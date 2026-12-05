@@ -16,25 +16,18 @@ So a conversation reaches only the app its own worktree runs, always on loopback
 
 ## Browser
 
-Each Tidewave Connect tab (`/tidewave/connect`) is one browser client, and its sessions live inside that tab: a second tab for the same port is a second client with none of them, and reloading or closing the tab ends them all. So there is one tab per port, and everything reuses it:
+How agents use the browser (one Connect tab per port, `localhost`, sessions, who may call `attach`/`inspect`) is "Tidewave" in `~/.ultimate/AGENTS.md`; `~/bin/tw` enforces it. This section covers only the mechanics.
 
-```sh
-~/bin/tidewave-open <PORT>          # or a full URL: tidewave-open http://localhost:<PORT>/tidewave/connect
-```
+Each Connect tab (`/tidewave/connect`) is one browser client and holds its sessions. `tw open` (and `bin/tidewave-open`, now `tw open --link`) lists Helium's tabs over CDP (`http://127.0.0.1:9223/json`, URLs and target ids only), activates the tab on `localhost` or `*.localhost` with that port and a Tidewave path, and raises Helium. It opens `http://localhost:<PORT>/tidewave/connect` only when there is none (a Connect link reuses only a Connect tab). It never navigates or reloads a tab. A lock serializes callers, so simultaneous clicks open one tab. It prints `{"action":"focused"|"opened"|"launched","url","targetId","ms"}`, and without CDP it falls back to `open -a Helium` (`launched`).
 
-`bin/tidewave-open` lists Helium's tabs over CDP (`http://127.0.0.1:9223/json`, URLs and target ids only), activates the tab on `localhost` or `*.localhost` with that port and a Tidewave path, and raises Helium; it opens `http://localhost:<PORT>/tidewave/connect` only when there is none (a Connect link reuses only a Connect tab, never the `/tidewave` IDE page). It never navigates or reloads a tab, so the sessions survive. A lock serializes callers, so simultaneous clicks open one tab. It prints `{"action":"focused"|"opened"|"launched","url","targetId","ms"}`; without CDP it falls back to `open -a Helium` (`launched`). Focusing takes about 0.1–0.3 s. Never `open -a Helium` a Tidewave URL yourself.
+Links go through the same path:
 
-The same path serves every way a link is opened:
-
-- **Agents:** run `~/bin/tidewave-open <PORT>`.
-- **Links in Ultimate** (messages, reports, Inbox card buttons, in any hub): `web.solid.tsx` catches clicks on `http://localhost|*.localhost|127.0.0.1:<port>/tidewave…` links and calls this extension's `open {url}` action, which runs `tidewave-open` (a failure falls back to a new tab with a notice). Only on pages served from loopback: a viewer on the tailnet keeps the plain link.
+- **Links in Ultimate** (messages, reports, Inbox card buttons, in any hub): `web.solid.tsx` catches clicks on `http://localhost|*.localhost|127.0.0.1:<port>/tidewave…` links and calls this extension's `open {url}` action, which runs `tidewave-open`. A failure falls back to a new tab with a notice. This only happens on pages served from loopback; a viewer on the tailnet keeps the plain link.
 - **External links** (Slack, a terminal, `open <url>`): Hammerspoon's URL handler (`config/hammerspoon/watchers/url.lua`, the `Tidewave` handler) runs `tidewave-open`, and falls back to the browser on failure.
 
-`open` reveals nothing an agent couldn't do with `tidewave-open` itself; it only raises or opens a loopback Tidewave tab and is not user-only. It never attaches CDP sessions to a page, unlike `attach`.
+The link path accepts a `127.0.0.1` link and opens it on `localhost`, since `allowed_origins` (`//*.localhost`) rejects `127.0.0.1` on `/ws`. `open` reveals nothing beyond a loopback Tidewave tab, and it never attaches CDP sessions to a page, unlike `attach`.
 
-Never use `127.0.0.1` for that page: the app's `allowed_origins` (`//*.localhost`) rejects it on `/ws`, so `tidewave-open` opens `localhost` and never reuses a `127.0.0.1` tab. An HTTP 200 from the app isn't proof a browser is connected.
-
-A connected browser isn't a session. Call `browser_eval` with `{"action":"help"}` (no `sid`) to reserve a new one in the Connect tab; it returns e.g. `Active session: quiet-zephyr#1`. Keep that sid and drive it with `{"action":"eval","sid":"quiet-zephyr#1","action_inputs":{"code":"document.title"}}`; Seth sees it in the same tab.
+The `tidewave` tool rewrites Tidewave's "use the `open` command … /tidewave" error to point at `tw open`.
 
 ### Toolbar routing and Inspect
 
@@ -44,17 +37,9 @@ A Tidewave toolbar prompt copied in any linked app tab (including `admin.localho
 
 A prompt that cannot be delivered (the app changed owner, a pi took the port, the conversation refused it, too large) is never silent: the page shows a red `Prompt not delivered: <reason>` beside the toolbar for 8 s, and `~/bin/notify` raises a critical toast (`-s tidewave`, naming the conversation and the reason, never the prompt) that opens the conversation. The link then detaches; the next round links the app again if it still belongs to the conversation.
 
-The user-only `attach {conversation:number}` action links a conversation's app at once instead of waiting for the next round; `inspect {conversation:number}` attaches if needed, raises Helium and starts Inspect, returning `active` on success or an explanation. Neither takes a port. A live pi lease takes precedence and is named in the error. Every page prompt and Inspect request rechecks ownership.
+The `attach {conversation:number}` action links a conversation's app at once instead of waiting for the next round. `inspect {conversation:number}` attaches if needed, raises Helium and starts Inspect, returning `active` on success or an explanation. Neither takes a port. A live pi lease takes precedence and is named in the error. Every page prompt and Inspect request rechecks ownership.
 
-Call either action through the owning Ultimate instance (replace the URL and conversation):
-
-```sh
-curl --fail-with-body http://127.0.0.1:4749/api/extensions/tidewave/actions/attach \
-  -H 'Origin: http://127.0.0.1:4749' -H 'Content-Type: application/json' \
-  --data '{"args":{"conversation":123}}'
-```
-
-Replace `attach` with `inspect` to start Inspect. The Origin must match the Ultimate server's loopback URL and port. `bin/pidewave inspect --port <PORT>` or `--cwd <PATH>` falls back to this action when no live pi lease matches, keeping one CDP owner per app. `--rex-block <BLOCK>` first tries pi's seat, then obtains the foreground process's cwd via `rex block call -b <BLOCK> process`; `--cwd` can also be supplied explicitly. `PIDEWAVE_AGENTS` overrides the sibling `agents` executable for offline CLI tests.
+Both actions are Seth's: Ultimate lists them in `userActions`, and his ⌘⌃⇧C hotkey reaches them through `bin/pidewave inspect` (`--rex-block`, `--port` or `--cwd`). `bin/pidewave` falls back to the owning Ultimate's action when no live pi lease matches, keeping one CDP owner per app. Agents never call them ("Tidewave" in `~/.ultimate/AGENTS.md`). `PIDEWAVE_AGENTS` overrides the sibling `agents` executable for offline CLI tests.
 
 ## Baton
 
@@ -62,7 +47,7 @@ While pi holds the worktree's baton (`pi-sessions`), only read-only calls pass t
 
 ## Tests
 
-`home/.pi/tests/tidewave-ultimate.test.ts` (resolution, a fake Tidewave MCP server) and `pi-sessions-ultimate.test.ts` (the baton guard), run by `mise run check:ts`. `bin/tests/tidewave-open.test.py` (port matching against a fake CDP endpoint) and `config/hammerspoon/tests/url-tidewave.test.lua` (the URL handler) run by `mise run test:mise`.
+`home/.pi/tests/tidewave-ultimate.test.ts` (resolution, a fake Tidewave MCP server) and `pi-sessions-ultimate.test.ts` (the baton guard), run by `mise run check:ts`. `home/.pi/tests/tw.test.ts` (`tw` and its refusals, tab matching against a fake CDP endpoint) runs with them. `config/hammerspoon/tests/url-tidewave.test.lua` (the URL handler) runs by `mise run test:mise`.
 
 ## Reload
 
