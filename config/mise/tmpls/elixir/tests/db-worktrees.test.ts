@@ -16,7 +16,10 @@ esac
 `;
 
 const git = (cwd: string, ...args: string[]) => {
-  const r = Bun.spawnSync(['git', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd });
+  // A fixture commit never signs: the user's signing setup (1Password) may be locked.
+  const r = Bun.spawnSync(['git', '-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
+    cwd,
+  });
   if (r.exitCode !== 0) throw new Error(r.stderr.toString());
 };
 
