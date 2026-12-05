@@ -50,98 +50,11 @@ export type RegistryOptions = { includeDead?: boolean; includeEphemeral?: boolea
 
 export type UltimateAppDeps = {
   run?: Run;
-  probe?: (port: number) => Promise<boolean>;
   env?: (pid: number) => Promise<string>;
   fs?: {
     realpath: (file: string) => Promise<string>;
     readFile: (file: string) => Promise<string>;
   };
-};
-
-export const probeApp = async (port: number): Promise<boolean> => {
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-
-  const reply = (text: string): boolean => {
-    try {
-      const value: JsonValue = JSON.parse(text);
-
-      // Only a successful initialize counts: an error or an empty result is some other JSON-RPC server.
-      return (
-        isObject(value) &&
-        value.jsonrpc === '2.0' &&
-        value.id === 1 &&
-        isObject(value.result) &&
-        isString(value.result.protocolVersion)
-      );
-    } catch {
-      return false;
-    }
-  };
-
-  try {
-    const response = await fetch(`http://127.0.0.1:${port}/tidewave/mcp`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'initialize',
-        params: {
-          protocolVersion: '2025-06-18',
-          capabilities: {},
-          clientInfo: { name: 'pidewave-probe', version: '1.0.0' },
-        },
-      }),
-      redirect: 'error',
-      signal: AbortSignal.timeout(800),
-    });
-
-    reader = response.body?.getReader();
-
-    if (!response.ok || !reader) return false;
-
-    const type = response.headers.get('content-type')?.split(';')[0]?.trim();
-
-    if (type === 'application/json') {
-      let text = '';
-      const decoder = new TextDecoder();
-
-      for (;;) {
-        const { done, value } = await reader.read();
-        text += decoder.decode(value, { stream: !done });
-
-        if (done) return reply(text);
-      }
-    }
-
-    if (type !== 'text/event-stream') return false;
-
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    for (;;) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done });
-      const events = buffer.split(/\r?\n\r?\n/);
-      buffer = events.pop()!;
-
-      for (const event of events) {
-        const data = event
-          .split(/\r?\n/)
-          .filter((line) => line.startsWith('data:'))
-          .map((line) => line.slice(5).trimStart())
-          .join('\n');
-
-        if (reply(data)) return true;
-      }
-
-      if (done) return false;
-    }
-  } catch {
-    return false;
-  } finally {
-    await reader?.cancel().catch(() => {});
-  }
 };
 
 const envPorts = (env: string, fromFile = false): Map<string, number> => {
@@ -156,10 +69,14 @@ const envPorts = (env: string, fromFile = false): Map<string, number> => {
   return ports;
 };
 
-/** Opt-in process discovery for the CLI; readRegistry itself stays synchronous and subprocess-free. */
+/**
+ * Opt-in process discovery for the CLI; readRegistry itself stays synchronous and subprocess-free.
+ * It sends nothing to any port: it reads a `phx.server` beam's declared PORT/PHX_PORT and keeps it only when that
+ * beam listens on it. Other beams in a worktree (a prod compile, whose parallel deps compile takes the first
+ * connections on its random port as workers; `mix test`; a release) are never touched.
+ */
 export const withUltimateApps = async (registry: Registry, deps: UltimateAppDeps = {}): Promise<Registry> => {
   const exec = deps.run ?? run;
-  const probe = deps.probe ?? probeApp;
 
   const files = deps.fs ?? {
     realpath: (file: string) => fs.promises.realpath(file),
@@ -207,6 +124,9 @@ export const withUltimateApps = async (registry: Registry, deps: UltimateAppDeps
 
       if (!ports.length) return undefined;
 
+      // The command alone, without -E: an environment value naming phx.server must not count.
+      if (!/(?:^|\s)phx\.server(?:\s|$)/.test(await exec('ps', ['-ww', '-o', 'command=', '-p', pid]))) return undefined;
+
       const [processEnv, fileEnv] = await Promise.all([
         readEnv(Number(pid)),
         files.readFile(path.join(root, '.env')).catch(() => ''),
@@ -214,14 +134,9 @@ export const withUltimateApps = async (registry: Registry, deps: UltimateAppDeps
 
       const preferred = new Map([...envPorts(fileEnv, true), ...envPorts(processEnv)]);
 
-      let port = [preferred.get('PHX_PORT'), preferred.get('PORT')].find(
+      const port = [preferred.get('PHX_PORT'), preferred.get('PORT')].find(
         (value) => value !== undefined && ports.includes(value),
       );
-
-      if (port === undefined) {
-        const answers = await Promise.all(ports.map((candidate) => probe(candidate)));
-        port = ports.find((_candidate, index) => answers[index]);
-      }
 
       if (port === undefined) return undefined;
 

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { probeApp, readRegistry, withUltimateApps } from '../agent/lib/registry.ts';
+import { readRegistry, withUltimateApps } from '../agent/lib/registry.ts';
 
 const fixtures = fs.mkdtempSync('/tmp/registry-');
 
@@ -175,16 +175,15 @@ test('Ultimate apps match real worktree ownership, prefer a listened PORT over s
 
       if (args.includes('cwd')) return `p10\nn/work/link\np11\nn/work/ult-${hash}-38383\np12\nn/work/non-ult`;
 
-      if (command === 'ps') return args.at(-1) === '10' ? 'beam.smp PHX_PORT=4266 PORT=23820' : 'beam.smp PORT=4000';
+      if (command === 'ps') {
+        return args.at(-1) === '10' ? 'beam.smp -extra mix phx.server PHX_PORT=4266 PORT=23820' : 'beam.smp PORT=4000';
+      }
 
       return 'p10\nn*:23820\nn127.0.0.1:58462\np11\nn*:4000\np12\nn*:4002';
     },
     fs: {
       realpath: async (file) => (file === '/work/link' ? root : file),
       readFile: async () => '',
-    },
-    probe: async () => {
-      throw new Error('A listened environment port needs no probe');
     },
   });
 
@@ -212,116 +211,88 @@ test('Ultimate apps match real worktree ownership, prefer a listened PORT over s
   expect(calls).toContainEqual(['ps', '-E', '-ww', '-o', 'command=', '-p', '10']);
 });
 
-test('Ultimate probe fallback chooses the lowest answering owned port and excludes another pid sharing a port', async () => {
+const ultimateWorktree = (): string => {
   const instanceHome = path.join(ultimateHome, 'projects/app');
   write(path.join(instanceHome, 'ultimate.lock'), { pid: process.pid, port: 4749, project: '/work/app' });
-  const hash = createHash('sha256').update(instanceHome).digest('hex').slice(0, 6);
-  const root = `/work/ult-${hash}-38382`;
-  const probed: number[] = [];
 
-  const registry = await withUltimateApps(readRegistry(), {
-    run: async (command, args) => {
-      if (args.includes('cwd')) return `p10\nn${root}`;
+  return `/work/ult-${createHash('sha256').update(instanceHome).digest('hex').slice(0, 6)}-38382`;
+};
 
-      if (command === 'ps') return 'beam.smp PHX_PORT=4266';
+const listen = () => {
+  const requests: string[] = [];
 
-      return 'p10\nn*:4300\nn127.0.0.1:4200\nn*:4100\nn*:4000\np99\nn127.0.0.1:4000';
-    },
-    fs: { realpath: async (file) => file, readFile: async () => '' },
-    probe: async (port) => {
-      probed.push(port);
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: (request) => {
+      requests.push(`${request.method} ${new URL(request.url).pathname}`);
 
-      return port !== 4100;
+      return Response.json({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18', capabilities: {} } });
     },
   });
 
-  expect(probed).toEqual([4100, 4200, 4300]);
-  expect(registry.apps).toHaveLength(1);
-  expect(registry.apps[0]?.port).toBe(4200);
-});
+  return { server, requests };
+};
 
-test.each(['application/json', 'text/event-stream'])(
-  'Ultimate probe rejects lower 404 and 500 ports in favor of an MCP reply (%s)',
-  async (contentType) => {
-    const statuses = new Map<number, number>();
-    const requests: { method: string; type: string | null; accept: string | null; body: unknown }[] = [];
-
-    const servers = Array.from({ length: 3 }, () =>
-      Bun.serve({
-        hostname: '127.0.0.1',
-        port: 0,
-        async fetch(request, server) {
-          requests.push({
-            method: request.method,
-            type: request.headers.get('content-type'),
-            accept: request.headers.get('accept'),
-            body: await request.json(),
-          });
-          const status = statuses.get(server.port!)!;
-
-          const reply = JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            result: { protocolVersion: '2025-06-18', capabilities: {} },
-          });
-
-          return new Response(contentType === 'application/json' ? reply : `data: ${reply}\n\n`, {
-            status,
-            headers: { 'Content-Type': contentType },
-          });
-        },
-      }),
-    );
-
-    const ports = servers.map((server) => server.port!).toSorted((a, b) => a - b);
-    ports.forEach((port, index) => statuses.set(port, [404, 500, 200][index]!));
-    const instanceHome = path.join(ultimateHome, 'projects/app');
-    write(path.join(instanceHome, 'ultimate.lock'), { pid: process.pid, port: 4749, project: '/work/app' });
-    const hash = createHash('sha256').update(instanceHome).digest('hex').slice(0, 6);
-    const root = `/work/ult-${hash}-38382`;
-
-    try {
-      const registry = await withUltimateApps(readRegistry(), {
-        run: async (command, args) => {
-          if (args.includes('cwd')) return `p10\nn${root}`;
-
-          if (command === 'ps') return 'beam.smp';
-
-          return `p10\n${ports.map((port) => `n*:${port}`).join('\n')}`;
-        },
-        fs: { realpath: async (file) => file, readFile: async () => '' },
-      });
-
-      expect(registry.apps.map((app) => app.port)).toEqual([ports[2]!]);
-      expect(requests).toHaveLength(3);
-
-      for (const request of requests) {
-        expect(request.method).toBe('POST');
-        expect(request.type).toBe('application/json');
-        expect(request.accept).toBe('application/json, text/event-stream');
-        expect(request.body).toMatchObject({
-          jsonrpc: '2.0',
-          method: 'initialize',
-          params: { protocolVersion: '2025-06-18' },
-        });
-      }
-    } finally {
-      servers.forEach((server) => server.stop(true));
-    }
-  },
-);
-
-test.each([
-  ['a null result', { jsonrpc: '2.0', id: 1, result: null }],
-  ['method not found', { jsonrpc: '2.0', id: 1, error: { code: -32601, message: 'Method not found' } }],
-  ['a result without protocolVersion', { jsonrpc: '2.0', id: 1, result: { capabilities: {} } }],
-])('Ultimate probe rejects %s', async (_name, body) => {
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json(body) });
+// A prod compile's parallel deps compile takes the first connections on its random high port as workers; a request
+// there crashed the compile. Discovery must send nothing to a beam that is not a declared Phoenix server.
+test('a beam without phx.server on its command line gets no request and is no app', async () => {
+  const root = ultimateWorktree();
+  const { server, requests } = listen();
+  const calls: string[][] = [];
 
   try {
-    expect(await probeApp(server.port!)).toBe(false);
+    const registry = await withUltimateApps(readRegistry(), {
+      run: async (command, args) => {
+        calls.push([command, ...args]);
+
+        if (args.includes('cwd')) return `p10\nn${root}`;
+
+        // The environment names phx.server and the port; only the command line counts.
+        if (command === 'ps')
+          return `beam.smp -extra mix compile${args.includes('-E') ? ` PORT=${server.port} X=phx.server` : ''}`;
+
+        return `p10\nn127.0.0.1:${server.port}`;
+      },
+      fs: { realpath: async (file) => file, readFile: async () => `PORT=${server.port}` },
+    });
+
+    expect(registry.apps).toEqual([]);
+    expect(requests).toEqual([]);
+    expect(calls).not.toContainEqual(['ps', '-E', '-ww', '-o', 'command=', '-p', '10']);
   } finally {
     server.stop(true);
+  }
+});
+
+test('a phx.server beam is found on its declared port only, without a request to any port', async () => {
+  const root = ultimateWorktree();
+  const declared = listen();
+  const other = listen();
+
+  const discover = (env: string) =>
+    withUltimateApps(readRegistry(), {
+      run: async (command, args) => {
+        if (args.includes('cwd')) return `p10\nn${root}`;
+
+        if (command === 'ps') return `beam.smp -extra mix phx.server${args.includes('-E') ? env : ''}`;
+
+        return `p10\nn127.0.0.1:${other.server.port}\nn127.0.0.1:${declared.server.port}`;
+      },
+      fs: { realpath: async (file) => file, readFile: async () => '' },
+    });
+
+  try {
+    expect((await discover(` PHX_PORT=${declared.server.port}`)).apps.map((app) => app.port)).toEqual([
+      declared.server.port,
+    ]);
+    // No declared port, or one it does not listen on: nothing found, no fallback to its listening ports.
+    expect((await discover('')).apps).toEqual([]);
+    expect((await discover(' PHX_PORT=1')).apps).toEqual([]);
+    expect([...declared.requests, ...other.requests]).toEqual([]);
+  } finally {
+    declared.server.stop(true);
+    other.server.stop(true);
   }
 });
 
