@@ -297,26 +297,43 @@ export function ultimateConversation(env: Env): string | undefined {
   return ids.size === 1 ? [...ids][0] : undefined;
 }
 
-export function owner(root: string, env: Env): string | undefined {
+export async function owner(root: string, env: Env, exec: Run = run): Promise<string | undefined> {
   if (env.ULTIMATE_HOME) {
     const conversation = ultimateConversation(env);
 
     return conversation ? `ultimate:${env.ULTIMATE_HOME}:${conversation}:${root}` : undefined;
   }
 
-  return env.PI_SOCKET ? `pi:${env.PI_SOCKET}` : `shell:${root}`;
+  if (env.PI_SOCKET) {
+    const pid = env.PI_SOCKET_OWNER_PID;
+
+    if (!pid || !/^[1-9]\d*$/.test(pid) || !Number.isSafeInteger(Number(pid))) return;
+
+    try {
+      // A socket path and even a pid can be reused; only this bridge incarnation owns its sessions.
+      const started = (await exec('ps', ['-o', 'lstart=', '-p', pid])).trim();
+
+      return started ? `pi:${env.PI_SOCKET}:${pid}:${started}` : undefined;
+    } catch {
+      return;
+    }
+  }
+
+  return `shell:${root}`;
 }
 
-function requireOwner(mine: string | undefined): string {
+function requireOwner(mine: string | undefined, env: Env): string {
   if (!mine)
     refuse(
-      "Ultimate conversation id is unavailable; run tw session new or tw eval from your conversation's bash tool (with its Ultimate-Conversation git hook)",
+      env.ULTIMATE_HOME
+        ? "Ultimate conversation id is unavailable; run tw session new or tw eval from your conversation's bash tool (with its Ultimate-Conversation git hook)"
+        : 'pi bridge incarnation is unavailable; run tw from your pi bridge with PI_SOCKET_OWNER_PID and a readable process start time',
     );
 
   return mine;
 }
 
-/** Missing identity and legacy hub-wide records must never be treated as this agent's sessions. */
+/** Missing identity and legacy hub/socket-wide records never identify this agent's incarnation. */
 export function ownsSession(session: Session, mine: string | undefined, root: string, port: number): boolean {
   return !!mine && session.owner === mine && session.root === root && session.port === port;
 }
@@ -647,14 +664,16 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
   }
 
   const root = await worktreeRoot(deps.cwd, deps.exec);
-  const mine = owner(root, deps.env);
+  const mine = await owner(root, deps.env, deps.exec);
 
-  if (command === 'eval' || (command === 'session' && args[0] === 'new')) requireOwner(mine);
+  if (command === 'eval' || (command === 'session' && args[0] === 'new')) requireOwner(mine, deps.env);
   const baton = await readBaton(root);
+  // An inherited or stale socket alone is not evidence that the caller is a live pi bridge.
+  const piCaller = !deps.env.ULTIMATE_HOME && !!deps.env.PI_SOCKET && !!mine;
 
   if (
     baton?.holder === 'pi' &&
-    !deps.env.PI_SOCKET &&
+    !piCaller &&
     command !== 'status' &&
     command !== 'tools' &&
     !(tool && readTools.has(tool))
@@ -779,7 +798,7 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
       if (!sid) throw new TwError(`browser_eval returned no sid: ${textOf(result)}`, 1);
       await recordSession(directory, {
         sid,
-        owner: requireOwner(mine),
+        owner: requireOwner(mine, deps.env),
         root,
         port,
         createdAt: new Date().toISOString(),

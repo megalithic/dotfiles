@@ -121,11 +121,13 @@ async function fixture(tabs: Tab[] = []) {
     cwd: root,
     env: { TW_STATE_DIR: join(root, 'state'), PIDEWAVE_CDP_PORT: String(cdp.port), TW_OPEN_BIN: openBin },
     exec: async (command, args) =>
-      command === 'git'
-        ? root
-        : args.includes('cwd')
-          ? `p10\nn${root}\np20\nn${root}-other\n`
-          : `p10\nn*:${mcp.port}\np20\nn*:65534\n`,
+      command === 'ps'
+        ? 'Mon Dec 7 10:00:00 2026\n'
+        : command === 'git'
+          ? root
+          : args.includes('cwd')
+            ? `p10\nn${root}\np20\nn${root}-other\n`
+            : `p10\nn*:${mcp.port}\np20\nn*:65534\n`,
     connect: (await import('../../.ultimate/extensions/tidewave/lib.ts')).connect,
     fetch,
     launch: async (args) => {
@@ -279,7 +281,17 @@ describe('agent rules', () => {
     ])
       expect(await f.run(...args)).toBe(0);
     f.deps.env.PI_SOCKET = '/pi/socket';
+    f.calls.length = 0;
+    await refuses(f, ['ex', '1'], `pi holds the baton for ${f.root}; only reading works`);
+    f.deps.env.PI_SOCKET_OWNER_PID = '42';
+    const base = f.deps.exec;
+    f.deps.exec = async (command, args) => (command === 'ps' ? '' : base(command, args));
+    await refuses(f, ['ex', '1'], `pi holds the baton for ${f.root}; only reading works`);
+    f.deps.exec = base;
     expect(await f.run('ex', '1')).toBe(0);
+    f.calls.length = 0;
+    Object.assign(f.deps.env, conversationEnv('101'));
+    await refuses(f, ['ex', '1'], `pi holds the baton for ${f.root}; only reading works`);
   });
   test('canvas refuses a bad name and an existing path', async () => {
     const f = await fixture();
@@ -498,8 +510,8 @@ describe('app commands', () => {
     f.deps.env.ULTIMATE_HOME = '/other';
     await f.run('session', 'ls');
     expect(f.output[0]).toContain('other');
-    expect(owner(f.root, { PI_SOCKET: '/socket' })).toBe('pi:/socket');
-    expect(owner(f.root, {})).toBe(`shell:${f.root}`);
+    expect(await owner(f.root, { PI_SOCKET: '/socket' }, f.deps.exec)).toBeUndefined();
+    expect(await owner(f.root, {}, f.deps.exec)).toBe(`shell:${f.root}`);
   });
   test('Ultimate conversations sharing a hub and worktree never share ownership or mine markings', async () => {
     const f = await fixture();
@@ -533,7 +545,7 @@ describe('app commands', () => {
     const f = await fixture();
     Object.assign(f.deps.env, conversationEnv('101'));
     delete f.deps.env.GIT_CONFIG_KEY_7;
-    expect(owner(f.root, f.deps.env)).toBeUndefined();
+    expect(await owner(f.root, f.deps.env, f.deps.exec)).toBeUndefined();
 
     for (const args of [
       ['session', 'new'],
@@ -558,6 +570,92 @@ describe('app commands', () => {
     await f.run('status', '--json');
     expect(JSON.parse(f.output[0]!).sessions[0].mine).toBeFalse();
     expect(await f.run('tools')).toBe(0);
+  });
+  test.each(['42', '43'])(
+    'pi bridge incarnations sharing one socket cannot share sessions (next pid=%s)',
+    async (nextPid) => {
+      const f = await fixture();
+      let next = 0;
+      let pid = '42';
+      let started = 'Mon Dec 7 10:00:00 2026';
+      const base = f.deps.exec;
+      f.deps.exec = async (command, args) => {
+        if (command !== 'ps') return base(command, args);
+        expect(args).toEqual(['-o', 'lstart=', '-p', pid]);
+
+        return `  ${started}\n`;
+      };
+
+      Object.assign(f.deps.env, { PI_SOCKET: '/socket', PI_SOCKET_OWNER_PID: pid });
+      f.respond((name) => (name === 'browser_eval' ? text(`Active session: calm-fox#${++next}`) : text('true')));
+      await f.run('session', 'new');
+      expect((await sessions(f.deps.env.TW_STATE_DIR!, f.mcp.port))[0]?.owner).toBe(`pi:/socket:42:${started}`);
+      expect(await f.run('eval', 'calm-fox#1', 'console.log(1)')).toBe(0);
+      pid = nextPid;
+      started = 'Mon Dec 7 11:00:00 2026';
+      f.deps.env.PI_SOCKET_OWNER_PID = pid;
+      f.calls.length = 0;
+      await refuses(f, ['eval', 'calm-fox#1', 'console.log(1)'], "wasn't created by you");
+      await refuses(f, ['session', 'new', '--near', 'calm-fox#1'], "wasn't created by you");
+      await f.run('session', 'ls');
+      expect(f.output[0]).toContain('other');
+      await f.run('status', '--json');
+      expect(JSON.parse(f.output[0]!).sessions[0].mine).toBeFalse();
+      await f.run('session', 'new');
+      expect((await sessions(f.deps.env.TW_STATE_DIR!, f.mcp.port))[1]?.owner).toBe(`pi:/socket:${pid}:${started}`);
+      await f.run('session', 'ls');
+      expect(f.output[1]).toContain('mine');
+      pid = '42';
+      started = 'Mon Dec 7 10:00:00 2026';
+      f.deps.env.PI_SOCKET_OWNER_PID = pid;
+      f.calls.length = 0;
+      await refuses(f, ['eval', 'calm-fox#2', 'console.log(1)'], "wasn't created by you");
+      await refuses(f, ['session', 'new', '--near', 'calm-fox#2'], "wasn't created by you");
+      await f.run('status', '--json');
+      expect(JSON.parse(f.output[0]!).sessions.map((session: { mine: boolean }) => session.mine)).toEqual([
+        true,
+        false,
+      ]);
+    },
+  );
+  test.each(['missing-pid', 'unreadable-start', 'ps-error'])('pi identity fails closed for %s', async (failure) => {
+    const f = await fixture();
+    Object.assign(f.deps.env, { PI_SOCKET: '/socket' });
+
+    if (failure !== 'missing-pid') f.deps.env.PI_SOCKET_OWNER_PID = '42';
+    const base = f.deps.exec;
+    f.deps.exec = async (command, args) => {
+      if (command !== 'ps') return base(command, args);
+
+      if (failure === 'ps-error') throw new Error('ps failed');
+
+      return '';
+    };
+
+    for (const args of [
+      ['session', 'new'],
+      ['session', 'new', '--near', 'calm-fox#1'],
+      ['eval', 'calm-fox#1', '1'],
+    ])
+      await refuses(f, args, 'pi bridge incarnation is unavailable');
+    expect(await f.run('tools')).toBe(0);
+  });
+  test('legacy socket-only pi records are never mine or usable', async () => {
+    const f = await fixture();
+    Object.assign(f.deps.env, { PI_SOCKET: '/socket', PI_SOCKET_OWNER_PID: '42' });
+    await recordSession(f.deps.env.TW_STATE_DIR!, {
+      sid: 'calm-fox#1',
+      owner: 'pi:/socket',
+      root: f.root,
+      port: f.mcp.port,
+      createdAt: 'now',
+    });
+    await refuses(f, ['eval', 'calm-fox#1', '1'], "wasn't created by you");
+    await refuses(f, ['session', 'new', '--near', 'calm-fox#1'], "wasn't created by you");
+    await f.run('session', 'ls');
+    expect(f.output[0]).toContain('other');
+    await f.run('status', '--json');
+    expect(JSON.parse(f.output[0]!).sessions[0].mine).toBeFalse();
   });
   test('session timeout never opens a tab or creates a session', async () => {
     const f = await fixture();
