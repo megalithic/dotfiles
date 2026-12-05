@@ -9,7 +9,15 @@ import { toLlmContent } from '@earendil-works/pi-mcp';
 import { map, obj, opt, str, unknown } from '@earendil-works/pi-schema';
 import { readFileSync } from 'node:fs';
 import { readRegistry, withUltimateApps } from '../../../.pi/agent/lib/registry.ts';
-import { conversationApp, linkConversation, listing, openApp, ownApps, rewriteOpenHint, type LinkedApp } from './lib.ts';
+import {
+  conversationApp,
+  linkConversation,
+  listing,
+  openApp,
+  ownApps,
+  rewriteOpenHint,
+  type LinkedApp,
+} from './lib.ts';
 
 type Host = {
   home: string;
@@ -68,9 +76,14 @@ function alertSeth(home: string, id: number, reason: string) {
     if (typeof port === 'number') open = ['-o', `http://127.0.0.1:${port}/?conversation=${id}`];
   } catch {}
   const args = ['-u', 'critical', '-s', 'tidewave', '-g', `tidewave-${id}`, '-t', 'Tidewave prompt not delivered'];
-  execFile(join(process.env.HOME ?? '', 'bin/notify'), [...args, '-m', `#${id}: ${reason}`, ...open], { timeout: 10_000 }, (error) => {
-    if (error) console.error(`Tidewave #${id}: notify failed: ${message(error)}`);
-  });
+  execFile(
+    join(process.env.HOME ?? '', 'bin/notify'),
+    [...args, '-m', `#${id}: ${reason}`, ...open],
+    { timeout: 10_000 },
+    (error) => {
+      if (error) console.error(`Tidewave #${id}: notify failed: ${message(error)}`);
+    },
+  );
 }
 
 async function cwdOf(host: Host, id: number, ctx: Context): Promise<string> {
@@ -193,7 +206,7 @@ export default function tidewave(host: Host) {
       defineTool({
         name: 'tidewave',
         description:
-          "Use Tidewave MCP of the Phoenix app your own worktree runs (found by its process, on 127.0.0.1; no other app is reachable): tidewave {} lists its tools with input schemas, tidewave {tool, args} calls one. project_eval and execute_sql_query run code and SQL in that dev app. browser_eval needs a connected Helium tab: run ~/bin/tidewave-open <PORT>, which focuses the port's existing Connect tab or opens one (never open -a Helium: a second tab is a second client without the sessions). A connected browser isn't a session: browser_eval {action:'help'} reserves a new one and returns 'Active session: <sid>'; keep that sid and drive it with {action:'eval', sid, action_inputs:{code}}. While pi holds the worktree's baton, only listing, get_logs, get_docs and get_source_location work.",
+          'Use Tidewave MCP of the Phoenix app your own worktree runs (found by its process, on 127.0.0.1; no other app is reachable): tidewave {} lists its tools with input schemas, tidewave {tool, args} calls one. Before using it, read and follow "Tidewave" in ~/.ultimate/AGENTS.md; for the Connect tab and browser sessions use ~/bin/tw (tw open, tw session new, tw eval; tw help). While pi holds the worktree\'s baton, only listing, get_logs, get_docs and get_source_location work.',
         parameters: obj({
           tool: opt(str({ description: 'The Tidewave tool to call; omit to list the tools' })),
           args: opt(map(unknown(), { description: "The tool's arguments, matching its input schema" })),
