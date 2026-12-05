@@ -13,7 +13,7 @@ target_state=$([ "$want" = on ] && echo true || echo false)
 
 t=$($cdp list | awk -v u="localhost:$port/tidewave/connect" 'index($0, u) {print $1; exit}')
 [ -n "$t" ] || {
-  echo "no Tidewave Connect tab for port $port; open http://localhost:$port/tidewave/connect first" >&2
+  echo "no Tidewave Connect tab for port $port; run tw open from the worktree first" >&2
   exit 1
 }
 

@@ -228,8 +228,8 @@ again:
 
 - Fill `input[name="user[email]"]` and `input[name="user[password]"]`, then
   click `#login-form-wrapper button[type="submit"]`.
-- The login POST is a full-page redirect and can drop the Tidewave client. On
-  any session error, run `tw session new` and continue.
+- The login POST is a full-page redirect and can drop the Tidewave client
+  ("Tidewave" in `~/.ultimate/AGENTS.md`): run `tw session new` and continue.
 - On `/login/verify`, fill `input[aria-label="Digit N of 6"]` for N = 1..6 with
   `123456`. It auto-submits on the sixth digit.
 - `/testing/setup/login/:user_id` does not work (ActionClauseError).

@@ -54,10 +54,9 @@ for (const bash of shells) {
       expect(guidance).not.toContain("they are the user's requests");
       expect(guidance).not.toContain('127.0.0.1');
       expect(guidance).toContain('never use codemode to decide whether they\n  exist');
-      expect(guidance).toContain('`browser.eval` takes a function, not a\n  string');
-      expect(guidance).toContain('await browser.eval(() => { console.log(location.href); });');
+      expect(guidance).not.toContain('browser.eval');
       expect(guidance).toContain('Never run `mix compile` through bash to check an edit');
-      expect(guidance).toContain('`document.hasFocus()` stays false until the user clicks inside the preview');
+      expect(guidance).not.toContain('hasFocus');
       expect(guidance).toContain('One interactive Pi per port holds the browser link');
       expect(fs.readFileSync(path.join(h.cwd, 'AGENTS.md'), 'utf8')).toBe('Project-owned guidance\n');
       expect(h.run().exitCode).toBe(0);

@@ -65,13 +65,6 @@ Local tooling is managed by mise (`.config/mise.toml`).
 - Never run `mix compile` through bash to check an edit: the running server
   recompiles on the next request, and its warnings appear in `get_logs`. To
   compile first, call `recompile()` through `project_eval`.
-- `browser_eval` details: call `action: "help"` once before the first `eval`
-  and again after an `eval` error. `browser.eval` takes a function, not a
-  string, and reports only through `console.log`:
-  `await browser.eval(() => { console.log(location.href); });`.
-  `document.hasFocus()` stays false until the user clicks inside the preview,
-  so `focusin`/`focusout`, `phx-focus` and `phx-blur` never fire; check
-  `:focus-within` or classes instead.
 - If Tidewave is unreachable (Phoenix down, port changed), say so and
   reconnect (`/pidewave`, or `/mcp reconnect tidewave`) before falling back
   to bash.
