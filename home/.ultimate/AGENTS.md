@@ -51,7 +51,7 @@ This is the one place for these rules; other instructions point here. Tidewave i
   - Tidewave's own "use the `open` command" error is wrong here: run `tw open`.
 - **Sessions.** A connected browser isn't a session yet.
   - Create one with `tw session new` (`browser_eval {action:'new-session'}`). Passing an existing `sid` keeps the new session in the same tab.
-  - Keep the sid, and drive only your own sessions (`tw eval`). Never touch a session you didn't create: another agent may be showing it to Seth.
+  - Keep the sid, and drive only your own sessions, with `tw eval`. Never touch a session you didn't create: another agent may be showing it to Seth. `tw` checks this per conversation, or per pi bridge. The `tidewave` tool and pi's `mcp__tidewave__browser_eval` pass calls straight through without that check.
   - Call `browser_eval {action:'help'}` before your first `eval` and again after an `eval` error. `browser.eval` takes a function, not a string, and reports only through `console.log`.
   - A full-page redirect (a login POST, say) can drop the browser client, and its sids with it: run `tw session new` again.
   - `document.hasFocus()` stays false until Seth clicks inside the page, so `focusin`/`focusout`, `phx-focus` and `phx-blur` never fire. Check `:focus-within` or classes instead.
