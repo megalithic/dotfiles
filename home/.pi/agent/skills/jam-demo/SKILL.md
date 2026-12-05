@@ -159,8 +159,8 @@ Rules:
 Call `mcp__tidewave__browser_eval` with `action: "new-session"` and note the
 `sid`. Only if it fails with "No browser is connected...":
 
-1. `open http://localhost:$PHX_PORT/tidewave/connect`. Never open bare
-   `/tidewave`.
+1. `~/bin/tidewave-open $PHX_PORT` (focuses the port's Connect tab or opens
+   one, never a second). Never open bare `/tidewave`.
 2. Wait with one `mcp__tidewave__project_eval` call:
    `Enum.find_value(1..200, fn _ -> Tidewave.BrowserSessions.list_clients() != [] || (Process.sleep(50) && nil) end) || :timeout`.
    Report `:timeout` to the user instead of retrying.

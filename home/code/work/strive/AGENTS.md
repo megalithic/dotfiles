@@ -14,6 +14,13 @@ This covers only work authored for Seth: his commits, branches, PRs, reviews and
 
 No greeting, thanks, praise or friendly intro in PR bodies, reviews or comments. A PR body opens with what changed and why, then how it was verified. A review or review comment opens with the verdict and what blocks merge, then what is good to have, then the rest.
 
+## PR titles say what the PR does
+
+- Write the title by hand as one plain sentence that tells someone scanning the PR list what the whole PR does: the outcome, not the first commit's subject. Never use `gh pr create --fill`.
+- PR titles carry no `type(scope):` prefix; the prefix stays on commits.
+- When a PR's scope grows, retitle it with `gh pr edit <n> --title`.
+- Examples of the sentence itself: "Serve the lat.md docs from a LiveView at /dev/docs", "Update dependencies to clear Hex security advisories".
+
 ## Screenshots go inline in the PR description
 
 Show visual changes with screenshots in the PR description, attached with GitHub CLI's `--attach` (gh 2.99+). Never commit images to the repo or the PR branch, and never upload them to a public host (gists, buckets, image hosts).
@@ -22,7 +29,7 @@ Show visual changes with screenshots in the PR description, attached with GitHub
 
   ```bash
   # body.md: ![The changed screen](./screenshot.png)
-  gh pr create --base main --title "feat(onboarding): …" --body-file body.md --attach ./screenshot.png
+  gh pr create --base main --title "<what the whole PR does>" --body-file body.md --attach ./screenshot.png
   gh pr edit 123 --body-file body.md --attach ./screenshot.png   # an existing PR
   ```
 

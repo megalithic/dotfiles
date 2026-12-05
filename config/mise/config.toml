@@ -142,6 +142,8 @@ up = "cd $HOME/.dotfiles && mise run up"
   "/espanso",
   # bun tests, not app config
   "/hammerspoon2/tests",
+  # the NAS relay's bun tests
+  "/nas/handoff/tests",
 ] }
 
 "~" = { source = "~/.dotfiles/home", mode = "symlink-each", manifest = "git", exclude = [
@@ -191,6 +193,7 @@ pidewaved = "github:megalithic/swifties"
 avwatchd = "github:megalithic/swifties"
 shade = "github:megalithic/swifties"
 sup = "github:megalithic/swifties"
+# handoffd = "github:megalithic/swifties"
 tmux = "http:tmux"
 
 [tools]
@@ -311,19 +314,19 @@ zig = "0.16.0"
 zoxide = "latest"
 
 [tools.aeroplay]
-version = "0.18.0"
+version = "0.19.0"
 os = ["macos"]
 asset_pattern = "aeroplay-{{ version }}-macos26-arm64.zip"
 bin_path = "AeroPlay.app/Contents/MacOS"
 
 [tools.miccheckd]
-version = "0.18.0"
+version = "0.19.0"
 os = ["macos"]
 asset_pattern = "miccheckd-{{ version }}-macos26-arm64.zip"
 bin_path = "MicCheck.app/Contents/MacOS"
 
 [tools.notiwatchd]
-version = "0.18.0"
+version = "0.19.0"
 os = ["macos"]
 asset_pattern = "notiwatchd-{{ version }}-macos26-arm64.zip"
 postinstall = '''
@@ -334,7 +337,7 @@ mv -f "$HOME/.local/bin/.notiwatchd.tmp" "$HOME/.local/bin/notiwatchd"
 '''
 
 [tools.pidewaved]
-version = "0.18.0"
+version = "0.19.0"
 os = ["macos"]
 asset_pattern = "pidewaved-{{ version }}-macos26-arm64.zip"
 postinstall = '''
@@ -345,7 +348,7 @@ mv -f "$HOME/.local/bin/.pidewaved.tmp" "$HOME/.local/bin/pidewaved"
 '''
 
 [tools.avwatchd]
-version = "0.18.0"
+version = "0.19.0"
 os = ["macos"]
 asset_pattern = "avwatchd-{{ version }}-macos26-arm64.zip"
 postinstall = '''
@@ -364,7 +367,7 @@ rm -rf "$web.old"
 # Shade: notes panel (io.swifties.shade). Its CLI resolves through the mise shim;
 # never install a copy into ~/.local/bin, which held the retired old shade.
 [tools.shade]
-version = "0.18.0"
+version = "0.19.0"
 os = ["macos"]
 asset_pattern = "shade-{{ version }}-macos26-arm64.zip"
 bin_path = "Shade.app/Contents/MacOS"
@@ -374,10 +377,25 @@ postinstall = 'mkdir -p "$HOME/.local/state/shade" && chmod 700 "$HOME/.local/st
 
 # Sup: key-hint panel daemon (io.swifties.sup); HS2's hyper layer drives it.
 [tools.sup]
-version = "0.18.0"
+version = "0.19.0"
 os = ["macos"]
 asset_pattern = "sup-{{ version }}-macos26-arm64.zip"
 bin_path = "Sup.app/Contents/MacOS"
+
+# handoffd: Handoff's Mac daemon (config/nas/handoff/README.md). Prepared, not
+# active: uncomment this, its [tool_alias] line and its LaunchAgent once a
+# swifties release ships handoffd (the swifties-cutover skill's prepare then
+# bumps it with the others).
+# [tools.handoffd]
+# version = "<release>"
+# os = ["macos"]
+# asset_pattern = "handoffd-{{ version }}-macos26-arm64.zip"
+# postinstall = '''
+# set -eu
+# mkdir -p "$HOME/.local/bin"
+# cp "$MISE_TOOL_INSTALL_PATH/handoffd" "$HOME/.local/bin/.handoffd.tmp"
+# mv -f "$HOME/.local/bin/.handoffd.tmp" "$HOME/.local/bin/handoffd"
+# '''
 
 [tools.tmux]
 version = "3.8"
@@ -792,7 +810,7 @@ stderr_path = "~/.cache/pidewaved-stderr.log"
 
 # miccheck: compiled menubar push-to-talk/push-to-mute app.
 [bootstrap.macos.launchd.agents."io.swifties.miccheck"]
-program = "~/.local/share/mise/installs/miccheckd/0.18.0/MicCheck.app/Contents/MacOS/miccheckd"
+program = "~/.local/share/mise/installs/miccheckd/0.19.0/MicCheck.app/Contents/MacOS/miccheckd"
 run_at_load = true
 keep_alive = true
 stdout_path = "~/.cache/miccheck-stdout.log"
@@ -800,7 +818,7 @@ stderr_path = "~/.cache/miccheck-stderr.log"
 
 # AeroPlay: route one app's audio only to a selected AirPlay or CoreAudio output.
 [bootstrap.macos.launchd.agents."io.swifties.aeroplay"]
-program = "~/.local/share/mise/installs/aeroplay/0.18.0/AeroPlay.app/Contents/MacOS/aeroplayd"
+program = "~/.local/share/mise/installs/aeroplay/0.19.0/AeroPlay.app/Contents/MacOS/aeroplayd"
 run_at_load = true
 keep_alive = false
 stdout_path = "~/.cache/aeroplayd-stdout.log"
@@ -810,7 +828,7 @@ stderr_path = "~/.cache/aeroplayd-stderr.log"
 # (so only a failure restarts it) and 78 on a bad ~/.config/shade/config.json
 # (the throttle keeps that from spinning). Logs `shade: vimrc <path>` at start.
 [bootstrap.macos.launchd.agents."io.swifties.shade"]
-program = "~/.local/share/mise/installs/shade/0.18.0/Shade.app/Contents/MacOS/shade"
+program = "~/.local/share/mise/installs/shade/0.19.0/Shade.app/Contents/MacOS/shade"
 run_at_load = true
 keep_alive_on_failure = true
 throttle_interval = 10
@@ -819,13 +837,27 @@ stderr_path = "~/.local/state/shade/shade.log"
 
 # Sup daemon: socket ~/.local/state/sup/sock; a second daemon exits 1.
 [bootstrap.macos.launchd.agents."io.swifties.sup"]
-program = "~/.local/share/mise/installs/sup/0.18.0/Sup.app/Contents/MacOS/sup"
+program = "~/.local/share/mise/installs/sup/0.19.0/Sup.app/Contents/MacOS/sup"
 args = ["daemon"]
 run_at_load = true
 keep_alive = true
 throttle_interval = 10
 stdout_path = "~/.cache/sup-stdout.log"
 stderr_path = "~/.cache/sup-stderr.log"
+
+# handoffd: Handoff (config/nas/handoff). Sends this Mac's copies to the relay
+# and puts what other devices copy on its pasteboard. ~/.config/handoffd/config.json
+# holds the defaults (send and receive on); `handoffd send off` (or its hotkey,
+# cmd+ctrl+shift+v) overrides them in ~/.local/state/handoffd/state.json and
+# survives restarts. Credentials come from `mise run update:fnox`.
+# Prepared, not active: uncomment with [tools.handoffd] above.
+# [bootstrap.macos.launchd.agents."io.swifties.handoff"]
+# program = "~/.local/bin/handoffd"
+# run_at_load = true
+# keep_alive = true
+# throttle_interval = 10
+# stdout_path = "/dev/null"
+# stderr_path = "~/Library/Logs/handoffd.log"
 
 # Hammerspoon 2, beside v1 (config/hammerspoon2). Restarted only after a crash,
 # so quitting it from its menu keeps it quit. lib/seams.js calls the shade and
@@ -998,6 +1030,11 @@ run = [
   '''nvim --headless "+Lazy! sync" +qa''',
   '''nvim --headless "+lua require('nvim-treesitter').update():wait(300000)" +qa''',
 ]
+
+[tasks."setup:handoff"]
+description = "Handoff relay: `-- nas` deploys it on the NAS (needs Seth's go), `-- render` writes this Mac's handoffd credentials"
+run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-handoff"
+raw = true
 
 [tasks."update:fnox"]
 description = "Refresh fnox cache and generated secret artifacts"

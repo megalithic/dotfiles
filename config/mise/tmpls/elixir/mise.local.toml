@@ -41,9 +41,10 @@ PHX_PORT = { default = "{{ exec(command='cd \"' ~ cwd ~ '\" 2>/dev/null; bash \"
 [tools]
 # Precompiled postgres from github.com/theseus-rs/postgresql-binaries
 # (macOS arm64 + Linux + Windows, sha256-verified; majors 13–18 available).
-# extract_all: unpack the whole distribution (bin/ lib/ share/ include/);
-# bin_path: without it, PATH would point at the archive root instead of bin/.
-"ubi:theseus-rs/postgresql-binaries" = { version = "18.4.0", extract_all = "true", bin_path = "bin" }
+# The github backend unpacks the whole archive (bin/ lib/ share/ include/),
+# strips its single top-level directory and puts bin/ on PATH, so no options
+# are needed. It installs to installs/github-theseus-rs-postgresql-binaries/.
+"github:theseus-rs/postgresql-binaries" = "18.4.0"
 expert = "latest"
 jq = "latest" # bootstrap:pi merges tidewave into .pi/mcp.json
 

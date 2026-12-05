@@ -84,6 +84,9 @@ const landed = {
   version: 1,
   is: (event: { kind?: string }) => event?.kind === 'event.workspaces.landed',
 };
+type Conversations = {
+  submitAfter(tx: Tx, to: ConversationId, draft: { type: 'input'; content: string; whenBusy: 'followUp' }): Promise<void>;
+};
 type Workspaces = {
   adopt(tx: Tx, id: ConversationId, path: string): Promise<unknown>;
   get(id: ConversationId, ctx: Context): Promise<{ path: string; branch: string; external?: true } | undefined>;
@@ -316,7 +319,10 @@ async function pickup(input: Pickup, host: Host, exec: Exec, signal: AbortSignal
       else await configure(tx, id, { cwd: worktree });
       (await tx.doc(host.metadata, id)).label = 'pi';
       await messages.started(tx, id, ultimate);
-      await conversation.submit(tx, { type: 'input', content, whenBusy: 'followUp' });
+      // Pi Durable 1.7.0: admit() must precede the commit's first table write; submitAfter() submits right after it.
+      await host
+        .need<Conversations>({ name: 'conversations' })
+        .submitAfter(tx, id, { type: 'input', content, whenBusy: 'followUp' });
     }, BACKGROUND_CONTEXT);
     await lineage.leaveNote(
       ultimate,

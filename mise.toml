@@ -14,7 +14,7 @@ node = "26"
 python = "3.14.8"
 
 [vars]
-ts_files = "'home/.pi/**/*.{ts,mjs,js}' 'config/mise/tmpls/elixir/tests/**/*.ts' 'config/hammerspoon2/**/*.js'"
+ts_files = "'home/.pi/**/*.{ts,mjs,js}' 'config/mise/tmpls/elixir/tests/**/*.ts' 'config/hammerspoon2/**/*.js' 'config/nas/handoff/**/*.ts'"
 
 [tasks."deps:ts"]
 description = "Install pinned TS tooling and Pi types from bun.lock"
@@ -24,7 +24,12 @@ run = "bun install --frozen-lockfile"
 [tasks."lint:ts"]
 description = "Oxlint + vendored anti-slop over dotfiles-managed TS/JS (pi extensions, skill scripts)"
 depends = ["deps:ts"]
-run = "node_modules/.bin/oxlint -c tools/oxlint/oxlint.config.ts home/.pi config/hammerspoon2"
+run = "node_modules/.bin/oxlint -c tools/oxlint/oxlint.config.ts home/.pi config/hammerspoon2 config/nas/handoff"
+
+[tasks."parse:ts"]
+description = "Parse every Ultimate extension (no lint rules): a file that doesn't parse never loads in a hub"
+depends = ["deps:ts"]
+run = "node_modules/.bin/oxlint -A all home/.ultimate/extensions .ultimate/extensions"
 
 [tasks."fmt:ts"]
 description = "Format dotfiles-managed TS/JS with oxfmt"
@@ -37,10 +42,10 @@ depends = ["deps:ts"]
 run = "node_modules/.bin/oxfmt --check {{vars.ts_files}}"
 
 [tasks."test:ts"]
-description = "Run the Bun test suites for Pi extensions, Ultimate extensions, the Elixir template and Hammerspoon 2"
+description = "Run the Bun test suites for Pi extensions, Ultimate extensions, the Elixir template, Hammerspoon 2 and the handoff relay"
 depends = ["deps:ts"]
 # The ./ prefix makes Bun treat these as paths; bare paths under .pi are filtered out.
-run = "bun test ./home/.pi/tests ./.ultimate/tests ./config/mise/tmpls/elixir/tests ./config/hammerspoon2/tests"
+run = "bun test ./home/.pi/tests ./.ultimate/tests ./config/mise/tmpls/elixir/tests ./config/hammerspoon2/tests ./config/nas/handoff/tests"
 
 [tasks."update:pi:candidate"]
 description = "Prepare an exact Pi runtime + types change in a clean linked worktree"
@@ -53,6 +58,8 @@ run = '''
 set -eu
 for test in mise/tests/*.test.sh; do bash "$test"; done
 for test in mise/tests/*.test.py; do python "$test"; done
+python3 -B bin/tests/tidewave-open.test.py
+(cd config/hammerspoon && lua tests/url-tidewave.test.lua)
 '''
 
 # Keep check:ts scoped to TS; check is the unsurprising all-checks entrypoint.
@@ -62,4 +69,4 @@ depends = ["check:ts", "test:mise"]
 
 [tasks."check:ts"]
 description = "Lint, format check, and test dotfiles-managed TS"
-depends = ["lint:ts", "fmt:ts:check", "test:ts"]
+depends = ["parse:ts", "lint:ts", "fmt:ts:check", "test:ts"]

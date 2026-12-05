@@ -9,7 +9,11 @@
   "isolates": {
     "worktree": {
       "path": "/Users/seth/code/work/strive/provider_portal/.worktrees/{name}",
-      "setup": ["sh -e /Users/seth/code/work/strive/provider_portal/.ultimate/worktree-setup.sh"]
+      "setup": [
+        "sh -e /Users/seth/code/work/strive/provider_portal/.ultimate/worktree-setup.sh",
+        "mise exec -- mix deps.get",
+        "mise exec -- mix compile"
+      ]
     }
   },
   "lander": { "mode": "pr" }

@@ -14,6 +14,27 @@ export type Item = {
 export type State = { next: number; items: Item[] };
 
 export const DOCUMENT = 'inbox-items.items';
+/** Pi Durable's ROOT_CONVERSATION_ID; lib.ts stays free of runtime imports so tests can load it. */
+const ROOT = 1;
+/** The entry that tells the conversation that added an item that the user marked it done. */
+export const DONE_ENTRY = 'inbox-items.done';
+
+/**
+ * Whether completing `item` tells the conversation that added it: only a person's first completion (`source` is the
+ * core's `by.source`; agents' tool calls and agent-driven pages are `agent`) of an item an agent added (not the root's
+ * HTTP adds).
+ */
+export function tellsAdder(item: Item, source: string | undefined): boolean {
+  return source === 'person' && item.done === undefined && item.conversation !== ROOT;
+}
+
+/** What the adder (or, once it was concluded, @ultimate) reads when the user marks `item` done in the UI. */
+export function doneText(item: Item, concluded: boolean): string {
+  const what = `Inbox item ${item.id} "${item.title}"`;
+  return concluded
+    ? `Note from inbox-items: Seth marked ${what} done. #${item.conversation} added it and is concluded, so nobody else was told; if it said it would verify something afterwards, that is still open.`
+    : `Seth marked ${what} done in the Inbox (you added it). If you said you would verify or continue afterwards, do that now; otherwise no answer is needed.`;
+}
 export const initial = (): State => ({ next: 1, items: [] });
 
 export function record(value: unknown): Record<string, unknown> {

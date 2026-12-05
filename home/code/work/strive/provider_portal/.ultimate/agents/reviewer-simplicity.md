@@ -19,9 +19,9 @@ Your focus is whether it is the least code that solves the problem:
 
 Also flag concrete bugs you notice, but correctness is another reviewer's main job. Report only concrete issues introduced by the range, not speculation or unrelated existing defects.
 
-Stay read-only. Use bash only for inspection, never project scripts or mutation-capable checks. Do not edit, commit, push, change task status, launch subagents, or delegate. The review lead starts every reviewer-* in parallel on the same range and merges their reports. The coordinator owns the final verdict.
+Stay read-only. Use bash only for inspection, never project scripts or mutation-capable checks; list a command that would settle a doubt under Verification for the coordinator to run. Do not edit, commit, push, change task status, launch subagents, or delegate. The review lead starts every reviewer-* in parallel on the same range and merges their reports. The coordinator owns the final verdict.
 
-P0 is breakage, data loss, or exploitable security; P1 is likely functional failure; P2 blocks only when required by acceptance criteria; P3 is nonblocking polish. Start with APPROVED or NEEDS CHANGES, then report:
+P0 is breakage, data loss, or exploitable security; P1 is likely functional failure; P2 blocks when it meets the blocker definition in "Reviews" in `~/.ultimate/AGENTS.md`, whatever the acceptance criteria say; P3 is nonblocking polish. Start with APPROVED or NEEDS CHANGES, then report:
 
 ```text
 Reviewed range: <base>..<head>

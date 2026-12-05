@@ -1,6 +1,6 @@
 import type { ConversationId } from '@earendil-works/pi-durable'
 import type { JSX } from '@solidjs/web'
-import { BookOpenIcon, CheckIcon, CopyIcon, ExternalLinkIcon, FolderOpenIcon } from '@lucide/solid'
+import { BookOpenIcon, CheckIcon, CircleCheckIcon, CopyIcon, ExternalLinkIcon, FolderOpenIcon } from '@lucide/solid'
 import { createMemo, createSignal, Show } from 'solid-js'
 import { Markdown } from '@/components/markdown/markdown.solid.tsx'
 import { Button } from '@/components/ui/button.solid.tsx'
@@ -16,8 +16,9 @@ import {
   switchConversation,
   useDocOf,
   useExtensions,
+  type SolidEntryProps,
 } from '@/sdk/solid'
-import { DOCUMENT } from './lib.ts'
+import { DOCUMENT, DONE_ENTRY } from './lib.ts'
 import type { Item, State } from './lib.ts'
 
 type InboxItem = {
@@ -193,7 +194,28 @@ function Pane(props: { item: Item }) {
   )
 }
 
+/** The adder's transcript line for an item the user marked done; the agent reads the full sentence. */
+function DoneRow(props: SolidEntryProps) {
+  const data = () => props.entry.data as { id?: number; title?: string } | undefined
+  return (
+    <Show when={typeof data()?.id === 'number'} fallback={props.core}>
+      <div
+        class="flex items-center gap-3 font-mono text-[11px] text-muted-foreground/70 before:h-px before:flex-1 before:bg-border/70 after:h-px after:flex-1 after:bg-border/70"
+        data-inbox-done={data()!.id}
+      >
+        <span class="flex max-w-[70%] min-w-0 items-center gap-1.5">
+          <CircleCheckIcon class="size-3 shrink-0" />
+          <span class="truncate">
+            Inbox #{data()!.id} done: {data()!.title}
+          </span>
+        </span>
+      </div>
+    </Show>
+  )
+}
+
 export default defineWebExtension({
+  entries: { [DONE_ENTRY]: DoneRow },
   provides: [
     provide(ReaderDocuments, () => {
       const state = useDocOf(() => ROOT, ItemsDoc)

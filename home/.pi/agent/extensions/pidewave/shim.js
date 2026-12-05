@@ -7,12 +7,15 @@
   if (window.__pidewaveShim) return;
   window.__pidewaveShim = true;
 
-  // Pi sets this on the top window before it detaches; then nothing is forwarded or swallowed.
+  // Each link adds its id to __pidewaveLinks in every document and removes it before it detaches (on the top window
+  // too); with none left nothing is forwarded or swallowed. Unset counts as linked: the binding decides who hears it.
+  const none = (w) => Boolean(w.__pidewaveLinks) && w.__pidewaveLinks.size === 0;
+
   const off = () => {
     try {
-      return window.__pidewaveOff === true || window.top.__pidewaveOff === true;
+      return none(window) || none(window.top);
     } catch {
-      return window.__pidewaveOff === true;
+      return none(window);
     }
   };
 
@@ -109,14 +112,58 @@
 
   if (window !== window.top) return;
 
+  // The Tidewave toolbar: a fixed bar near the bottom of #tidewave-toolbar's shadow root, in this page or, on the
+  // Connect page, in its same-origin app frame. Its box in this window's coordinates, or undefined.
+  const toolbar = () => {
+    const frames = [{ doc: document, x: 0, y: 0 }];
+
+    for (const frame of document.querySelectorAll('iframe')) {
+      try {
+        const box = frame.getBoundingClientRect();
+
+        if (frame.contentDocument) frames.push({ doc: frame.contentDocument, x: box.left, y: box.top });
+      } catch {}
+    }
+
+    for (const { doc, x, y } of frames) {
+      const root = doc.getElementById('tidewave-toolbar')?.shadowRoot;
+      const view = doc.defaultView;
+
+      if (!root || !view) continue;
+      let best;
+
+      for (const el of root.querySelectorAll('*')) {
+        if (view.getComputedStyle(el).position !== 'fixed') continue;
+        const box = el.getBoundingClientRect();
+
+        if (box.width && box.height && (!best || box.bottom > best.bottom)) best = box;
+      }
+
+      if (best) return { left: best.left + x, right: best.right + x, bottom: best.bottom + y };
+    }
+  };
+
   window.__pidewaveToast = (text, ok) => {
     const note = document.createElement('div');
     note.textContent = text;
-    note.setAttribute('role', 'status');
+    note.setAttribute('role', ok ? 'status' : 'alert');
+    const bar = toolbar();
+
+    // Beside the toolbar, bottom-aligned with it, so it shows where the prompt was copied; newer toasts stack above.
+    const base = bar ? Math.max(0, Math.round(window.innerHeight - bar.bottom)) : 16;
+
+    const above = [...document.querySelectorAll('[data-pidewave-toast]')].reduce(
+      (sum, other) => sum + other.getBoundingClientRect().height + 8,
+      0,
+    );
+
+    note.setAttribute('data-pidewave-toast', '');
+    const place = [`left:${bar ? Math.round(bar.right + 8) : 16}px`, `bottom:${Math.round(base + above)}px`];
+
     note.style.cssText = [
       'position:fixed',
-      'right:16px',
-      'bottom:16px',
+      ...place,
+      'max-width:min(480px, calc(100vw - 32px))',
       'z-index:2147483647',
       'padding:8px 12px',
       'border-radius:8px',
@@ -126,6 +173,7 @@
       'box-shadow:0 2px 8px rgba(0,0,0,.3)',
     ].join(';');
     document.documentElement.append(note);
-    setTimeout(() => note.remove(), 2500);
+    // A failure stays long enough to read.
+    setTimeout(() => note.remove(), ok ? 2500 : 8000);
   };
 })();

@@ -108,4 +108,4 @@ If you cannot complete the ticket:
 - **Weak acceptance criteria?** Fall back to: description satisfied + existing tests pass.
 - **One ticket per session.** Don't carry context from unrelated work.
 - **Work in the current checkout.** The pipeline handles worktree setup (task-pipeline skill). When invoked manually or via work-tickets.sh, just work in the current directory.
-- **Commit message format.** Always use conventional commits, single line, GPG-signed, no AI attribution.
+- **Commit message format.** Always use conventional commits, single line, signed when signing works (else the fallback in "Commit signing", `~/.ultimate/AGENTS.md`), no AI attribution.

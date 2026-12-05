@@ -48,7 +48,7 @@ for (const bash of shells) {
       expect(guidance).toEndWith('<!-- mise-tmpl-gen:elixir:end -->\n');
       expect(guidance).toContain('pidewave.url');
       expect(guidance).toContain('mcp__tidewave__project_eval');
-      expect(guidance).toContain('open http://localhost:$PHX_PORT/tidewave/connect');
+      expect(guidance).toContain('~/bin/tidewave-open $PHX_PORT');
       expect(guidance).toContain('Tidewave.BrowserSessions.list_clients() != []');
       expect(guidance).not.toContain('wait a few seconds');
       expect(guidance).toContain(

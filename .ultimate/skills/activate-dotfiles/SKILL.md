@@ -20,6 +20,12 @@ usually reload live, but not always: an instance gets restarted only when it sho
 - **revision:** `main`, the landed sha, a `warn` listing dirty files. A dirty file an app wrote through its link
   (`home/.claude/settings.json`, `home/.pi/agent/settings.json`) is fine; anything else unlanded: stop and ask.
 - **pushed:** whether `origin/main` contains `HEAD` (it fetches first).
+- **review:** when not pushed, whether every commit in `origin/main..HEAD` has a recorded `reviewer-security`
+  APPROVED (`mise/scripts/security-review missing origin/main HEAD`). The hk pre-push hook refuses to push `main`
+  otherwise. For each listed commit, start `reviewer-security` on `origin/main..main` (full SHAs); on APPROVED, run
+  `mise/scripts/security-review record <base> <head> <#review>` in `~/.dotfiles`, then push. NEEDS CHANGES: no push,
+  a fix branch. The record keys commits by content, so the signing rebase ("Commit signing" in
+  `~/.ultimate/AGENTS.md`) keeps them recorded. Never bypass it with `HK=0`.
 - **changed:** the deployed files since `base`, then one `ult` line per changed `~/.ultimate` file with its commit
   time. A change to `mise/templates/ultimate/settings.json` counts as `~/.ultimate/settings.json`.
 - **links:** `mise run update:dotfiles` (never `--force`), then `mise dotfiles diff` must say "all files are
@@ -81,17 +87,17 @@ active. Do not kill the old listener yourself; ask Seth.
 
 - `ultimate.agents().errors` is empty, and `projectSetup` is `trusted`.
 - No `ultimate.extensions()` entry has a load or server error.
-- `ultimate.action('mcp', 'status')`: every server `connected`, except a known missing secret already in the Inbox.
+- `ultimate.action('mcp', 'status')`: every server `connected`, except a known missing secret already on an open card.
 
 Any failure: find the cause before reporting. Code newer than the running host means restart and re-check; a missing
-secret or login goes to the user's Inbox; anything else is a bug for a branch. Never report a landing active over a
+secret or login is an `ask` card for Seth ("Seth's attention goes through Inbox cards" in `~/.ultimate/AGENTS.md`); anything else is a bug for a branch. Never report a landing active over a
 load error.
 
 ## 5. Visible checks
 
 A check Seth would see (a test toast, a panel opening, a sound) runs only while he is idle:
-`ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print int($NF/1e9); exit}'` at 300 seconds or more. Otherwise put it in
-his Inbox as a step with what he should see.
+`ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print int($NF/1e9); exit}'` at 300 seconds or more. Otherwise ask it on a
+card: the step, what he should see, and options for seen / not seen.
 
 ## 6. Other machines
 
@@ -107,8 +113,8 @@ ssh <host> bash -s -- --pull < ~/.dotfiles/.ultimate/skills/activate-dotfiles/ac
 An unreachable host is a result to report, not a reason to retry.
 
 Anything that signs code (`mise/scripts/setup-ultimate-app`, `bin/signcode`, `setup:voxl`) must run at that Mac, never
-over ssh: the keychain fails there with `errSecInternalComponent`. When a landing needs one, put the command in
-Seth's Inbox with the machine name, and report that Mac not active until it ran.
+over ssh: the keychain fails there with `errSecInternalComponent`. When a landing needs one, ask Seth on a card with
+the command and the machine name, and report that Mac not active until it ran.
 
 ## 7. Report
 
@@ -117,4 +123,4 @@ Three states, never merged into one "done":
 - **Landed:** the sha on `main`.
 - **Pushed:** `origin/main` at or past it, or how many commits ahead `main` is.
 - **Active:** per machine and per instance: links applied, each changed file loaded (`loadedAt`, feature seen),
-  restarted or not and why, visible checks done or in the Inbox. Then who acts next, on which machine.
+  restarted or not and why, visible checks done or on an open card. Then who acts next, on which machine.

@@ -12,10 +12,44 @@
 - Every agent, including other projects' @ultimates, changes `~/.dotfiles` and anything linked from it only through a branch of the `.dotfiles` hub, or by asking the hub's @ultimate to start one.
 - Never edit the main checkout (`~/.dotfiles`) or a deployed link target (`~/.config/…`, `~/.ultimate/…`, `~/.pi/…`, `~/bin`) in place. The exception: settings files Seth's own apps write through their links.
 
+## Commit signing
+
+This is the one place for this rule; other instructions point here.
+
+- Sign when signing works. When it doesn't (1Password locked or signing fails), don't wait and don't ask: use the fallback. It covers signing only: hooks still run (`--no-verify` stays forbidden), and pushing still needs whatever go-ahead it needed before.
+- Test first, inside the repo (5 s cap, so a locked 1Password never blocks): `timeout 5 git commit-tree -S 4b825dc642cb6eb9a060e54bf8d69288fbee4904 -m t </dev/null >/dev/null 2>&1`. Exit 0 means signing works.
+- Fallback commit: `git -c commit.gpgsign=false commit …`. Never change git config.
+- Fallback push over HTTPS with gh's token instead of the 1Password SSH agent: `git push "https://$(gh api user -q .login)@github.com/<owner>/<repo>.git" <branch>`. The username in the URL is what stops the global `pushInsteadOf` from turning it back into SSH. `gh pr create`, `gh pr edit` and `gh api` need no SSH.
+- Afterwards, once the test passes: sign the commits not pushed yet in one pass, `git rebase --force-rebase --gpg-sign <upstream>`, and show `git diff <old-tip> <new-tip>` is empty. Leave pushed unsigned commits alone unless Seth asks; the report names the commits that went out unsigned (GitHub shows them without "Verified").
+- Never print the token (`gh auth token`, `gh auth status -t`) or the environment.
+
 ## Certainty
 
 - Before naming a cause, check the user's own config and history (key mappings, captures, recent changes) and the logs, and reproduce it. Until then, call the cause unverified.
 - Every completion says who acts next and on which machine: "Seth, on workbookpro: approve card 12", never just "waits on @ultimate".
+
+## Seth's attention goes through Inbox cards
+
+This is the one place for this rule; other instructions point here. Seth works from the Inbox: if it is not there, he loses it.
+
+- Anything that needs Seth (a decision, an approval, something ready for him to look at or test, a step only he can take, something to think about, the answer to a question or research he asked for) is an `ask` card, which shows in his Inbox with its answer card. A sentence in a report or final answer is not enough. An answer card leads with the finding, then its evidence and links, and offers what he might do with it (got it / dig further / act on it); it covers what he asked an agent to look into, not a quick reply in a back-and-forth about work under way.
+- A request to make something testable (a preview, a Tidewave session, a dev server, a PR to try) ends with a card: what to open, the links, and options to confirm it (works / doesn't work; "Something else…" and the note come with every card).
+- The card stands alone. Open with a bold one-line lead (the Inbox uses it as the title), then what it is, why it waits on Seth, and what each option does. Carry the links: `#<conversation>`, `message <id>` (or `card <id>`) for related cards, `message <id>@<project>` for another project's, and full URLs for the PR, preview, session and artifacts (a localhost link gets an Open preview button). Write URLs out in full; `$ULTIMATE_PUBLIC_URL` and other variables don't render.
+- One card per thing. Your open cards are listed before your next input: before asking, check that none covers it. When a card is overtaken, have it closed with the reason: @ultimate uses the messages `settle` action with `dismiss: true`; anyone else asks @ultimate to.
+- No attention needed, no card: a landing with nothing left for Seth, progress, a review verdict you act on, a verified fix. An answer he asked for is never one of these. Card: "here's what I found on your question", "landed; activating needs you to run X on megabookpro", "preview is up, does it look right?", "PR is ready to merge", "needs your login in the admin console".
+- A step Seth must take himself is a `confirm` card too (done / couldn't), not an `inbox` action: an `inbox` item has only a Done button that tells no agent, so nobody can verify or continue after it. `inbox add` stays for artifacts and links with nothing to answer or wait on.
+- `ask` ends your run, not your work: subagents, automations and background servers keep going and wake you, and so does the answer. Ask as soon as the thing is ready, as the last call of its tool round, after starting what keeps going.
+- Only top-level conversations can ask (@ultimate, branches, coordinators). Subagents (workers, designers, reviewers, scouts) can't: they put it in their final answer under **Needs Seth:**, with the links, and their parent asks the card. A side chat hands it to its source with `side_chat_handoff`.
+
+## Reviews
+
+This is the one place for these rules; agent definitions point here. Where a definition says otherwise, this wins.
+
+- **The brief:** a first review gets the task as the user gave it, the user's decisions and the immutable range, never the coordinator's checklist or focus questions. The reviewer decides what "safe to merge" means. The acceptance criteria follow in the same brief, labelled "claims to test, not confirm".
+- **Blockers:** a finding blocks, whatever its P-level and whatever the acceptance criteria say, when it breaks production or loses or corrupts data, makes a check, test, CI step or guard unable to fail when it should, makes the production build or release differ from what was verified, or leaves the task undone. Criteria can add blockers but never waive one; "P2 blocks only when the criteria require it" no longer applies.
+- **Running checks:** reviewers stay read-only. When running something would settle a doubt (a prod compile, a test, a check), the reviewer lists the exact command under Verification. The coordinator runs every listed command before the PR opens or the landing is submitted, and hands the reviewer the output on re-review.
+- **Downgrades:** before a blocker is downgraded, dropped or rejected, by a review lead merging its team or by a coordinator verifying findings, run the `review-downgrade-check` skill on it. Only its `may-downgrade` allows a downgrade; `keep-blocker`, or the local model not answering, keeps it blocking. It never downgrades anything by itself.
+- **Shipping with verification blocked:** a PR or landing that would go out with anything unverified (a verdict's Verification blocked or a listed command that couldn't run) or with a blocker kept against `keep-blocker` waits for Seth on an `ask` card ("Seth's attention goes through Inbox cards"): what is unverified, why, the command that would settle it, the range and the verdict's link. No agent, @ultimate included, grants that exception.
 
 ## Time-sensitive handoffs
 

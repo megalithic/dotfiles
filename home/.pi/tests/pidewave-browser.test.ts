@@ -146,7 +146,8 @@ describe('browser link', () => {
     const browser = fakeBrowser();
     const { link } = linked(browser.endpoint);
     link.start();
-    await until(() => browser.commands('Runtime.evaluate').length === 3, 'scripts switched on');
+    await until(() => browser.commands('Page.addScriptToEvaluateOnNewDocument').length === 3, 'scripts installed');
+    await until(() => link.tabs().length === 3, 'tabs');
 
     expect(link.state()).toBe('up');
     expect(browser.commands('Target.attachToTarget').map((message) => message.params.targetId)).toEqual([
@@ -170,12 +171,13 @@ describe('browser link', () => {
         'Runtime.addBinding',
         'Page.enable',
         'Page.addScriptToEvaluateOnNewDocument',
-        'Runtime.evaluate',
       ]);
     }
 
+    // The link adds itself in this document and every later one (a reload, a navigation), before the shim runs.
     const script = browser.commands('Page.addScriptToEvaluateOnNewDocument')[0]!.params;
     expect(script.runImmediately).toBe(true);
+    expect(String(script.source)).toStartWith('(window.__pidewaveLinks = window.__pidewaveLinks || new Set()).add(');
     expect(String(script.source)).toContain('window.__pidewaveShim');
   });
 
@@ -280,7 +282,9 @@ describe('browser link', () => {
     expect(
       browser
         .commands('Runtime.evaluate')
-        .filter((message) => message.params.expression === 'window.__pidewaveOff = true'),
+        .filter((message) =>
+          String(message.params.expression).startsWith('window.__pidewaveLinks && window.__pidewaveLinks.delete('),
+        ),
     ).toHaveLength(3);
 
     const offline = linked('http://127.0.0.1:9');

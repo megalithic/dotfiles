@@ -7,6 +7,10 @@
 - GNU sed comes first on PATH via mise (`config/mise/config.toml` `_.path`), so BSD `sed -i ''` fails. Change files with your edit tools; in scripts, use GNU sed syntax.
 - `rg` reads `~/.config/ripgrep/rc` (`RIPGREP_CONFIG_PATH`), which adds line:col prefixes, `--hidden` and `--follow`. Use `rg --no-config` when a script or pipeline parses its output.
 
+## Things that need Seth
+
+- Pi cannot put an answer card in Ultimate's Inbox: `rtm inbox` only shows what the hubs hold, the pi-bridge carries instructions to @ultimate, and the only Inbox entry pi makes is `/review-pr`'s Done-only draft artifact. Ask Seth in your own session, in one message that stands alone: a bold lead, what it is, why it waits on him, the links in full (PR, preview, files) and the choices.
+
 ## Time-sensitive handoffs
 
 - When you hand Seth something with a deadline (an expiring approval link, a login code, a time-limited decision), also run `~/bin/notify -u critical -s ultimate -g <topic> -t <title> -m <where to find it>`; it shows a critical toast that stays until dismissed.
@@ -42,6 +46,7 @@
 ## Git
 
 - For non-interactive rebases, always run `GIT_EDITOR=true git rebase --continue`
+- Commit signing: before committing or pushing, read and follow "Commit signing" in `~/.ultimate/AGENTS.md`. Sign when it works; when 1Password is locked, use its fallback instead of waiting or asking
 - Worktrees go through `rwt` (one Rex session each), never `wt`, `ftm` or tmux; conventions in `git-worktrees` skill
 - Worktrees in `~/code/work/strive/` repos are named `sm-<short name of the work>`, chosen from the task (`sm-expand-onboarding-reporting`), never generic (`sm-fix`, `sm-wip`)
 - After creating or pushing to a PR, watch its CI with `gh` until every check is green (approvals don't count). Load the `github` skill for the procedure

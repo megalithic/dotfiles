@@ -16,6 +16,9 @@ Global jj config for both hosts. Applied through the `config/mise/config.toml`
 - Runtime deps: delta (`[tools]`), nvim (diff-editor `DiffEditor`), gh
   (`pr`/`push --pr` aliases), bash + rg (script aliases). `JJ_EDITOR` comes
   from the global mise config `[env]`.
+- `pr` and `push --pr/--prd` never pass `gh pr create --fill`: a PR title is
+  written by hand. Pass `--title "…"` (`-t`), or in a terminal gh prompts
+  for it; without a terminal and no title they fail before pushing.
 - `revset-aliases` are required by the `here`/`tug`/script aliases
   (`closest_bookmark()`).
 - Known quirk preserved as-is: `revset-aliases."stack(x)"` references `n`.
