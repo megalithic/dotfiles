@@ -33,6 +33,15 @@ const page = (id: string, url: string, type = 'page'): Tab => ({ id, url, type }
 
 const repo = resolve(import.meta.dir, '../../..');
 
+const conversationEnv = (id: string) => ({
+  ULTIMATE_HOME: '/hub',
+  GIT_CONFIG_COUNT: '8',
+  GIT_CONFIG_KEY_0: 'unrelated.key',
+  GIT_CONFIG_VALUE_0: '--trailer "Ultimate-Conversation: 999"',
+  GIT_CONFIG_KEY_7: 'hook.ultimate-prepare-commit-msg.command',
+  GIT_CONFIG_VALUE_7: `guard; git interpret-trailers --in-place --trailer "Ultimate-Conversation: ${id}" "$1" #`,
+});
+
 async function fixture(tabs: Tab[] = []) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'tw-test-')));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
@@ -74,12 +83,17 @@ async function fixture(tabs: Tab[] = []) {
     mcp.stop(true);
   });
 
+  let cdpResponse = (_request: Request, _url: URL): Response | undefined => undefined;
+
   const cdp = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     fetch(request) {
       const url = new URL(request.url);
       requests.push(`${request.method} ${url.pathname}${url.search}`);
+      const override = cdpResponse(request, url);
+
+      if (override) return override;
 
       if (url.pathname === '/json/list') return Response.json(tabs);
 
@@ -160,6 +174,9 @@ async function fixture(tabs: Tab[] = []) {
     openLog,
     run,
     cli,
+    respondCdp: (fn: typeof cdpResponse) => {
+      cdpResponse = fn;
+    },
     respond: (fn: typeof result) => {
       result = fn;
     },
@@ -334,6 +351,80 @@ describe('app commands', () => {
     expect(JSON.parse(f.output[0]!).action).toBe('focused');
     expect(f.requests.filter((request) => request.startsWith('PUT'))).toHaveLength(1);
   });
+  test('agent open fails closed when CDP is down, with exit 1 and no launch', async () => {
+    const f = await fixture();
+    delete f.deps.env.PIDEWAVE_CDP_PORT;
+    f.deps.fetch = async () => {
+      throw new Error('offline fake CDP');
+    };
+
+    const message = "Helium's CDP (127.0.0.1:9223) is not reachable; ask Seth to open Helium, then run tw open again";
+    await expect(f.run('open')).rejects.toMatchObject({ exitCode: 1, message });
+    const lines: string[] = [];
+    const original = console.error;
+    console.error = (line: string) => {
+      lines.push(line);
+    };
+
+    try {
+      expect(await main(['open'], f.deps)).toBe(1);
+    } finally {
+      console.error = original;
+    }
+
+    expect(lines).toEqual([message]);
+    expect(f.launches).toEqual([]);
+    expect(f.requests).toEqual([]);
+    await f.run('status', '--json');
+    expect(JSON.parse(f.output[0]!).connectTab).toBe('unknown');
+    expect(f.launches).toEqual([]);
+  });
+  test.each([{}, [{ id: 'a' }], [page('a', 'not a URL')]])(
+    'agent open rejects malformed CDP lists and status stays read-only: %j',
+    async (list) => {
+      const f = await fixture();
+      f.respondCdp((_request, url) => (url.pathname === '/json/list' ? Response.json(list) : undefined));
+      await expect(f.run('open')).rejects.toMatchObject({
+        exitCode: 1,
+        message: expect.stringContaining('malformed tab list'),
+      });
+      await f.run('status', '--json');
+      expect(JSON.parse(f.output[0]!).connectTab).toBe('unknown');
+      expect(f.requests.every((request) => request === 'GET /json/list')).toBeTrue();
+      expect(f.launches).toEqual([]);
+    },
+  );
+  test.each(['http-error', 'malformed'])('agent open never retries or launches after json/new %s', async (failure) => {
+    const f = await fixture();
+    f.respondCdp((_request, url) =>
+      url.pathname === '/json/new'
+        ? failure === 'http-error'
+          ? new Response('failed', { status: 503 })
+          : Response.json({})
+        : undefined,
+    );
+    await expect(f.run('open')).rejects.toThrow();
+    expect(f.requests.filter((request) => request.startsWith('PUT'))).toHaveLength(1);
+    expect(f.requests.some((request) => request.startsWith('GET /json/activate'))).toBeFalse();
+    expect(f.launches).toEqual([]);
+  });
+  test.each([false, true])(
+    'agent open never launches or duplicates after activation failure (existing=%s)',
+    async (existing) => {
+      const f = await fixture();
+
+      if (existing) f.tabs.push(page('a', `http://localhost:${f.mcp.port}/tidewave/connect`));
+      f.respondCdp((_request, url) =>
+        url.pathname.startsWith('/json/activate/') ? new Response('failed', { status: 503 }) : undefined,
+      );
+      await expect(f.run('open')).rejects.toThrow();
+      expect(f.launches).toEqual([]);
+      f.respondCdp(() => undefined);
+      await f.run('open');
+      expect(JSON.parse(f.output[0]!).action).toBe('focused');
+      expect(f.requests.filter((request) => request.startsWith('PUT'))).toHaveLength(existing ? 0 : 1);
+    },
+  );
   test('call and shorthands send arguments including stdin', async () => {
     const f = await fixture();
 
@@ -373,7 +464,7 @@ describe('app commands', () => {
   test('session new waits once, records owner and near; ls and eval use that record', async () => {
     const f = await fixture();
     let next = 0;
-    f.deps.env.ULTIMATE_HOME = '/hub';
+    Object.assign(f.deps.env, conversationEnv('101'));
     f.respond((name) => (name === 'browser_eval' ? text(`Active session: calm-fox#${++next}`) : text('true')));
     expect(await f.run('session', 'new')).toBe(0);
     expect(f.calls).toEqual([
@@ -386,7 +477,7 @@ describe('app commands', () => {
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({
       sid: 'calm-fox#1',
-      owner: `ultimate:/hub:${f.root}`,
+      owner: `ultimate:/hub:101:${f.root}`,
       root: f.root,
       port: f.mcp.port,
     });
@@ -409,6 +500,64 @@ describe('app commands', () => {
     expect(f.output[0]).toContain('other');
     expect(owner(f.root, { PI_SOCKET: '/socket' })).toBe('pi:/socket');
     expect(owner(f.root, {})).toBe(`shell:${f.root}`);
+  });
+  test('Ultimate conversations sharing a hub and worktree never share ownership or mine markings', async () => {
+    const f = await fixture();
+    let next = 0;
+    f.respond((name) => (name === 'browser_eval' ? text(`Active session: calm-fox#${++next}`) : text('true')));
+    Object.assign(f.deps.env, conversationEnv('101'));
+    await f.run('session', 'new');
+    Object.assign(f.deps.env, conversationEnv('202'));
+    f.calls.length = 0;
+    await refuses(f, ['eval', 'calm-fox#1', 'console.log(1)'], "wasn't created by you");
+    await refuses(f, ['session', 'new', '--near', 'calm-fox#1'], "wasn't created by you");
+    await f.run('session', 'ls');
+    expect(f.output[0]).toContain('other');
+    await f.run('status', '--json');
+    expect(JSON.parse(f.output[0]!).sessions[0].mine).toBeFalse();
+    await f.run('session', 'new');
+    await f.run('session', 'ls');
+    expect(f.output[1]).toContain('mine');
+    Object.assign(f.deps.env, conversationEnv('101'));
+    f.calls.length = 0;
+    await refuses(f, ['eval', 'calm-fox#2', 'console.log(1)'], "wasn't created by you");
+    await refuses(f, ['session', 'new', '--near', 'calm-fox#2'], "wasn't created by you");
+    await f.run('session', 'ls');
+    expect(f.output[0]).toContain('mine');
+    expect(f.output[1]).toContain('other');
+    await f.run('status', '--json');
+    expect(JSON.parse(f.output[0]!).sessions.map((session: { mine: boolean }) => session.mine)).toEqual([true, false]);
+    expect(await f.run('eval', 'calm-fox#1', 'console.log(1)')).toBe(0);
+  });
+  test('missing Ultimate conversation id refuses owner-bound commands, never guesses mine', async () => {
+    const f = await fixture();
+    Object.assign(f.deps.env, conversationEnv('101'));
+    delete f.deps.env.GIT_CONFIG_KEY_7;
+    expect(owner(f.root, f.deps.env)).toBeUndefined();
+
+    for (const args of [
+      ['session', 'new'],
+      ['session', 'new', '--near', 'calm-fox#1'],
+      ['eval', 'calm-fox#1', '1'],
+    ])
+      await refuses(f, args, 'Ultimate conversation id is unavailable');
+    await recordSession(f.deps.env.TW_STATE_DIR!, {
+      sid: 'calm-fox#1',
+      owner: `ultimate:/hub:${f.root}`,
+      root: f.root,
+      port: f.mcp.port,
+      createdAt: 'now',
+    });
+    await f.run('session', 'ls');
+    expect(f.output[0]).toContain('other');
+    await f.run('status', '--json');
+    expect(JSON.parse(f.output[0]!).sessions[0].mine).toBeFalse();
+    Object.assign(f.deps.env, conversationEnv('101'));
+    await f.run('session', 'ls');
+    expect(f.output[0]).toContain('other');
+    await f.run('status', '--json');
+    expect(JSON.parse(f.output[0]!).sessions[0].mine).toBeFalse();
+    expect(await f.run('tools')).toBe(0);
   });
   test('session timeout never opens a tab or creates a session', async () => {
     const f = await fixture();
