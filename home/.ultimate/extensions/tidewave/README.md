@@ -18,7 +18,12 @@ So a conversation reaches only the app its own worktree runs, always on loopback
 
 How agents use the browser (one Connect tab per port, `localhost`, sessions, who may call `attach`/`inspect`) is "Tidewave" in `~/.ultimate/AGENTS.md`; `~/bin/tw` enforces it. This section covers only the mechanics.
 
-Each Connect tab (`/tidewave/connect`) is one browser client and holds its sessions. `tw open` (and `bin/tidewave-open`, now `tw open --link`) lists Helium's tabs over CDP (`http://127.0.0.1:9223/json`, URLs and target ids only), activates the tab on `localhost` or `*.localhost` with that port and a Tidewave path, and raises Helium. It opens `http://localhost:<PORT>/tidewave/connect` only when there is none (a Connect link reuses only a Connect tab). It never navigates or reloads a tab. A lock serializes callers, so simultaneous clicks open one tab. It prints `{"action":"focused"|"opened"|"launched","url","targetId","ms"}`, and without CDP it falls back to `open -a Helium` (`launched`).
+Each Connect tab (`/tidewave/connect`) is one browser client and holds its sessions. Both modes list Helium's tabs over CDP (`http://127.0.0.1:9223/json`, URLs and target ids only) and pick the tab on `localhost` or `*.localhost` with that port and a Tidewave path. Neither navigates or reloads a tab, and a lock serializes callers, so simultaneous calls open one tab.
+
+- **Agents' `tw open`** never focuses anything: it reports an existing Connect tab (`exists`), or creates `http://localhost:<PORT>/tidewave/connect` in the background with `Target.createTarget {background: true}` over the browser websocket from `/json/version` (`opened`). It never activates a tab or raises Helium, and fails closed when CDP is down or answers badly.
+- **Seth's links** (`tw open --link`, `bin/tidewave-open`) activate the tab and raise Helium, opening one with `/json/new` when there is none (a Connect link reuses only a Connect tab); without CDP they fall back to `open -a Helium` (`launched`).
+
+It prints `{"action":"exists"|"focused"|"opened"|"launched","url","targetId","ms"}`.
 
 Links go through the same path:
 
@@ -27,7 +32,7 @@ Links go through the same path:
 
 The link path accepts a `127.0.0.1` link and opens it on `localhost`, since `allowed_origins` (`//*.localhost`) rejects `127.0.0.1` on `/ws`. `open` reveals nothing beyond a loopback Tidewave tab, and it never attaches CDP sessions to a page, unlike `attach`.
 
-The `tidewave` tool rewrites Tidewave's "use the `open` command … /tidewave" error to point at `tw open`.
+The `tidewave` tool rewrites Tidewave's "use the `open` command … /tidewave" error to the recovery in "Tidewave": run `tw session new` once more, then ask Seth on a card; never `tw open`.
 
 ### Toolbar routing and Inspect
 
