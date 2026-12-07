@@ -389,32 +389,29 @@ export function checkCode(code: string): void {
   if (/\bbrowser\s*\.\s*eval\s*\(\s*['"`]/.test(code)) refuse('browser.eval takes a function');
 }
 
-function isTab(value: unknown): value is Tab {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    !('id' in value) ||
-    typeof value.id !== 'string' ||
-    !value.id ||
-    !('type' in value) ||
-    typeof value.type !== 'string' ||
-    !('url' in value) ||
-    typeof value.url !== 'string'
-  )
-    return false;
+const hasId = (value: unknown): value is { id: string } =>
+  !!value && typeof value === 'object' && 'id' in value && typeof value.id === 'string' && !!value.id;
 
-  try {
-    new URL(value.url);
+type CdpTarget = { type: string };
 
-    return true;
-  } catch {
-    return false;
-  }
-}
+const isTarget = (value: unknown): value is CdpTarget =>
+  !!value && typeof value === 'object' && 'type' in value && typeof value.type === 'string';
 
-function isTabList(value: unknown): value is Tab[] {
-  return Array.isArray(value) && value.every(isTab);
-}
+const isPage = (target: CdpTarget): target is Tab =>
+  target.type === 'page' &&
+  'id' in target &&
+  typeof target.id === 'string' &&
+  !!target.id &&
+  'url' in target &&
+  typeof target.url === 'string';
+
+/**
+ * Validate only what tw relies on: every target names its type, and every page has an id and a string url.
+ * Workers, iframes and service workers are never picked, so their urls (often "") must not fail the list;
+ * pick() parses page urls itself and skips any it can't.
+ */
+const isTargetList = (value: unknown): value is CdpTarget[] =>
+  Array.isArray(value) && value.every((target) => isTarget(target) && (target.type !== 'page' || isPage(target)));
 
 async function cdp(path: string, deps: Dependencies, method = 'GET') {
   const port = deps.env.PIDEWAVE_CDP_PORT || '9223';
@@ -458,15 +455,18 @@ export async function focusOrOpen(destination: Target, deps: Dependencies, mode:
       return { action: 'launched', url, ms: Date.now() - start };
     }
 
-    if (mode === 'agent' && !isTabList(tabs))
+    const pages = isTargetList(tabs) ? tabs.filter(isPage) : undefined;
+
+    if (mode === 'agent' && !pages)
       throw new TwError(
         "Helium's CDP returned a malformed tab list; ask Seth to check Helium, then run tw open again",
         1,
       );
-    const tab = pick(tabs, port, url);
+    const tab = pick(pages ?? tabs, port, url);
+    // Only the id of a new target is used; its url may still be loading.
     const selected = tab || (await cdp(`/json/new?${encodeURIComponent(url)}`, deps, 'PUT'));
 
-    if (mode === 'agent' && !isTab(selected))
+    if (mode === 'agent' && !hasId(selected))
       throw new TwError(
         "Helium's CDP returned a malformed new tab; ask Seth to check Helium, then run tw open again",
         1,
@@ -728,8 +728,8 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
       try {
         const tabs = await cdp('/json/list', deps);
 
-        if (!isTabList(tabs)) throw new Error('malformed CDP tab list');
-        connectTab = !!pick(tabs, port, `http://localhost:${port}/tidewave/connect`);
+        if (!isTargetList(tabs)) throw new Error('malformed CDP tab list');
+        connectTab = !!pick(tabs.filter(isPage), port, `http://localhost:${port}/tidewave/connect`);
       } catch {}
 
       const status = {

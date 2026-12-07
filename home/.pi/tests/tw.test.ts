@@ -391,21 +391,47 @@ describe('app commands', () => {
     expect(JSON.parse(f.output[0]!).connectTab).toBe('unknown');
     expect(f.launches).toEqual([]);
   });
-  test.each([{}, [{ id: 'a' }], [page('a', 'not a URL')]])(
-    'agent open rejects malformed CDP lists and status stays read-only: %j',
-    async (list) => {
-      const f = await fixture();
-      f.respondCdp((_request, url) => (url.pathname === '/json/list' ? Response.json(list) : undefined));
-      await expect(f.run('open')).rejects.toMatchObject({
-        exitCode: 1,
-        message: expect.stringContaining('malformed tab list'),
-      });
-      await f.run('status', '--json');
-      expect(JSON.parse(f.output[0]!).connectTab).toBe('unknown');
-      expect(f.requests.every((request) => request === 'GET /json/list')).toBeTrue();
-      expect(f.launches).toEqual([]);
-    },
-  );
+  test('agent open and status pick the Connect page among workers with empty urls, iframes and service workers', async () => {
+    const f = await fixture();
+    const connect = `http://localhost:${f.mcp.port}/tidewave/connect`;
+    // Shape of real Helium's /json/list (2026-12-07): blob/inline workers report url "".
+    f.tabs.push(
+      page('w1', '', 'worker'),
+      page('w2', '', 'worker'),
+      page('f1', 'https://example.com/frame', 'iframe'),
+      page('s1', 'https://example.com/sw.js', 'service_worker'),
+      page('sh1', 'https://example.com/shared.js', 'shared_worker'),
+      page('b1', 'chrome-extension://abc/bg.html', 'background_page'),
+      page('p0', 'not a URL'),
+      page('p1', 'https://example.com/'),
+      page('connect', connect),
+    );
+    expect(await f.run('status', '--json')).toBe(0);
+    expect(JSON.parse(f.output[0]!).connectTab).toBe(true);
+    expect(await f.run('open')).toBe(0);
+    expect(JSON.parse(f.output.at(-1)!)).toMatchObject({ action: 'focused', targetId: 'connect', url: connect });
+    expect(f.requests.filter((request) => request.startsWith('PUT'))).toEqual([]);
+    expect(f.launches).toEqual([['-b', 'net.imput.helium']]);
+  });
+  test.each([
+    {},
+    [{ id: 'a' }],
+    [null],
+    [{ id: 'a', type: 'page', url: 5 }],
+    [{ type: 'page', url: 'http://localhost:1/tidewave/connect' }],
+    [page('w', '', 'worker'), { id: 'x', url: '' }],
+  ])('agent open rejects malformed CDP lists and status stays read-only: %j', async (list) => {
+    const f = await fixture();
+    f.respondCdp((_request, url) => (url.pathname === '/json/list' ? Response.json(list) : undefined));
+    await expect(f.run('open')).rejects.toMatchObject({
+      exitCode: 1,
+      message: expect.stringContaining('malformed tab list'),
+    });
+    await f.run('status', '--json');
+    expect(JSON.parse(f.output[0]!).connectTab).toBe('unknown');
+    expect(f.requests.every((request) => request === 'GET /json/list')).toBeTrue();
+    expect(f.launches).toEqual([]);
+  });
   test.each(['http-error', 'malformed'])('agent open never retries or launches after json/new %s', async (failure) => {
     const f = await fixture();
     f.respondCdp((_request, url) =>
