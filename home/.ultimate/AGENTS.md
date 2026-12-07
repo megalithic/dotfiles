@@ -64,7 +64,8 @@ This is the one place for these rules; other instructions point here. Tidewave i
   - The design canvas (`tw canvas <name>`, `create_design_canvas`) writes a static HTML file. It can't run LiveView forms or validation.
   - The canvas and the variant switcher both load code from tidewave.ai when used.
 - **A ready session** ends with an `ask` card ("Seth's attention goes through Inbox cards") carrying `http://localhost:<PORT>/tidewave/connect`, the page and the sids.
-- **Unverified:** tab reuse and prompt routing by a real click (cards 1927 and 2049 are open); the exact variant attribute grammar; how Connect lays out several sessions; how Seth views a canvas outside the IDE.
+- **Proven by Seth's clicks on workbookpro (2026-12-05):** a link from outside Helium reuses the port's tab (card 2049), and a toolbar prompt reaches the owning branch with its toast (card 1927). Both ran through the earlier Python `tidewave-open`.
+- **Unverified:** the same through `tw` on a real Helium, the exact variant attribute grammar, how Connect lays out several sessions, and how Seth views a canvas outside the IDE.
 
 ## Seth's attention goes through Inbox cards
 
