@@ -307,6 +307,6 @@ export const listing = (app: Pick<App, 'root' | 'port'>, tools: Tool[]): string 
 export function rewriteOpenHint(text: string): string {
   return text.replace(
     /Use the `open` command \(or similar\) to open \S+\/tidewave in the browser and try again\.?/g,
-    "Run `tw open` (it focuses this port's Connect tab or opens one; never `open` or bare /tidewave) and try again.",
+    "The Connect tab's browser client is gone: run `tw session new` once more; if no browser connects, ask Seth on a card. Never `open`, bare /tidewave, or a reload.",
   );
 }

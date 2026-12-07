@@ -6,6 +6,7 @@ import type { CallToolResult, McpClient } from '@earendil-works/pi-mcp';
 import {
   browserWait,
   checkCode,
+  createBackgroundTarget,
   execute,
   help,
   main,
@@ -31,6 +32,10 @@ const hint = 'Use the `open` command (or similar) to open http://any-host:4567/t
 
 const page = (id: string, url: string, type = 'page'): Tab => ({ id, url, type });
 
+type CdpMessage = { id: number; method: string; params: { url: string; background: boolean } };
+
+type CdpReply = { id: number; result?: { targetId?: string }; error?: { code: number; message: string } };
+
 const repo = resolve(import.meta.dir, '../../..');
 
 const conversationEnv = (id: string) => ({
@@ -48,6 +53,15 @@ async function fixture(tabs: Tab[] = []) {
   const output: string[] = [];
   const launches: string[][] = [];
   const requests: string[] = [];
+  const cdpMessages: CdpMessage[] = [];
+
+  let cdpReply = (message: CdpMessage): CdpReply | undefined => {
+    const tab = page(`new${tabs.length}`, message.params.url);
+    tabs.push(tab);
+
+    return { id: message.id, result: { targetId: tab.id } };
+  };
+
   const calls: { name: string; args: NonNullable<Parameters<McpClient['callTool']>[1]> }[] = [];
   let result = (_name: string, _args: NonNullable<Parameters<McpClient['callTool']>[1]>): CallToolResult => text('ok');
 
@@ -88,7 +102,7 @@ async function fixture(tabs: Tab[] = []) {
   const cdp = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
-    fetch(request) {
+    fetch(request, server) {
       const url = new URL(request.url);
       requests.push(`${request.method} ${url.pathname}${url.search}`);
       const override = cdpResponse(request, url);
@@ -96,6 +110,11 @@ async function fixture(tabs: Tab[] = []) {
       if (override) return override;
 
       if (url.pathname === '/json/list') return Response.json(tabs);
+
+      if (url.pathname === '/json/version')
+        return Response.json({ webSocketDebuggerUrl: `ws://127.0.0.1:${server.port}/devtools/browser/fake` });
+
+      if (url.pathname === '/devtools/browser/fake' && server.upgrade(request)) return;
 
       if (url.pathname.startsWith('/json/activate/')) return new Response('Target activated');
 
@@ -107,6 +126,15 @@ async function fixture(tabs: Tab[] = []) {
       }
 
       return new Response('no', { status: 404 });
+    },
+    websocket: {
+      message(socket, data) {
+        const message = JSON.parse(String(data));
+        cdpMessages.push(message);
+        const reply = cdpReply(message);
+
+        if (reply !== undefined) socket.send(JSON.stringify(reply));
+      },
     },
   });
 
@@ -168,6 +196,7 @@ async function fixture(tabs: Tab[] = []) {
     output,
     launches,
     requests,
+    cdpMessages,
     calls,
     mcp,
     cdp,
@@ -178,6 +207,9 @@ async function fixture(tabs: Tab[] = []) {
     cli,
     respondCdp: (fn: typeof cdpResponse) => {
       cdpResponse = fn;
+    },
+    respondWebSocket: (fn: typeof cdpReply) => {
+      cdpReply = fn;
     },
     respond: (fn: typeof result) => {
       result = fn;
@@ -355,13 +387,50 @@ describe('app commands', () => {
     await f.run('status', '--json');
     expect(JSON.parse(f.output[0]!).port).toBeNull();
   });
-  test('open agent mode focuses its own Connect only', async () => {
+  test('agent open creates its Connect tab in the background once, then only reports it', async () => {
     const f = await fixture();
+    const url = `http://localhost:${f.mcp.port}/tidewave/connect`;
     expect(await f.run('open')).toBe(0);
-    expect(JSON.parse(f.output[0]!).url).toBe(`http://localhost:${f.mcp.port}/tidewave/connect`);
+    expect(JSON.parse(f.output[0]!)).toMatchObject({ action: 'opened', url, targetId: 'new0', ms: expect.any(Number) });
     expect(await f.run('open')).toBe(0);
-    expect(JSON.parse(f.output[0]!).action).toBe('focused');
-    expect(f.requests.filter((request) => request.startsWith('PUT'))).toHaveLength(1);
+    expect(JSON.parse(f.output[0]!)).toMatchObject({ action: 'exists', url, targetId: 'new0', ms: expect.any(Number) });
+    expect(f.cdpMessages).toEqual([{ id: 1, method: 'Target.createTarget', params: { url, background: true } }]);
+    expect(f.requests).toEqual(['GET /json/list', 'GET /json/version', 'GET /devtools/browser/fake', 'GET /json/list']);
+    expect(f.launches).toEqual([]);
+  });
+  test('concurrent agent opens create one background target across processes', async () => {
+    const f = await fixture();
+    const url = `http://localhost:${f.mcp.port}/tidewave/connect`;
+
+    const code = `import { focusOrOpen, dependencies } from ${JSON.stringify(join(repo, 'home/.pi/agent/lib/tw.ts'))};
+      console.log(JSON.stringify(await focusOrOpen(${JSON.stringify({ port: f.mcp.port, url })}, dependencies(), 'agent')));`;
+
+    const results = await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        const child = Bun.spawn(
+          ['node', '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--input-type=module', '--eval', code],
+          {
+            cwd: f.root,
+            env: { ...process.env, ...f.deps.env },
+            stdout: 'pipe',
+            stderr: 'pipe',
+          },
+        );
+
+        const out = await new Response(child.stdout).text();
+        expect(await child.exited).toBe(0);
+
+        return JSON.parse(out).action;
+      }),
+    );
+
+    expect(results.sort()).toEqual(['exists', 'exists', 'exists', 'opened']);
+    expect(f.cdpMessages).toEqual([{ id: 1, method: 'Target.createTarget', params: { url, background: true } }]);
+    expect(
+      f.requests.some((request) => request.startsWith('PUT') || request.startsWith('GET /json/activate')),
+    ).toBeFalse();
+    expect(await readFile(f.openLog, 'utf8').catch(() => '')).toBe('');
+    expect(f.launches).toEqual([]);
   });
   test('agent open fails closed when CDP is down, with exit 1 and no launch', async () => {
     const f = await fixture();
@@ -409,9 +478,11 @@ describe('app commands', () => {
     expect(await f.run('status', '--json')).toBe(0);
     expect(JSON.parse(f.output[0]!).connectTab).toBe(true);
     expect(await f.run('open')).toBe(0);
-    expect(JSON.parse(f.output.at(-1)!)).toMatchObject({ action: 'focused', targetId: 'connect', url: connect });
+    expect(JSON.parse(f.output.at(-1)!)).toMatchObject({ action: 'exists', targetId: 'connect', url: connect });
     expect(f.requests.filter((request) => request.startsWith('PUT'))).toEqual([]);
-    expect(f.launches).toEqual([['-b', 'net.imput.helium']]);
+    expect(f.launches).toEqual([]);
+    expect(f.requests).toEqual(['GET /json/list', 'GET /json/list']);
+    expect(f.cdpMessages).toEqual([]);
   });
   test.each([
     {},
@@ -432,37 +503,70 @@ describe('app commands', () => {
     expect(f.requests.every((request) => request === 'GET /json/list')).toBeTrue();
     expect(f.launches).toEqual([]);
   });
-  test.each(['http-error', 'malformed'])('agent open never retries or launches after json/new %s', async (failure) => {
-    const f = await fixture();
-    f.respondCdp((_request, url) =>
-      url.pathname === '/json/new'
-        ? failure === 'http-error'
-          ? new Response('failed', { status: 503 })
-          : Response.json({})
-        : undefined,
-    );
-    await expect(f.run('open')).rejects.toThrow();
-    expect(f.requests.filter((request) => request.startsWith('PUT'))).toHaveLength(1);
-    expect(f.requests.some((request) => request.startsWith('GET /json/activate'))).toBeFalse();
-    expect(f.launches).toEqual([]);
-  });
-  test.each([false, true])(
-    'agent open never launches or duplicates after activation failure (existing=%s)',
-    async (existing) => {
+  test.each(['http-error', 'malformed', 'missing-url', 'foreign-host', 'other-port', 'socket-error'])(
+    'agent open fails closed without retry after browser discovery %s',
+    async (failure) => {
       const f = await fixture();
+      f.respondCdp((_request, url) => {
+        if (failure === 'socket-error' && url.pathname === '/devtools/browser/fake')
+          return new Response('failed', { status: 503 });
 
-      if (existing) f.tabs.push(page('a', `http://localhost:${f.mcp.port}/tidewave/connect`));
-      f.respondCdp((_request, url) =>
-        url.pathname.startsWith('/json/activate/') ? new Response('failed', { status: 503 }) : undefined,
-      );
-      await expect(f.run('open')).rejects.toThrow();
+        if (url.pathname !== '/json/version') return;
+
+        if (failure === 'http-error') return new Response('failed', { status: 503 });
+
+        if (failure === 'malformed') return new Response('not JSON');
+
+        if (failure === 'missing-url') return Response.json({});
+
+        if (failure === 'foreign-host')
+          return Response.json({ webSocketDebuggerUrl: `ws://example.com:${f.cdp.port}/devtools/browser/fake` });
+
+        if (failure === 'other-port')
+          return Response.json({
+            webSocketDebuggerUrl: `ws://127.0.0.1:${f.cdp.port === 65535 ? 65534 : f.cdp.port! + 1}/devtools/browser/fake`,
+          });
+      });
+      await expect(f.run('open')).rejects.toMatchObject({
+        exitCode: 1,
+        message: expect.stringContaining('ask Seth to check Helium'),
+      });
+      expect(f.requests).toEqual([
+        'GET /json/list',
+        'GET /json/version',
+        ...(failure === 'socket-error' ? ['GET /devtools/browser/fake'] : []),
+      ]);
+      expect(f.cdpMessages).toEqual([]);
       expect(f.launches).toEqual([]);
-      f.respondCdp(() => undefined);
-      await f.run('open');
-      expect(JSON.parse(f.output[0]!).action).toBe('focused');
-      expect(f.requests.filter((request) => request.startsWith('PUT'))).toHaveLength(existing ? 0 : 1);
     },
   );
+  test.each([
+    { id: 1, error: { code: -32000, message: 'failed' } },
+    { id: 1, result: {} },
+  ])('agent open fails closed without retry on createTarget failure: %j', async (reply) => {
+    const f = await fixture();
+    f.respondWebSocket(() => reply);
+    await expect(f.run('open')).rejects.toMatchObject({
+      exitCode: 1,
+      message: expect.stringContaining('ask Seth to check Helium'),
+    });
+    expect(f.cdpMessages).toHaveLength(1);
+    expect(f.requests).toEqual(['GET /json/list', 'GET /json/version', 'GET /devtools/browser/fake']);
+    expect(f.launches).toEqual([]);
+  });
+  test('background target creation times out without retry or launch', async () => {
+    const f = await fixture();
+    f.respondWebSocket(() => undefined);
+    await expect(
+      createBackgroundTarget(`http://localhost:${f.mcp.port}/tidewave/connect`, f.deps, 50),
+    ).rejects.toMatchObject({
+      exitCode: 1,
+      message: expect.stringContaining('ask Seth to check Helium'),
+    });
+    expect(f.cdpMessages).toHaveLength(1);
+    expect(f.requests).toEqual(['GET /json/version', 'GET /devtools/browser/fake']);
+    expect(f.launches).toEqual([]);
+  });
   test('call and shorthands send arguments including stdin', async () => {
     const f = await fixture();
 
@@ -686,9 +790,13 @@ describe('app commands', () => {
   test('session timeout never opens a tab or creates a session', async () => {
     const f = await fixture();
     f.respond(() => text(':timeout'));
-    await expect(f.run('session', 'new')).rejects.toMatchObject({
+    const failure = f.run('session', 'new');
+    await expect(failure).rejects.toMatchObject({
       exitCode: 1,
-      message: `no browser is connected to port ${f.mcp.port}'s Connect page: run tw open, then tw session new`,
+      message: `no browser is connected to port ${f.mcp.port}'s Connect page: run tw session new once more; if it fails again, ask Seth on a card (tw status shows whether the Connect tab exists)`,
+    });
+    await expect(failure).rejects.toMatchObject({
+      message: expect.not.stringContaining('tw open'),
     });
     expect(f.calls.map((call) => call.name)).toEqual(['project_eval']);
     expect(f.launches).toEqual([]);
@@ -703,11 +811,12 @@ describe('app commands', () => {
   test('shared tool-path and CLI rewrite every open hint; images become files', async () => {
     const f = await fixture();
     expect(rewriteOpenHint(hint)).toBe(
-      "Run `tw open` (it focuses this port's Connect tab or opens one; never `open` or bare /tidewave) and try again.",
+      "The Connect tab's browser client is gone: run `tw session new` once more; if no browser connects, ask Seth on a card. Never `open`, bare /tidewave, or a reload.",
     );
     expect(rewriteOpenHint(hint.replace('http://any-host:4567', 'https://different.example/base') + '.')).not.toContain(
       'Use the `open`',
     );
+    expect(rewriteOpenHint(hint)).not.toContain('tw open');
     expect(rewriteOpenHint('unchanged')).toBe('unchanged');
     f.respond(() => ({
       isError: true,
@@ -730,6 +839,8 @@ describe('app commands', () => {
     }
 
     expect(help('open')).toContain('not agents');
+    expect(help('open')).not.toContain('foreground');
+    expect(help('open')).not.toContain('Keep it');
     expect(help('sessions')).toContain('--near');
     expect(help('variants')).toContain('data-tw-container');
     expect(help('canvas')).toContain('static');
@@ -875,6 +986,20 @@ for (const alias of [false, true])
       const results = await Promise.all(Array.from({ length: 4 }, () => f.cli(alias, '31877')));
       expect(results.map((result) => result.code)).toEqual([0, 0, 0, 0]);
       expect(f.requests.filter((request) => request.startsWith('PUT'))).toHaveLength(1);
+    });
+    test('json/new failure never activates, launches or retries', async () => {
+      const f = await fixture();
+      f.respondCdp((_request, url) =>
+        url.pathname === '/json/new' ? new Response('failed', { status: 503 }) : undefined,
+      );
+      const result = await f.cli(alias, '4100');
+      expect(result.code).toBe(1);
+      expect(f.requests).toEqual([
+        'GET /json/list',
+        `PUT /json/new?${encodeURIComponent('http://localhost:4100/tidewave/connect')}`,
+      ]);
+      expect(f.cdpMessages).toEqual([]);
+      expect(await readFile(f.openLog, 'utf8').catch(() => '')).toBe('');
     });
     test('without CDP launches Helium through the injected open', async () => {
       const f = await fixture();

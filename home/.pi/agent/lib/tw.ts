@@ -389,9 +389,6 @@ export function checkCode(code: string): void {
   if (/\bbrowser\s*\.\s*eval\s*\(\s*['"`]/.test(code)) refuse('browser.eval takes a function');
 }
 
-const hasId = (value: unknown): value is { id: string } =>
-  !!value && typeof value === 'object' && 'id' in value && typeof value.id === 'string' && !!value.id;
-
 type CdpTarget = { type: string };
 
 const isTarget = (value: unknown): value is CdpTarget =>
@@ -434,7 +431,68 @@ async function cdp(path: string, deps: Dependencies, method = 'GET') {
   }
 }
 
-/** In agent mode only a valid CDP listing can authorize creation; only Seth's link clicks may launch. */
+const isBrowserVersion = (value: unknown): value is { webSocketDebuggerUrl: string } =>
+  !!value &&
+  typeof value === 'object' &&
+  'webSocketDebuggerUrl' in value &&
+  typeof value.webSocketDebuggerUrl === 'string';
+
+const isCreatedTarget = (value: unknown): value is { targetId: string } =>
+  !!value && typeof value === 'object' && 'targetId' in value && typeof value.targetId === 'string' && !!value.targetId;
+
+/** Create a background page only through this Helium CDP port's browser websocket. */
+export async function createBackgroundTarget(url: string, deps: Dependencies, timeoutMs = 3_000): Promise<string> {
+  try {
+    const version = await cdp('/json/version', deps);
+
+    if (!isBrowserVersion(version)) throw new Error('invalid browser version');
+    const address = version.webSocketDebuggerUrl;
+    const match = /^ws:\/\/(?:127\.0\.0\.1|localhost):([1-9]\d*)\/devtools\/browser\/[^/?#\s\\]+$/.exec(address);
+
+    if (!match || Number(match[1]) !== Number(deps.env.PIDEWAVE_CDP_PORT || '9223'))
+      throw new Error('invalid browser websocket URL');
+
+    return await new Promise<string>((resolve, reject) => {
+      const socket = new WebSocket(address);
+      let settled = false;
+
+      const finish = (targetId?: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        socket.close();
+
+        if (targetId) resolve(targetId);
+        else reject(new Error('background target creation failed'));
+      };
+
+      const timer = setTimeout(() => finish(), timeoutMs);
+      socket.addEventListener('error', () => finish());
+      socket.addEventListener('close', () => finish());
+      socket.addEventListener('open', () => {
+        try {
+          socket.send(JSON.stringify({ id: 1, method: 'Target.createTarget', params: { url, background: true } }));
+        } catch {
+          finish();
+        }
+      });
+      socket.addEventListener('message', (event) => {
+        try {
+          const reply = JSON.parse(String(event.data));
+
+          if (reply?.id !== 1) return;
+          finish(!reply.error && isCreatedTarget(reply.result) ? reply.result.targetId : undefined);
+        } catch {
+          finish();
+        }
+      });
+    });
+  } catch {
+    throw new TwError("Helium's CDP could not open a background Connect tab; ask Seth to check Helium", 1);
+  }
+}
+
+/** Agents report an existing Connect tab or create one in the background; only Seth's links focus or launch. */
 export async function focusOrOpen(destination: Target, deps: Dependencies, mode: 'agent' | 'link') {
   const start = Date.now();
 
@@ -463,14 +521,17 @@ export async function focusOrOpen(destination: Target, deps: Dependencies, mode:
         1,
       );
     const tab = pick(pages ?? tabs, port, url);
+
+    if (mode === 'agent')
+      return {
+        action: tab ? 'exists' : 'opened',
+        url: tab ? tab.url : url,
+        targetId: tab ? tab.id : await createBackgroundTarget(url, deps),
+        ms: Date.now() - start,
+      };
+
     // Only the id of a new target is used; its url may still be loading.
     const selected = tab || (await cdp(`/json/new?${encodeURIComponent(url)}`, deps, 'PUT'));
-
-    if (mode === 'agent' && !hasId(selected))
-      throw new TwError(
-        "Helium's CDP returned a malformed new tab; ask Seth to check Helium, then run tw open again",
-        1,
-      );
     await cdp(`/json/activate/${encodeURIComponent(selected.id)}`, deps);
     await deps.launch(['-b', 'net.imput.helium']);
 
@@ -508,9 +569,9 @@ export const browserWait =
   'Enum.find_value(1..200, fn _ -> Tidewave.BrowserSessions.list_clients() != [] || (Process.sleep(50) && nil) end) || :timeout';
 
 const helpTopics = {
-  open: "Run tw open once from your worktree. It focuses the existing Connect tab or opens one. Keep it foreground.\n--link <url|port> [path] is for Seth's link clicks, not agents.",
+  open: "Run tw open once from your worktree. It reports the port's Connect tab when it exists, or opens one in the background; it never focuses Helium.\n--link <url|port> [path] is for Seth's link clicks, not agents; only those bring the tab forward.",
   sessions:
-    'tw open; tw session new; keep the returned sid. Use tw session new --near SID for another session in that tab.\ntw eval SID "await browser.reload(\'/path\')"; log in as the project docs say. browser.eval takes a function; report with console.log.\nHand Seth one Connect URL, the page and the sids in an ask card. If sessions vanish, ask him to foreground the tab.',
+    'tw open; tw session new; keep the returned sid. Use tw session new --near SID for another session in that tab.\ntw eval SID "await browser.reload(\'/path\')"; log in as the project docs say. browser.eval takes a function; report with console.log.\nHand Seth one Connect URL, the page and the sids in an ask card. If sessions vanish while the tab exists, run tw session new; if no browser connects, ask Seth on a card. Never run tw open to wake a tab.',
   variants:
     'Use UI variants inside a real page: data-tw-container on a wrapper, data-tw-variant on alternatives; enable the toolbar UI Variants toggle. Exact attribute grammar remains unverified.\nFor real forms avoid duplicate field ids: use one dev route and one session per variant, plus an index that frames them. Use tw session new --near SID to keep sessions in one tab.',
   canvas:
@@ -783,7 +844,7 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
 
       if (textOf(waiting).includes(':timeout'))
         throw new TwError(
-          `no browser is connected to port ${port}'s Connect page: run tw open, then tw session new`,
+          `no browser is connected to port ${port}'s Connect page: run tw session new once more; if it fails again, ask Seth on a card (tw status shows whether the Connect tab exists)`,
           1,
         );
 

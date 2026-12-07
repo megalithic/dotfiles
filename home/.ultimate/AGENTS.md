@@ -45,10 +45,11 @@ This is the one place for these rules; other instructions point here. Tidewave i
 
 - **Use it for the running app.** That covers code (`project_eval`, `tw ex`), data (`execute_sql_query`, `tw sql`), docs and definitions (`get_docs`, `get_source_location`) and runtime errors (`get_logs`). Don't use `mix run`, `iex`, `psql`, `rg deps/` or log tails for these. Bash stays for git, `mix test`, `mix format` and `mix check`. Never add Tidewave to `.mcp.json`.
 - **Your own app only.** The tool and `tw` find the app by process: a `beam.smp` whose cwd is your worktree. When you run two, `tw --port` picks between them. Any other port is refused. Never reach another checkout's app. `project_eval` stack traces can show another worktree's compile path, but the code runs in yours (check with `File.cwd!()`).
-- **One Connect tab per port.** Only `tw open`, or a Tidewave link Seth clicks, opens or focuses it.
+- **One Connect tab per port.** Only `tw open`, or a Tidewave link Seth clicks, opens it. An agent's `tw open` never focuses anything: it reports the tab when it exists and opens a missing one in the background. Only Seth's link clicks bring the tab forward.
   - Never use `open`, `open -a Helium` or bare `/tidewave` (that is the IDE, not a browser client). Never use `127.0.0.1` for the page: `allowed_origins` rejects it.
-  - Never reload or close the tab. Its sessions die with it, and also after 5 minutes hidden. When sessions vanish, ask Seth to bring the tab forward; don't open another.
-  - Tidewave's own "use the `open` command" error is wrong here: run `tw open`.
+  - Never reload or close the tab: its sessions die with it. When sessions vanish while the tab exists, run `tw session new`; if no browser connects, ask Seth on a card. Never run `tw open` to wake a tab.
+  - Unverified: that a tab hidden for 5 minutes loses its sessions. The claim rests on one agent's unchecked guess on Tidewave 0.9.0 (2026-10-19) and one session lost on 0.9.2 (2026-12-07) after about 17 to 27 minutes in the background, with no redirect and no measured cause; Helium's Memory Saver discarding the tab would look the same. A tab `tw open` creates is hidden from its first second, so this applies to it as well.
+  - Tidewave's own "use the `open` command" error is wrong here: `tw` and the `tidewave` tool rewrite it to the recovery above.
 - **Sessions.** A connected browser isn't a session yet.
   - Create one with `tw session new` (`browser_eval {action:'new-session'}`). Passing an existing `sid` keeps the new session in the same tab.
   - Keep the sid, and drive only your own sessions, with `tw eval`. Never touch a session you didn't create: another agent may be showing it to Seth. `tw` checks this per conversation, or per pi bridge. The `tidewave` tool and pi's `mcp__tidewave__browser_eval` pass calls straight through without that check.
@@ -65,7 +66,7 @@ This is the one place for these rules; other instructions point here. Tidewave i
   - The canvas and the variant switcher both load code from tidewave.ai when used.
 - **A ready session** ends with an `ask` card ("Seth's attention goes through Inbox cards") carrying `http://localhost:<PORT>/tidewave/connect`, the page and the sids.
 - **Proven by Seth's clicks on workbookpro (2026-12-05):** a link from outside Helium reuses the port's tab (card 2049), and a toolbar prompt reaches the owning branch with its toast (card 1927). Both ran through the earlier Python `tidewave-open`.
-- **Unverified:** the same through `tw` on a real Helium, the exact variant attribute grammar, how Connect lays out several sessions, and how Seth views a canvas outside the IDE.
+- **Unverified:** the same through `tw` on a real Helium, whether a background-opened Connect tab stays connected while hidden, the exact variant attribute grammar, how Connect lays out several sessions, and how Seth views a canvas outside the IDE.
 
 ## Seth's attention goes through Inbox cards
 
