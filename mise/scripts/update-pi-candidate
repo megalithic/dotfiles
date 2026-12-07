@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Prepare a reviewed Pi version change; never activate or run candidate Pi.
+set -euo pipefail
+
+fail() {
+  echo "update-pi-candidate: $*" >&2
+  exit 1
+}
+[ "$#" -eq 1 ] || fail "usage: update-pi-candidate <exact-version>"
+version="$1"
+[[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] || fail "expected an exact version, not a range or tag"
+
+# Derive from the caller, not DOTFILES_DIR (which normally points at main).
+repo="$(git rev-parse --show-toplevel)"
+cd "$repo"
+[ -f .git ] || fail "use an existing linked worktree, not the main checkout"
+branch="$(git symbolic-ref --quiet --short HEAD)" || fail "detached HEAD is not allowed"
+[ "$branch" != main ] && [ "$branch" != master ] || fail "main branch is not allowed"
+[ -z "$(git status --porcelain --untracked-files=all)" ] || fail "checkout must be clean (including untracked files)"
+config="$repo/config/mise/conf.d/ai/mise.toml"
+[ -f "$config" ] && [ ! -L "$config" ] && [ -f package.json ] && [ ! -L package.json ] && [ -f bun.lock ] && [ ! -L bun.lock ] || fail "expected regular dotfiles config, package.json and bun.lock"
+trap 'status=$?; if [ "$status" -ne 0 ]; then echo "Candidate preparation failed (exit $status); inspect changes in $repo. Nothing was reset or deployed." >&2; fi' EXIT
+
+# Explicit installation/lookup does not select this version for deployed Pi.
+mise install "npm:@earendil-works/pi-coding-agent@$version" --yes --raw
+manifest="$(mise where "npm:@earendil-works/pi-coding-agent@$version")/node_modules/@earendil-works/pi-coding-agent/package.json"
+[ "$(jq -er .version "$manifest")" = "$version" ] || fail "installed candidate metadata does not match $version"
+typebox="$(jq -er .dependencies.typebox "$manifest")"
+bun add --dev --exact \
+  "@earendil-works/pi-agent-core@$version" \
+  "@earendil-works/pi-ai@$version" \
+  "@earendil-works/pi-coding-agent@$version" \
+  "@earendil-works/pi-tui@$version" \
+  "typebox@$typebox"
+mise use --path "$config" --pin "npm:@earendil-works/pi-coding-agent@$version" --yes --raw
+echo "Candidate $version (typebox $typebox) prepared in $repo. Review, test, commit and land explicitly; deployed Pi was not selected or run."
