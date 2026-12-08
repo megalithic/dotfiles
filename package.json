@@ -2,6 +2,8 @@
   "name": "dotfiles",
   "private": true,
   "devDependencies": {
+    "@earendil-works/chord": "1.7.0",
+    "@earendil-works/pi-durable": "1.7.0",
     "@earendil-works/pi-agent-core": "1.7.0",
     "@earendil-works/pi-ai": "1.7.0",
     "@earendil-works/pi-coding-agent": "1.7.0",
