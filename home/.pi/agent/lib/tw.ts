@@ -12,12 +12,11 @@ import {
   appPorts,
   connect,
   DISCONNECTED,
-  NO_BROWSER,
-  NO_SID_CLIENT,
   rewriteOpenHint,
   run,
   SIGN_IN_REFUSAL,
   signInNeeded,
+  upstreamError,
   worktreeRoot,
   type Run,
 } from '../../../.ultimate/extensions/tidewave/lib.ts';
@@ -615,11 +614,7 @@ export const tabNotAnswering = (
   waiting: string[] = [],
   dead: string[] = [],
 ) =>
-  `${listed === undefined ? `port ${port}'s Connect tab could not be checked (Helium's tab list was unreadable), and` : `port ${port}'s Connect tab is listed, but`} ${why}. A hidden tab is throttled and often recovers by itself within minutes${waiting.length ? `; ${waiting.join(', ')} work again if its client comes back under the same name` : ''}${dead.length ? `; ${dead.join(', ')} are dead (their Connect tab is gone)` : ''}. The sure way is Seth bringing ${connectUrl(port)} to the front once: ask him on a card instead of retrying in a loop, and never reload, close or re-open the tab.`;
-
-/** The tab's client now has another name (a reload, or a taken name): those sids can never answer again. */
-export const clientRenamed = (port: number, dead: string[]) =>
-  `port ${port}'s Connect tab now has a browser client under another name (the page was reloaded), so ${deadList(dead)}. Run tw session new for a new sid; never reload, close or re-open the tab.`;
+  `${listed === undefined ? `port ${port}'s Connect tab could not be checked (Helium's tab list was unreadable), and` : `port ${port}'s Connect tab is listed, but`} ${why}. A hidden tab is throttled and often recovers by itself within minutes${waiting.length ? `; ${waiting.join(', ')} work again if its client comes back under the same name, and never do if the tab was reloaded` : ''}${dead.length ? `; ${dead.join(', ')} are dead (their Connect tab is gone)` : ''}. The sure way is Seth bringing ${connectUrl(port)} to the front once: ask him on a card instead of retrying in a loop, and never reload, close or re-open the tab.`;
 
 /** The client dropped while the eval was out (Tidewave's DISCONNECTED), so it may have run: never repeated. */
 export const mayHaveRun = (sid: string) =>
@@ -818,6 +813,7 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
     !piCaller &&
     command !== 'status' &&
     command !== 'tools' &&
+    !(command === 'session' && args[0] === 'ls') &&
     !(tool && readTools.has(tool))
   )
     refuse(`pi holds the baton for ${root}; only reading works`);
@@ -848,6 +844,10 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
 
   const textOf = (result: Awaited<ReturnType<Client['callTool']>>) => rewriteOpenHint(rawText(result), port);
 
+  /** An error result's text when it is one text part and nothing else, as Tidewave's own errors are; otherwise ''. */
+  const errorText = (result: Awaited<ReturnType<Client['callTool']>>) =>
+    result.isError && result.content.length === 1 && result.content[0]!.type === 'text' ? result.content[0]!.text : '';
+
   /** Helium's Connect tabs for this port, or undefined when CDP can't be read. Read-only. */
   const connectTabs = async (): Promise<Tab[] | undefined> => {
     try {
@@ -873,12 +873,8 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
     }
   };
 
-  /**
-   * Name the state a port is in once its client is missing or silent; every outcome is one stderr line, exit 1.
-   * `sid`: the eval's own sid. Only then can another live name mean a reload: after a failed session new, a
-   * registered client is the one not answering, and "run tw session new" would loop.
-   */
-  const lostState = async (why: string, recorded: Session[], sid?: string): Promise<TwError> => {
+  /** Name the state a port is in once its client is missing or silent; every outcome is one stderr line, exit 1. */
+  const lostState = async (why: string, recorded: Session[]): Promise<TwError> => {
     const tabs = await connectTabs();
     const own = recorded.filter((session) => ownsSession(session, mine, root, port));
 
@@ -892,20 +888,7 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
       );
     const names = await clientList();
 
-    // The eval already waited 10 s for its own name; another name live meanwhile means the page has a new client.
-    if (sid && names?.length && !names.includes(clientOf(sid)))
-      return new TwError(
-        clientRenamed(
-          port,
-          own.flatMap((session) =>
-            clientOf(session.sid) === clientOf(sid) || clientState(session, names, tabs) === 'dead'
-              ? [session.sid]
-              : [],
-          ),
-        ),
-        1,
-      );
-    // Without the eval's own sid, a missing name may be a reconnect under way: only a closed tab is called dead.
+    // Names are app-wide and carry no tab, so another live name never proves a reload: only a closed tab is dead.
     const dead = own.filter((session) => clientState(session, names, tabs) === 'dead');
 
     return new TwError(
@@ -1002,14 +985,33 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
       if (textOf(waiting).includes(':timeout'))
         throw await lostState('no browser client connected within 10 s', recorded);
 
-      const result = await call(
-        'browser_eval',
-        near ? { action: 'new-session', sid: near } : { action: 'new-session' },
-      );
+      let result;
+
+      try {
+        result = await call('browser_eval', near ? { action: 'new-session', sid: near } : { action: 'new-session' });
+      } catch (error) {
+        // Tidewave's direct-sid path (--near) waits without a limit; a session may still be made in the page.
+        if (near && error instanceof Error && error.name === 'McpTimeoutError')
+          throw new TwError(
+            `sid ${near}: no answer in 600 s (Tidewave waits without a limit; a hidden tab may be throttled), so a new session may still be made in that tab without tw recording it: run tw status, and don't repeat tw session new --near in a loop.`,
+            1,
+          );
+        throw error;
+      }
 
       // Tidewave's broadcast found a client registered but none answered in 2×5 s, or none at all.
-      if (result.isError && rawText(result).includes(NO_BROWSER))
+      if (upstreamError(errorText(result), 'no-browser'))
         throw await lostState('its browser client did not answer the new-session request', recorded);
+
+      // --near goes through Tidewave's direct-sid path. Neither outcome is retried: a session may have been made.
+      if (near && upstreamError(errorText(result), 'no-sid-client', near))
+        throw await lostState(`no connected browser owns sid ${near}, so no session was made`, recorded);
+
+      if (near && upstreamError(errorText(result), 'disconnected'))
+        throw new TwError(
+          `sid ${near}: ${DISCONNECTED} A new session may have been made in that tab without tw recording it: run tw status, and don't repeat tw session new --near in a loop.`,
+          1,
+        );
 
       if (result.isError) return printResult(result);
       const sid = /[a-z]+-[a-z]+#\d+/.exec(textOf(result))?.[0];
@@ -1065,16 +1067,15 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
         }
       };
 
-      // The sign-in refusal and every other outcome print as before; only the lost-client errors are classified.
+      // The sign-in refusal and every other outcome print as before. Only Tidewave's own complete lost-client errors
+      // are classified: a page's error or log containing the same words prints as it is and is never retried.
       const outcome = async (result: Awaited<ReturnType<Client['callTool']>>) => {
-        const text = result.isError ? rawText(result) : '';
-
-        if (text.includes(SIGN_IN_REFUSAL)) return printResult(result);
+        const text = errorText(result);
 
         // The client's socket died while the eval was out: it may have run, so never repeat it.
-        if (text.includes(DISCONNECTED)) throw new TwError(mayHaveRun(sid), 1);
+        if (upstreamError(text, 'disconnected')) throw new TwError(mayHaveRun(sid), 1);
 
-        return text.includes(NO_SID_CLIENT) ? undefined : printResult(result);
+        return upstreamError(text, 'no-sid-client', sid) ? undefined : printResult(result);
       };
 
       const first = await outcome(await evaluate());
@@ -1089,7 +1090,7 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
 
         if (second !== undefined) return second;
 
-        throw await lostState(`sid ${sid}'s client dropped again before tw's single retry ran`, recorded, sid);
+        throw await lostState(`sid ${sid}'s client dropped again before tw's single retry ran`, recorded);
       }
 
       throw await lostState(
@@ -1097,7 +1098,6 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
           ? `no browser client for sid ${sid} came back within 10 s`
           : `no connected browser owns sid ${sid}, and tw could not read the client names to wait for it`,
         recorded,
-        sid,
       );
     }
 

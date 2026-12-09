@@ -11,6 +11,7 @@ import {
   ownApps,
   lostClient,
   rewriteOpenHint,
+  upstreamError,
   signInNeeded,
   type Run,
 } from '../../.ultimate/extensions/tidewave/lib.ts';
@@ -468,6 +469,20 @@ describe('tidewave error rewriting', () => {
     expect(mapped).toContain('if connectTab is false, run tw open');
     expect(mapped).toContain('ask Seth on a card to bring http://localhost:4123/tidewave/connect to the front once');
     expect(mapped).not.toMatch(/once more|Use the `open`/);
+  });
+
+  test("only the complete upstream text, for the right sid, counts as Tidewave's own error", () => {
+    const owner = (sid: string) =>
+      `No connected browser owns sid "${sid}". It may have disconnected — call browser_eval({"action": "new-session"}) to start a new one.`;
+
+    expect(upstreamError(owner('calm-fox#1'), 'no-sid-client', 'calm-fox#1')).toBeTrue();
+    expect(upstreamError(owner('calm-fox#2'), 'no-sid-client', 'calm-fox#1')).toBeFalse();
+    expect(upstreamError(`Error: ${owner('calm-fox#1')}`, 'no-sid-client', 'calm-fox#1')).toBeFalse();
+    expect(upstreamError(`${owner('calm-fox#1')} x`, 'no-sid-client', 'calm-fox#1')).toBeFalse();
+    expect(upstreamError(`The browser disconnected before responding. ${openHint}`, 'disconnected')).toBeTrue();
+    expect(upstreamError(`page: The browser disconnected before responding. ${openHint}`, 'disconnected')).toBeFalse();
+    expect(upstreamError(`No browser is connected to the Tidewave control page. ${openHint}`, 'no-browser')).toBeTrue();
+    expect(upstreamError('No browser is connected to the Tidewave control page.', 'no-browser')).toBeFalse();
   });
 
   test('a disconnect mid-eval says it may have run and never suggests a retry', () => {

@@ -7,7 +7,6 @@ import {
   browserWait,
   checkCode,
   clientNames,
-  clientRenamed,
   mayHaveRun,
   noAnswer,
   noTab,
@@ -304,7 +303,6 @@ describe('agent rules', () => {
       ['sql', 'select 1'],
       ['call', 'project_eval', '{}'],
       ['session', 'new'],
-      ['session', 'ls'],
       ['eval', 'calm-fox#1', '1'],
       ['canvas', 'new'],
     ])
@@ -316,6 +314,7 @@ describe('agent rules', () => {
       ['docs', 'Enum'],
       ['src', 'Enum'],
       ['status'],
+      ['session', 'ls'],
       ['help'],
       ...['get_logs', 'get_docs', 'get_source_location'].map((tool) => ['call', tool]),
     ])
@@ -1148,7 +1147,7 @@ describe('client liveness and lost-client states', () => {
     expect(result.lines[0]).not.toMatch(/once more|are dead/);
     expect(evals(f)).toHaveLength(2);
   });
-  test('no-owner with the name gone for 10 s: a renamed client kills the sid; no client keeps it waiting', async () => {
+  test('no-owner with the name gone for 10 s keeps the sid waiting, even with another client connected', async () => {
     let names = ['other-owl'];
 
     const f = await liveFixture(
@@ -1166,7 +1165,12 @@ describe('client liveness and lost-client states', () => {
     await f.run('session', 'new');
     names = ['other-owl'];
     f.calls.length = 0;
-    expect((await stderrOf(f, ['eval', 'calm-fox#1', '1'])).lines).toEqual([clientRenamed(f.mcp.port, ['calm-fox#1'])]);
+    // Names are app-wide: another client (another tab, or a new one) never proves this sid's tab was reloaded.
+    const other = await stderrOf(f, ['eval', 'calm-fox#1', '1']);
+    expect(other.lines).toEqual([
+      tabNotAnswering(f.mcp.port, true, 'no browser client for sid calm-fox#1 came back within 10 s', ['calm-fox#1']),
+    ]);
+    expect(other.lines[0]).not.toContain('are dead');
     expect(evals(f)).toHaveLength(1);
     names = [];
     expect((await stderrOf(f, ['eval', 'calm-fox#1', '1'])).lines).toEqual([
@@ -1175,6 +1179,112 @@ describe('client liveness and lost-client states', () => {
     // The tab itself is gone: tw open in the background, then session new.
     f.tabs.length = 0;
     expect((await stderrOf(f, ['eval', 'calm-fox#1', '1'])).lines).toEqual([noTab(f.mcp.port, ['calm-fox#1'])]);
+    expect(f.cdpMessages).toEqual([]);
+    expect(f.launches).toEqual([]);
+  });
+  test("a page error containing Tidewave's words is printed as it is and never retried", async () => {
+    // Tidewave passes a browser's reply through unchanged, so a page can echo the words after its eval ran.
+    for (const echoed of [
+      `Error: ${noOwner('calm-fox#1')}`,
+      `counter=1; ${noOwner('calm-fox#1')}`,
+      noOwner('calm-fox#2'),
+      `Error: ${disconnected}`,
+    ]) {
+      const f = await liveFixture(
+        () => ['calm-fox'],
+        (args) =>
+          args.action === 'new-session'
+            ? text('Active session: calm-fox#1')
+            : isProbe(args)
+              ? text('ok')
+              : failed(echoed),
+      );
+
+      await f.run('session', 'new');
+      f.calls.length = 0;
+      const result = await stderrOf(f, ['eval', 'calm-fox#1', 'counter++; throw new Error(x)']);
+      expect(result.code).toBe(1);
+      expect(result.lines).toEqual([]);
+      expect(result.stdout).toEqual([rewriteOpenHint(echoed, f.mcp.port)]);
+      expect(f.calls).toHaveLength(1);
+    }
+  });
+  test('session ls under a pi baton is reading: client unknown, no project_eval', async () => {
+    const f = await liveFixture(
+      () => ['calm-fox'],
+      (args) => (args.action === 'new-session' ? text('Active session: calm-fox#1') : text('ok')),
+    );
+
+    f.tabs.push(page('tab1', `http://localhost:${f.mcp.port}/tidewave/connect`));
+    await f.run('session', 'new');
+    await writeBaton({ v: 1, holder: 'pi', worktree: f.root, at: 'now', by: 'take' });
+    f.calls.length = 0;
+    expect(await f.run('session', 'ls')).toBe(0);
+    expect(f.output).toEqual([expect.stringMatching(/^calm-fox#1 mine .* client:unknown$/)]);
+    expect(f.calls).toEqual([]);
+  });
+  test('session new --near: no owner, disconnect and timeout each name the state on stderr, never retried', async () => {
+    let near: CallToolResult | 'timeout' = failed(noOwner('calm-fox#1'));
+    let made = 0;
+
+    const f = await liveFixture(
+      () => ['calm-fox'],
+      (args) =>
+        args.action === 'new-session' && !args.sid
+          ? text(`Active session: calm-fox#${++made}`)
+          : args.action === 'new-session'
+            ? near === 'timeout'
+              ? text('unused')
+              : near
+            : text('ok'),
+    );
+
+    f.tabs.push(page('tab1', `http://localhost:${f.mcp.port}/tidewave/connect`));
+    await f.run('session', 'new');
+    const nearCalls = () => f.calls.filter((call) => call.args.action === 'new-session' && call.args.sid);
+
+    let result = await stderrOf(f, ['session', 'new', '--near', 'calm-fox#1']);
+    expect(result).toEqual({
+      code: 1,
+      lines: [
+        tabNotAnswering(f.mcp.port, true, 'no connected browser owns sid calm-fox#1, so no session was made', [
+          'calm-fox#1',
+        ]),
+      ],
+      stdout: [],
+    });
+    expect(nearCalls()).toHaveLength(1);
+    near = failed(disconnected);
+    result = await stderrOf(f, ['session', 'new', '--near', 'calm-fox#1']);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toEqual([]);
+    expect(result.lines[0]).toContain('A new session may have been made');
+    expect(nearCalls()).toHaveLength(2);
+    near = 'timeout';
+    const real = f.deps.connect;
+
+    f.deps.connect = async (port) => {
+      const client = await real(port);
+
+      return {
+        close: () => client.close(),
+        listTools: () => client.listTools(),
+        callTool: async (name, args, options) => {
+          if (name === 'browser_eval' && args?.sid) {
+            const error = new Error('MCP request timed out after 600000ms');
+            error.name = 'McpTimeoutError';
+            throw error;
+          }
+
+          return client.callTool(name, args, options);
+        },
+      };
+    };
+
+    result = await stderrOf(f, ['session', 'new', '--near', 'calm-fox#1']);
+    expect(result.code).toBe(1);
+    expect(result.lines[0]).toContain('no answer in 600 s');
+    expect(await sessions(f.deps.env.TW_STATE_DIR!, f.mcp.port)).toHaveLength(1);
     expect(f.cdpMessages).toEqual([]);
     expect(f.launches).toEqual([]);
   });

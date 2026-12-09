@@ -313,15 +313,32 @@ export const signInNeeded = (port?: number) => {
 };
 
 /**
- * Tidewave 0.9.2's browser errors (`mcp/tools/browser.ex`), matched exactly. NO_BROWSER: the new-session broadcast found
- * no client, or none answered in 2×5 s. NO_SID_CLIENT: the sid's client name is not registered, so the eval never ran.
- * DISCONNECTED: the client's socket died while the eval was out, so it may have run.
+ * Tidewave 0.9.2's browser errors (`mcp/tools/browser.ex`). NO_BROWSER: the new-session broadcast found no client, or
+ * none answered in 2×5 s. NO_SID_CLIENT: the sid's client name is not registered, so the eval never ran. DISCONNECTED:
+ * the client's socket died while the eval was out, so it may have run.
  */
 export const NO_BROWSER = 'No browser is connected to the Tidewave control page.';
 export const NO_SID_CLIENT = 'No connected browser owns sid';
 export const DISCONNECTED = 'The browser disconnected before responding.';
 
 const openHint = 'Use the `open` command \\(or similar\\) to open \\S+\\/tidewave in the browser and try again\\.?';
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Whether `text` is the whole of Tidewave's own error, not a page's error or log that merely contains its words: Tidewave
+ * passes a browser's reply through unchanged, so only the complete server text, for this sid, can stand for "the eval
+ * never ran". A retry hangs on this match, so it stays exact.
+ */
+export function upstreamError(text: string, kind: 'no-browser' | 'disconnected' | 'no-sid-client', sid = ''): boolean {
+  if (kind === 'no-sid-client')
+    return (
+      text ===
+      `${NO_SID_CLIENT} "${sid}". It may have disconnected — call browser_eval({"action": "new-session"}) to start a new one.`
+    );
+
+  return new RegExp(`^${escape(kind === 'no-browser' ? NO_BROWSER : DISCONNECTED)} ${openHint}$`).test(text);
+}
 
 /** What a lost client means for an agent that may not reload, close or re-open the tab; never "retry once more". */
 export const lostClient = (port?: number) =>
@@ -334,7 +351,7 @@ export const lostClient = (port?: number) =>
 export function rewriteOpenHint(text: string, port?: number): string {
   return text
     .replace(
-      new RegExp(`${DISCONNECTED.replace(/\./g, '\\.')} ${openHint}`, 'g'),
+      new RegExp(`${escape(DISCONNECTED)} ${openHint}`, 'g'),
       "The browser disconnected before responding, so the eval may have run: check the page's state before repeating it (tw status shows each sid's client state).",
     )
     .replace(new RegExp(openHint, 'g'), lostClient(port))
