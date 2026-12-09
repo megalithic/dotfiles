@@ -328,7 +328,9 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /**
  * Whether `text` is the whole of Tidewave's own error, not a page's error or log that merely contains its words: Tidewave
  * passes a browser's reply through unchanged, so only the complete server text, for this sid, can stand for "the eval
- * never ran". A retry hangs on this match, so it stays exact.
+ * never ran". A retry hangs on this match, so it stays exact. Read, not run: the Connect client of 2026-12-09 starts
+ * every reply to an eval that ran with a fixed header, so a page can't produce this text; that client loads from
+ * tidewave.ai and can change, so recheck it when Tidewave moves (README).
  */
 export function upstreamError(text: string, kind: 'no-browser' | 'disconnected' | 'no-sid-client', sid = ''): boolean {
   if (kind === 'no-sid-client')
