@@ -157,9 +157,10 @@ Rules:
 ### 1. Connect Tidewave
 
 Follow "Tidewave" in `~/.ultimate/AGENTS.md`. Run `tw session new` and note
-the `sid` it prints. If it reports no browser connected, run `tw session new`
-once more; report a second failure to the user instead of retrying. Sessions
-change whenever the browser drops; when reconnected, use the new `sid`.
+the `sid` it prints. If it fails, its message names the state and the next
+step (no tab: `tw open`, then `tw session new`; a tab not answering: ask the
+user to bring it forward); follow it once and don't retry in a loop. A sid dies
+when the page gets a new client (a reload or redirect); then use the new `sid`.
 
 ### 2. Claim the recorder and turn vision mode on
 

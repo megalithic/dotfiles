@@ -9,6 +9,7 @@ import {
   listing,
   openApp,
   ownApps,
+  lostClient,
   rewriteOpenHint,
   signInNeeded,
   type Run,
@@ -455,5 +456,25 @@ describe('tidewave error rewriting', () => {
     expect(mapped).not.toContain(refusal);
     expect(rewriteOpenHint(refusal)).toContain('http://localhost:<port>/tidewave/connect');
     expect(rewriteOpenHint('ReferenceError: nope', 4123)).toBe('ReferenceError: nope');
+  });
+
+  // Tidewave 0.9.2's texts, from lib/tidewave/mcp/tools/browser.ex, as the in-process tool receives them.
+  const openHint =
+    'Use the `open` command (or similar) to open http://localhost:4000/tidewave in the browser and try again';
+
+  test('a lost client names both states and who acts, never "once more"', () => {
+    const mapped = rewriteOpenHint(`No browser is connected to the Tidewave control page. ${openHint}`, 4123);
+    expect(mapped).toBe(`No browser is connected to the Tidewave control page. ${lostClient(4123)}`);
+    expect(mapped).toContain('if connectTab is false, run tw open');
+    expect(mapped).toContain('ask Seth on a card to bring http://localhost:4123/tidewave/connect to the front once');
+    expect(mapped).not.toMatch(/once more|Use the `open`/);
+  });
+
+  test('a disconnect mid-eval says it may have run and never suggests a retry', () => {
+    const mapped = rewriteOpenHint(`The browser disconnected before responding. ${openHint}`, 4123);
+    expect(mapped).toBe(
+      "The browser disconnected before responding, so the eval may have run: check the page's state before repeating it (tw status shows each sid's client state).",
+    );
+    expect(mapped).not.toMatch(/once more|tw open|Use the `open`/);
   });
 });

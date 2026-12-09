@@ -313,14 +313,30 @@ export const signInNeeded = (port?: number) => {
 };
 
 /**
+ * Tidewave 0.9.2's browser errors (`mcp/tools/browser.ex`), matched exactly. NO_BROWSER: the new-session broadcast found
+ * no client, or none answered in 2×5 s. NO_SID_CLIENT: the sid's client name is not registered, so the eval never ran.
+ * DISCONNECTED: the client's socket died while the eval was out, so it may have run.
+ */
+export const NO_BROWSER = 'No browser is connected to the Tidewave control page.';
+export const NO_SID_CLIENT = 'No connected browser owns sid';
+export const DISCONNECTED = 'The browser disconnected before responding.';
+
+const openHint = 'Use the `open` command \\(or similar\\) to open \\S+\\/tidewave in the browser and try again\\.?';
+
+/** What a lost client means for an agent that may not reload, close or re-open the tab; never "retry once more". */
+export const lostClient = (port?: number) =>
+  `The Connect tab's browser client is gone or not answering. Run tw status: if connectTab is false, run tw open (it opens a tab in the background), then tw session new; if the tab is listed, ask Seth on a card to bring http://localhost:${port ?? '<port>'}/tidewave/connect to the front once. Don't retry in a loop; never \`open\`, bare /tidewave, or a reload.`;
+
+/**
  * Rewrite upstream errors whose own advice misleads agents. The generic opener would duplicate the Connect client and
- * lose its sessions; the sign-in refusal says nothing about who acts.
+ * lose its sessions; a disconnect mid-eval may already have run it; the sign-in refusal says nothing about who acts.
  */
 export function rewriteOpenHint(text: string, port?: number): string {
   return text
     .replace(
-      /Use the `open` command \(or similar\) to open \S+\/tidewave in the browser and try again\.?/g,
-      "The Connect tab's browser client is gone: run `tw session new` once more; if no browser connects, ask Seth on a card. Never `open`, bare /tidewave, or a reload.",
+      new RegExp(`${DISCONNECTED.replace(/\./g, '\\.')} ${openHint}`, 'g'),
+      "The browser disconnected before responding, so the eval may have run: check the page's state before repeating it (tw status shows each sid's client state).",
     )
+    .replace(new RegExp(openHint, 'g'), lostClient(port))
     .replaceAll(SIGN_IN_REFUSAL, signInNeeded(port));
 }

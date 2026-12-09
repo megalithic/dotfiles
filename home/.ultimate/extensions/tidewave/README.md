@@ -32,7 +32,7 @@ Links go through the same path:
 
 The link path accepts a `127.0.0.1` link and opens it on `localhost`, since `allowed_origins` (`//*.localhost`) rejects `127.0.0.1` on `/ws`. `open` reveals nothing beyond a loopback Tidewave tab, and it never attaches CDP sessions to a page, unlike `attach`.
 
-The `tidewave` tool rewrites Tidewave's "use the `open` command … /tidewave" error to the recovery in "Tidewave": run `tw session new` once more, then ask Seth on a card; never `tw open`.
+The `tidewave` tool rewrites Tidewave's "use the `open` command … /tidewave" error (`rewriteOpenHint`) to the recovery in "Tidewave": `tw status`, then `tw open` only when the port has no Connect tab, or one card asking Seth to bring a listed tab forward; after "The browser disconnected before responding." it says the eval may have run. It never says to retry once more. `tw` goes further: it classifies Tidewave's lost-client errors itself (no tab, a listed tab whose client is gone or silent, a renamed client) and prints one stderr line, exit 1.
 
 ### Toolbar routing and Inspect
 

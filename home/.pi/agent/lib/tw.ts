@@ -11,6 +11,9 @@ import type { McpClient } from '@earendil-works/pi-mcp';
 import {
   appPorts,
   connect,
+  DISCONNECTED,
+  NO_BROWSER,
+  NO_SID_CLIENT,
   rewriteOpenHint,
   run,
   SIGN_IN_REFUSAL,
@@ -120,6 +123,11 @@ export function target(arg: string, path?: string): Target | undefined {
 export type Tab = { id: string; type: string; url: string };
 
 export function pick(tabs: Tab[], port: number, url: string): Tab | undefined {
+  return candidates(tabs, port, url)[0];
+}
+
+/** Every page that could be the tab for this port and url, best first. */
+function candidates(tabs: Tab[], port: number, url: string): Tab[] {
   const wanted = new URL(url);
 
   const found = tabs.filter((tab) => {
@@ -143,7 +151,7 @@ export function pick(tabs: Tab[], port: number, url: string): Tab | undefined {
   const rank = (tab: Tab) =>
     tab.url.replace(/\/+$/, '') === url.replace(/\/+$/, '') ? 0 : connectPath(new URL(tab.url).pathname) ? 1 : 2;
 
-  return found.sort((a, b) => rank(a) - rank(b))[0];
+  return found.sort((a, b) => rank(a) - rank(b));
 }
 
 export const stateDirectory = (env: Env) => env.TW_STATE_DIR || join(homedir(), '.local', 'state', 'tw');
@@ -278,7 +286,8 @@ async function safeRead(file: string): Promise<string> {
   }
 }
 
-export type Session = { sid: string; owner: string; root: string; port: number; createdAt: string };
+/** targetId: the port's only Connect tab when the session was made (CDP), so a sid from a closed tab reads as dead. */
+export type Session = { sid: string; owner: string; root: string; port: number; createdAt: string; targetId?: string };
 
 /** The hook is injected by Ultimate's bash tool; never infer identity from the hub or worktree. */
 export function ultimateConversation(env: Env): string | undefined {
@@ -570,10 +579,80 @@ export async function resolveApp(
 export const browserWait =
   'Enum.find_value(1..200, fn _ -> Tidewave.BrowserSessions.list_clients() != [] || (Process.sleep(50) && nil) end) || :timeout';
 
+/**
+ * The names of the app's connected Connect clients, joined by spaces, after waiting up to `rounds` × 50 ms for every
+ * name in `arguments` (a client reconnecting under its own name takes 1 to 3 s). Names only: never sessions or sids.
+ */
+export const clientNames = (rounds: number) =>
+  `names = fn -> Enum.map(Tidewave.BrowserSessions.list_clients(), &elem(&1, 0)) end\n(Enum.find_value(1..${rounds}, fn _ -> n = names.(); if Enum.all?(arguments, &(&1 in n)), do: n, else: Process.sleep(50) && nil end) || names.()) |> Enum.join(" ")`;
+
+/** project_eval prints the joined string inspected (`"calm-fox mighty-cobra"`); anything else is unknown. */
+export function parseNames(text: string): string[] | undefined {
+  const match = /"([a-z0-9 -]*)"\s*$/.exec(text.trim());
+
+  return match ? match[1]!.split(' ').filter(Boolean) : undefined;
+}
+
+/** The client name a sid belongs to (Tidewave's parse_sid: the part before `#`). */
+export const clientOf = (sid: string) => sid.split('#')[0]!;
+
+const connectUrl = (port: number) => `http://localhost:${port}/tidewave/connect`;
+
+const deadList = (sids: string[]) => (sids.length ? `your sids ${sids.join(', ')} are dead` : 'you have no sids on it');
+
+/** State 1: Helium lists no Connect tab for the port. tw open creates one in the background, never focused. */
+export const noTab = (port: number, dead: string[]) =>
+  `Helium has no Connect tab for port ${port}, so ${deadList(dead)}. Run tw open (it opens one in the background), then tw session new.`;
+
+/**
+ * State 3: the tab is listed (or unknown: CDP unreadable), but its client is not connected or not answering. Measured
+ * on a hidden tab: the same sid failed and answered again later untouched, so this says "may recover", never "dead".
+ */
+export const tabNotAnswering = (
+  port: number,
+  listed: boolean | undefined,
+  why: string,
+  waiting: string[] = [],
+  dead: string[] = [],
+) =>
+  `${listed === undefined ? `port ${port}'s Connect tab could not be checked (Helium's tab list was unreadable), and` : `port ${port}'s Connect tab is listed, but`} ${why}. A hidden tab is throttled and often recovers by itself within minutes${waiting.length ? `; ${waiting.join(', ')} work again if its client comes back under the same name` : ''}${dead.length ? `; ${dead.join(', ')} are dead (their Connect tab is gone)` : ''}. The sure way is Seth bringing ${connectUrl(port)} to the front once: ask him on a card instead of retrying in a loop, and never reload, close or re-open the tab.`;
+
+/** The tab's client now has another name (a reload, or a taken name): those sids can never answer again. */
+export const clientRenamed = (port: number, dead: string[]) =>
+  `port ${port}'s Connect tab now has a browser client under another name (the page was reloaded), so ${deadList(dead)}. Run tw session new for a new sid; never reload, close or re-open the tab.`;
+
+/** The client dropped while the eval was out (Tidewave's DISCONNECTED), so it may have run: never repeated. */
+export const mayHaveRun = (sid: string) =>
+  `sid ${sid}: ${DISCONNECTED} The eval may have run: check the page's state before repeating it (tw status shows ${sid}'s client state).`;
+
+/** tw eval's own MCP wait ran out; Tidewave itself waits without a limit, so the eval may still run in the page. */
+export const noAnswer = (sid: string, seconds: number) =>
+  `sid ${sid}: no answer in ${seconds} s (Tidewave waits without a limit; a hidden tab may be throttled), so the eval may still run in the page: check its state before repeating it.`;
+
+/**
+ * What tw can say about a sid's client, from Tidewave's registry of client names and Helium's tab list. Never "this
+ * session works": connected: its client name is registered (a hidden tab may still not answer); absent: not
+ * registered now (a hidden tab reconnects within seconds; a reloaded one never does); dead: the Connect tab it was
+ * made in is gone; unknown: a read could not run (no app answer, a pi baton) and CDP showed nothing dead.
+ */
+export type ClientState = 'connected' | 'absent' | 'dead' | 'unknown';
+
+export function clientState(
+  session: Pick<Session, 'sid' | 'targetId'>,
+  names: string[] | undefined,
+  tabs: Tab[] | undefined,
+): ClientState {
+  if (tabs && (session.targetId ? !tabs.some((tab) => tab.id === session.targetId) : !tabs.length)) return 'dead';
+
+  if (!names) return 'unknown';
+
+  return names.includes(clientOf(session.sid)) ? 'connected' : 'absent';
+}
+
 const helpTopics = {
   open: "Run tw open once from your worktree. It reports the port's Connect tab when it exists, or opens one in the background; it never focuses Helium.\n--link <url|port> [path] is for Seth's link clicks, not agents; only those bring the tab forward.",
   sessions:
-    "tw open; tw session new; keep the returned sid. Use tw session new --near SID for another session in that tab.\ntw eval SID \"await browser.reload('/path')\"; log in as the project docs say. browser.eval takes a function; report with console.log.\nHand Seth one Connect URL, the page and the sids in an ask card. If sessions vanish while the tab exists, run tw session new; if no browser connects, ask Seth on a card. Never run tw open to wake a tab.\nA new port needs Seth's one-time Tidewave sign-in in its Connect tab; tw session new and tw eval say so, and then you ask him on a card.",
+    "tw open; tw session new; keep the returned sid. Use tw session new --near SID for another session in that tab.\ntw eval SID \"await browser.reload('/path')\"; log in as the project docs say. browser.eval takes a function; report with console.log.\nHand Seth one Connect URL, the page and the sids in an ask card. tw status and tw session ls give each sid's client: connected (registered, which doesn't mean it answers), absent, dead (its tab is gone) or unknown.\nA hidden tab's client drops about every minute and reconnects under the same name; tw eval waits for it and retries once by itself, only when the eval never ran. When tw session new or tw eval fails it says which state the port is in: no Connect tab (run tw open, then tw session new), or a tab whose client is gone or not answering (ask Seth on a card to bring it forward once). Don't retry in a loop; never run tw open to wake a tab. After a disconnect mid-eval the eval may have run: check before repeating it.\nA new port needs Seth's one-time Tidewave sign-in in its Connect tab; tw session new and tw eval say so, and then you ask him on a card.",
   variants:
     'Use UI variants inside a real page: data-tw-container on a wrapper, data-tw-variant on alternatives; enable the toolbar UI Variants toggle. Exact attribute grammar remains unverified.\nFor real forms avoid duplicate field ids: use one dev route and one session per variant, plus an index that frames them. Use tw session new --near SID to keep sessions in one tab.',
   canvas:
@@ -769,6 +848,78 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
 
   const textOf = (result: Awaited<ReturnType<Client['callTool']>>) => rewriteOpenHint(rawText(result), port);
 
+  /** Helium's Connect tabs for this port, or undefined when CDP can't be read. Read-only. */
+  const connectTabs = async (): Promise<Tab[] | undefined> => {
+    try {
+      const tabs = await cdp('/json/list', deps);
+
+      return isTargetList(tabs) ? candidates(tabs.filter(isPage), port, connectUrl(port)) : undefined;
+    } catch {
+      return;
+    }
+  };
+
+  /** The connected client names, waiting up to `rounds` × 50 ms for `wanted`; undefined when the read can't run. */
+  const clientList = async (rounds = 1, wanted: string[] = []): Promise<string[] | undefined> => {
+    // Under a pi baton project_eval is a writing tool for everyone but that pi, so tw never calls it there.
+    if (baton?.holder === 'pi' && !piCaller) return;
+
+    try {
+      const result = await call('project_eval', { code: clientNames(rounds), arguments: wanted });
+
+      return result.isError ? undefined : parseNames(rawText(result));
+    } catch {
+      return;
+    }
+  };
+
+  /**
+   * Name the state a port is in once its client is missing or silent; every outcome is one stderr line, exit 1.
+   * `sid`: the eval's own sid. Only then can another live name mean a reload: after a failed session new, a
+   * registered client is the one not answering, and "run tw session new" would loop.
+   */
+  const lostState = async (why: string, recorded: Session[], sid?: string): Promise<TwError> => {
+    const tabs = await connectTabs();
+    const own = recorded.filter((session) => ownsSession(session, mine, root, port));
+
+    if (tabs && !tabs.length)
+      return new TwError(
+        noTab(
+          port,
+          own.map((session) => session.sid),
+        ),
+        1,
+      );
+    const names = await clientList();
+
+    // The eval already waited 10 s for its own name; another name live meanwhile means the page has a new client.
+    if (sid && names?.length && !names.includes(clientOf(sid)))
+      return new TwError(
+        clientRenamed(
+          port,
+          own.flatMap((session) =>
+            clientOf(session.sid) === clientOf(sid) || clientState(session, names, tabs) === 'dead'
+              ? [session.sid]
+              : [],
+          ),
+        ),
+        1,
+      );
+    // Without the eval's own sid, a missing name may be a reconnect under way: only a closed tab is called dead.
+    const dead = own.filter((session) => clientState(session, names, tabs) === 'dead');
+
+    return new TwError(
+      tabNotAnswering(
+        port,
+        tabs ? true : undefined,
+        why,
+        own.flatMap((session) => (dead.includes(session) ? [] : [session.sid])),
+        dead.map((session) => session.sid),
+      ),
+      1,
+    );
+  };
+
   const printResult = async (result: Awaited<ReturnType<Client['callTool']>>) => {
     for (const part of result.content) {
       if (part.type === 'text') deps.print(rewriteOpenHint(part.text, port));
@@ -788,24 +939,20 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
 
   try {
     if (command === 'status') {
-      let connectTab: boolean | string = 'unknown';
-
-      try {
-        const tabs = await cdp('/json/list', deps);
-
-        if (!isTargetList(tabs)) throw new Error('malformed CDP tab list');
-        connectTab = !!pick(tabs.filter(isPage), port, `http://localhost:${port}/tidewave/connect`);
-      } catch {}
+      const tabs = await connectTabs();
+      const recorded = await sessions(directory, port);
+      const names = recorded.length ? await clientList() : undefined;
 
       const status = {
         root,
         ports,
         port,
-        connectTab,
+        connectTab: tabs ? !!tabs.length : 'unknown',
         baton: baton?.holder ?? null,
-        sessions: (await sessions(directory, port)).map((session) => ({
+        sessions: recorded.map((session) => ({
           ...session,
           mine: ownsSession(session, mine, root, port),
+          client: clientState(session, names, tabs),
         })),
       };
 
@@ -833,8 +980,14 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
       const recorded = await sessions(directory, port);
 
       if (args[0] === 'ls') {
+        const tabs = recorded.length ? await connectTabs() : undefined;
+        const names = recorded.length ? await clientList() : undefined;
+
+        // The client state goes last: the owner itself may contain spaces, and callers read the first fields.
         for (const session of recorded)
-          deps.print(`${session.sid} ${ownsSession(session, mine, root, port) ? 'mine' : 'other'} ${session.owner}`);
+          deps.print(
+            `${session.sid} ${ownsSession(session, mine, root, port) ? 'mine' : 'other'} ${session.owner} client:${clientState(session, names, tabs)}`,
+          );
 
         return 0;
       }
@@ -847,27 +1000,34 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
       if (waiting.isError) return printResult(waiting);
 
       if (textOf(waiting).includes(':timeout'))
-        throw new TwError(
-          `no browser is connected to port ${port}'s Connect page: run tw session new once more; if it fails again, ask Seth on a card (tw status shows whether the Connect tab exists)`,
-          1,
-        );
+        throw await lostState('no browser client connected within 10 s', recorded);
 
       const result = await call(
         'browser_eval',
         near ? { action: 'new-session', sid: near } : { action: 'new-session' },
       );
 
+      // Tidewave's broadcast found a client registered but none answered in 2×5 s, or none at all.
+      if (result.isError && rawText(result).includes(NO_BROWSER))
+        throw await lostState('its browser client did not answer the new-session request', recorded);
+
       if (result.isError) return printResult(result);
       const sid = /[a-z]+-[a-z]+#\d+/.exec(textOf(result))?.[0];
 
       if (!sid) throw new TwError(`browser_eval returned no sid: ${textOf(result)}`, 1);
-      await recordSession(directory, {
+      // The port's only Connect tab, so a later status can tell a closed tab's sids apart; none when ambiguous.
+      const tabs = await connectTabs();
+
+      const session: Session = {
         sid,
         owner: requireOwner(mine, deps.env),
         root,
         port,
         createdAt: new Date().toISOString(),
-      });
+      };
+
+      if (tabs?.length === 1) session.targetId = tabs[0]!.id;
+      await recordSession(directory, session);
 
       // A Connect tab without Tidewave's sign-in (kept per origin, so per port) hands out sessions that refuse every
       // eval. Probe once with an expression that touches nothing and logs nothing; any other outcome is left to the
@@ -892,10 +1052,52 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
     }
 
     if (command === 'eval') {
-      requireSession(await sessions(directory, port), args[0]!, mine, root, port);
+      const recorded = await sessions(directory, port);
+      const sid = args[0]!;
+      requireSession(recorded, sid, mine, root, port);
 
-      return printResult(
-        await call('browser_eval', { action: 'eval', sid: args[0], action_inputs: { code: evalCode } }),
+      const evaluate = async () => {
+        try {
+          return await call('browser_eval', { action: 'eval', sid, action_inputs: { code: evalCode } });
+        } catch (error) {
+          if (error instanceof Error && error.name === 'McpTimeoutError') throw new TwError(noAnswer(sid, 600), 1);
+          throw error;
+        }
+      };
+
+      // The sign-in refusal and every other outcome print as before; only the lost-client errors are classified.
+      const outcome = async (result: Awaited<ReturnType<Client['callTool']>>) => {
+        const text = result.isError ? rawText(result) : '';
+
+        if (text.includes(SIGN_IN_REFUSAL)) return printResult(result);
+
+        // The client's socket died while the eval was out: it may have run, so never repeat it.
+        if (text.includes(DISCONNECTED)) throw new TwError(mayHaveRun(sid), 1);
+
+        return text.includes(NO_SID_CLIENT) ? undefined : printResult(result);
+      };
+
+      const first = await outcome(await evaluate());
+
+      if (first !== undefined) return first;
+      // The sid's client name isn't registered, so the eval never ran. A hidden tab reconnects under the same name
+      // within seconds: wait up to 10 s for it and retry once.
+      const names = await clientList(200, [clientOf(sid)]);
+
+      if (names?.includes(clientOf(sid))) {
+        const second = await outcome(await evaluate());
+
+        if (second !== undefined) return second;
+
+        throw await lostState(`sid ${sid}'s client dropped again before tw's single retry ran`, recorded, sid);
+      }
+
+      throw await lostState(
+        names
+          ? `no browser client for sid ${sid} came back within 10 s`
+          : `no connected browser owns sid ${sid}, and tw could not read the client names to wait for it`,
+        recorded,
+        sid,
       );
     }
 
