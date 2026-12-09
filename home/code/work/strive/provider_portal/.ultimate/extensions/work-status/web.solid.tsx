@@ -17,7 +17,7 @@ import {
   useDocOf,
   useNow,
 } from '@/sdk/solid'
-import { DOCUMENT, deployCommand, runsLatest } from './lib.ts'
+import { DOCUMENT, deployCommand, runsLatest, target } from './lib.ts'
 import type { Live, Pull, Status, Step } from './lib.ts'
 
 const PANEL = 'work-status'
@@ -264,13 +264,13 @@ function Row(props: { label: string; children: JSX.Element }) {
 function WorkStatus() {
   const status = useDocOf(() => ROOT, StatusDoc)
   // A new branch or deploy target in the document asks GitHub and the environment again.
-  const target = () => JSON.stringify([status()?.branch, status()?.deploy])
-  const live = useAction(LiveAction, null, { onError: keepLast, on: target })
+  const current = () => target(status())
+  const live = useAction(LiveAction, null, { onError: keepLast, on: current })
   const now = useNow(60_000)
-  // An answer for another branch than the document names now is not shown as current.
+  // An answer (or failure) for another branch or deploy target than the document names now is never shown as current.
   const value = createMemo(() => {
     const data = live.data()
-    return data && data.branch === status()?.branch ? data : undefined
+    return data && data.target === current() ? data : undefined
   })
   const env = () => status()?.deploy?.env ?? 'sandbox'
   const latest = () => {

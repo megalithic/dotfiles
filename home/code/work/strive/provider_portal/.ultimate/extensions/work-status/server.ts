@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context';
 import { defineDoc, defineExtension, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable';
 import type { Harness } from '@earendil-works/pi-durable';
-import { DOCUMENT, initial, isSha, pull, setStatus, version } from './lib.ts';
+import { branchHead, DOCUMENT, initial, pull, setStatus, target, version } from './lib.ts';
 import type { GhPull, Live, Part, Status } from './lib.ts';
 
 type ActionContext = {
@@ -32,28 +32,7 @@ const failure = (error: unknown) => {
   return (stderr || message || 'failed').trim().split('\n')[0]!.slice(0, 200);
 };
 
-/** The branch's head on GitHub; `sha: null` when GitHub has no such branch, with the local head when there is one. */
-async function head(exec: ActionContext['exec'], cwd: string, branch: string): Promise<Live['head']> {
-  try {
-    const { stdout } = await exec('gh', ['api', `repos/{owner}/{repo}/branches/${branch}`, '--jq', '.commit.sha'], {
-      cwd,
-    });
-    const sha = stdout.trim();
-    return isSha(sha) ? { status: 'ok', value: { sha } } : { status: 'error', reason: 'GitHub gave no commit sha' };
-  } catch (error) {
-    if (!/HTTP 404|Not Found|Branch not found/i.test((error as { stderr?: string }).stderr ?? ''))
-      return { status: 'error', reason: failure(error) };
-    const local = await exec('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`], {
-      cwd,
-    }).then(
-      ({ stdout }) => stdout.trim(),
-      () => '',
-    );
-    return { status: 'ok', value: { sha: null, ...(isSha(local) ? { local } : {}) } };
-  }
-}
-
-const PULL_FIELDS = 'number,title,url,state,isDraft,headRefOid,reviewDecision,statusCheckRollup';
+const PULL_FIELDS = 'number,title,url,state,isDraft,headRefOid,isCrossRepository,reviewDecision,statusCheckRollup';
 
 async function pullOf(exec: ActionContext['exec'], cwd: string, branch: string): Promise<Live['pull']> {
   try {
@@ -113,11 +92,18 @@ async function live(_args: unknown, { exec, host, signal }: ActionContext): Prom
   const branch = status.branch;
   const cwd = host.projectRoot;
   const [headPart, pullPart, envPart] = await Promise.all([
-    branch ? head(exec, cwd, branch) : missing('no branch in the status document'),
+    branch ? branchHead(exec, cwd, branch, failure) : missing('no branch in the status document'),
     branch ? pullOf(exec, cwd, branch) : missing('no branch in the status document'),
     status.deploy ? deployed(status.deploy.versionUrl, signal) : missing('no deploy target in the status document'),
   ]);
-  return { at: Date.now(), ...(branch ? { branch } : {}), head: headPart, pull: pullPart, env: envPart };
+  return {
+    at: Date.now(),
+    target: target(status),
+    ...(branch ? { branch } : {}),
+    head: headPart,
+    pull: pullPart,
+    env: envPart,
+  };
 }
 
 export const actions = {

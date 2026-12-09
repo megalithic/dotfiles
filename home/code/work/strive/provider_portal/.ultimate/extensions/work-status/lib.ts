@@ -186,6 +186,8 @@ export type GhPull = {
   state: string;
   isDraft: boolean;
   headRefOid: string;
+  /** A pull request from a fork's branch of the same name: never this repository's head. */
+  isCrossRepository: boolean;
   reviewDecision: string | null;
   statusCheckRollup: Check[] | null;
 };
@@ -201,8 +203,12 @@ export type Pull = {
   review: Review;
 };
 
-/** The branch's pull request: the open one first, else the newest; none when the list is empty. */
-export function pull(pulls: GhPull[]): Pull | undefined {
+/**
+ * The branch's pull request from this repository (fork branches of the same name are left out): the open one first,
+ * else the newest; none when nothing is left.
+ */
+export function pull(all: GhPull[]): Pull | undefined {
+  const pulls = all.filter((item) => !item.isCrossRepository);
   const chosen = pulls.find((item) => item.state === 'OPEN') ?? pulls.toSorted((a, b) => b.number - a.number)[0];
   if (!chosen) return undefined;
   const state = chosen.state === 'OPEN' ? 'open' : chosen.state === 'MERGED' ? 'merged' : 'closed';
@@ -251,11 +257,52 @@ export type Part<T> =
   | { status: 'missing'; reason: string }
   | { status: 'error'; reason: string };
 
-/** The `live` action's answer. `head` is `none` when the branch is not on GitHub as of `at`. */
+/** What a live answer was asked for: the document's branch and deploy target, compared whole by the panel. */
+export const target = (status: Pick<Status, 'branch' | 'deploy'> | null | undefined) =>
+  JSON.stringify([status?.branch ?? null, status?.deploy?.env ?? null, status?.deploy?.versionUrl ?? null]);
+
+/** The `live` action's answer. `head` has `sha: null` when the branch is not on GitHub as of `at`. */
 export type Live = {
   at: number;
+  /** `target()` of the document this answer read: an answer for another target is never shown as current. */
+  target: string;
   branch?: string;
   head: Part<{ sha: string } | { sha: null; local?: string }>;
   pull: Part<Pull | null>;
   env: Part<{ sha: string; branch?: string; url: string }>;
 };
+
+/** `exec` of an action: rejects on a non-zero exit with the error's `stderr`. */
+export type Exec = (command: string, args: string[], options?: { cwd?: string }) => Promise<{ stdout: string }>;
+
+/** The branch's head on GitHub; `sha: null` when GitHub has no such branch, with the local head when there is one. */
+export async function branchHead(
+  exec: Exec,
+  cwd: string,
+  branch: string,
+  failure: (error: unknown) => string,
+): Promise<Live['head']> {
+  try {
+    const { stdout } = await exec('gh', ['api', `repos/{owner}/{repo}/branches/${branch}`, '--jq', '.commit.sha'], {
+      cwd,
+    });
+    const sha = stdout.trim();
+    return isSha(sha) ? { status: 'ok', value: { sha } } : { status: 'error', reason: 'GitHub gave no commit sha' };
+  } catch (error) {
+    if (!/HTTP 404/.test((error as { stderr?: string }).stderr ?? ''))
+      return { status: 'error', reason: failure(error) };
+    // GitHub also answers 404 for a repository gh cannot read: only a readable repository makes it "not pushed".
+    const readable = await exec('gh', ['api', 'repos/{owner}/{repo}', '--jq', '.full_name'], { cwd }).then(
+      ({ stdout }) => !!stdout.trim(),
+      () => false,
+    );
+    if (!readable) return { status: 'error', reason: 'GitHub answered 404 and the repository is not readable to gh' };
+    const local = await exec('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`], {
+      cwd,
+    }).then(
+      ({ stdout }) => stdout.trim(),
+      () => '',
+    );
+    return { status: 'ok', value: { sha: null, ...(isSha(local) ? { local } : {}) } };
+  }
+}

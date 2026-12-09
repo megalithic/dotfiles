@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  branchHead,
   branchName,
   deployCommand,
   initial,
   pull,
   runsLatest,
   setStatus,
+  target,
   version,
 } from '../../home/code/work/strive/provider_portal/.ultimate/extensions/work-status/lib.ts';
 import type { GhPull } from '../../home/code/work/strive/provider_portal/.ultimate/extensions/work-status/lib.ts';
@@ -82,6 +84,7 @@ const gh = (number: number, state: string, extra: Partial<GhPull> = {}): GhPull 
   isDraft: false,
   headRefOid: sha,
   reviewDecision: null,
+  isCrossRepository: false,
   statusCheckRollup: [],
   ...extra,
 });
@@ -118,4 +121,59 @@ test('deployCommand prints only a full sha and a non-production env', () => {
   expect(deployCommand('sandbox', sha)).toBe(`mise run deploy --env sandbox ${sha}`);
   expect(() => deployCommand('sandbox', 'aaaaaaa')).toThrow();
   expect(() => deployCommand('prod' as never, sha)).toThrow();
+});
+
+test('pull leaves out fork branches of the same name', () => {
+  expect(pull([gh(9, 'OPEN', { isCrossRepository: true })])).toBeUndefined();
+  expect(pull([gh(9, 'OPEN', { isCrossRepository: true }), gh(2, 'MERGED')])?.number).toBe(2);
+});
+
+test('target tells answers for another branch or deploy target apart', () => {
+  const deploy = { env: 'staging' as const, versionUrl: 'https://a.example/v' };
+  expect(target({ branch: 'b', deploy })).not.toBe(target({ branch: 'b', deploy: { ...deploy, env: 'sandbox' } }));
+  expect(target({ branch: 'b', deploy })).not.toBe(
+    target({ branch: 'b', deploy: { ...deploy, versionUrl: 'https://b.example/v' } }),
+  );
+  expect(target({ branch: 'b', deploy })).not.toBe(target({ branch: 'c', deploy }));
+  expect(target({ branch: 'b', deploy })).toBe(target({ branch: 'b', deploy: { ...deploy } }));
+});
+
+describe('branchHead', () => {
+  const gone = Object.assign(new Error('exit 1'), { stderr: 'gh: Not Found (HTTP 404)' });
+  const run = (answers: Record<string, () => string>) => (command: string, args: string[]) => {
+    const key = command === 'git' ? 'git' : args[1]!.includes('/branches/') ? 'branch' : 'repo';
+    return Promise.resolve().then(() => ({ stdout: answers[key]!() }));
+  };
+  const fail = (error: unknown) => (error as Error).message;
+  const raise = (error: Error) => () => {
+    throw error;
+  };
+
+  test('reads the head sha', async () => {
+    expect(await branchHead(run({ branch: () => `${sha}\n` }), '.', 'b', fail)).toEqual({
+      status: 'ok',
+      value: { sha },
+    });
+  });
+
+  test('a 404 in a readable repository is not pushed, with the local head', async () => {
+    const exec = run({ branch: raise(gone), repo: () => 'o/r', git: () => 'b'.repeat(40) });
+    expect(await branchHead(exec, '.', 'b', fail)).toEqual({
+      status: 'ok',
+      value: { sha: null, local: 'b'.repeat(40) },
+    });
+  });
+
+  test('a 404 when the repository is not readable is an error, never not pushed', async () => {
+    const exec = run({ branch: raise(gone), repo: raise(gone) });
+    expect(await branchHead(exec, '.', 'b', fail)).toMatchObject({ status: 'error' });
+  });
+
+  test('any other failure is an error', async () => {
+    const down = Object.assign(new Error('network down'), { stderr: 'connect: timeout' });
+    expect(await branchHead(run({ branch: raise(down) }), '.', 'b', fail)).toEqual({
+      status: 'error',
+      reason: 'network down',
+    });
+  });
 });

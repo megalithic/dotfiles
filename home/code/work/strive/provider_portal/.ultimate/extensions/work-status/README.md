@@ -11,9 +11,15 @@ Below: the ordered **steps** from the status document (state, who acts, a note, 
 
 The GitHub and environment parts are asked live when the panel opens, when the status document's branch or deploy target changes, and on Refresh; never from the document, and never polled. A failure shows as an error in its own row, never as the last answer.
 
+Invariants (keep them when changing the code):
+
+- **An answer belongs to one target.** Every `live` answer carries `target` (the document's branch, env and version URL it read); the panel shows only an answer whose `target` equals the document's current one, so an older answer or one still in flight for a previous branch or environment never appears as current.
+- **Unknown is never "not pushed".** A branch counts as not pushed only on a 404 for the branch while the repository itself is readable to `gh`; any other failure is an error.
+- **The pull request is this repository's.** Pull requests from a fork's branch of the same name (`isCrossRepository`) are left out.
+
 ## Actions
 
-- `live` → `{at, branch?, head, pull, env}`, each part `{status: 'ok', value}`, `{status: 'missing', reason}` or `{status: 'error', reason}`. Read-only: `gh api repos/{owner}/{repo}/branches/<branch>` (a 404 is "not pushed", then `git rev-parse` of the local branch), `gh pr list --head <branch> --state all`, and one GET to `deploy.versionUrl`: https only, no credentials or cookies, no redirects, 8 s and 64 KiB at most; only `git_sha` and `git_branch` are read from its JSON and the body is never returned.
+- `live` → `{at, target, branch?, head, pull, env}`, each part `{status: 'ok', value}`, `{status: 'missing', reason}` or `{status: 'error', reason}`. Read-only: `gh api repos/{owner}/{repo}/branches/<branch>` (a 404 is "not pushed", then `git rev-parse` of the local branch), `gh pr list --head <branch> --state all`, and one GET to `deploy.versionUrl`: https only, no credentials or cookies, no redirects, 8 s and 64 KiB at most; only `git_sha` and `git_branch` are read from its JSON and the body is never returned.
 - `setStatus {headline?, ticket?, branch?, deploy?, steps?}` → the stored status. Each field given replaces the stored one, `null` clears it, a field left out stays. It is the only write, to the `work-status.status` document on the root conversation, and records the time and the calling conversation.
   - `headline`: 1–200 characters.
   - `ticket: {url, title?}`: an https URL.
