@@ -303,10 +303,24 @@ export const listing = (app: Pick<App, 'root' | 'port'>, tools: Tool[]): string 
     ),
   ].join('\n');
 
-/** Upstream's generic opener would duplicate the Connect client and lose its sessions. */
-export function rewriteOpenHint(text: string): string {
-  return text.replace(
-    /Use the `open` command \(or similar\) to open \S+\/tidewave in the browser and try again\.?/g,
-    "The Connect tab's browser client is gone: run `tw session new` once more; if no browser connects, ask Seth on a card. Never `open`, bare /tidewave, or a reload.",
-  );
+/** Tidewave's refusal while a port's Connect tab has no sign-in token (kept per origin, so per port). */
+export const SIGN_IN_REFUSAL = 'Failed to verify Tidewave Connect free usage: Not authenticated';
+
+export const signInNeeded = (port?: number) => {
+  const url = `http://localhost:${port ?? '<port>'}/tidewave/connect`;
+
+  return `Connect on port ${port ?? '<port>'} is not signed in to Tidewave (Connect refuses every eval: not authenticated). Seth must bring ${url} to the front and press Sign in; ask him on a card, run nothing in the browser until he answers, and don't reload, close or re-open the tab. After he answers, retry the same call.`;
+};
+
+/**
+ * Rewrite upstream errors whose own advice misleads agents. The generic opener would duplicate the Connect client and
+ * lose its sessions; the sign-in refusal says nothing about who acts.
+ */
+export function rewriteOpenHint(text: string, port?: number): string {
+  return text
+    .replace(
+      /Use the `open` command \(or similar\) to open \S+\/tidewave in the browser and try again\.?/g,
+      "The Connect tab's browser client is gone: run `tw session new` once more; if no browser connects, ask Seth on a card. Never `open`, bare /tidewave, or a reload.",
+    )
+    .replaceAll(SIGN_IN_REFUSAL, signInNeeded(port));
 }

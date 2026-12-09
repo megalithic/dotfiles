@@ -222,7 +222,7 @@ export default function tidewave(host: Host) {
           try {
             if (!tool)
               return {
-                output: [{ type: 'text' as const, text: rewriteOpenHint(listing(app, await app.client.listTools())) }],
+                output: [{ type: 'text' as const, text: rewriteOpenHint(listing(app, await app.client.listTools()), app.port) }],
               };
             const result = await app.client.callTool(tool, args ?? {}, {
               signal: ctx.abortSignal,
@@ -231,13 +231,13 @@ export default function tidewave(host: Host) {
             });
             return {
               output: toLlmContent(result).map((part) =>
-                part.type === 'text' ? { ...part, text: rewriteOpenHint(part.text) } : part,
+                part.type === 'text' ? { ...part, text: rewriteOpenHint(part.text, app.port) } : part,
               ),
               isError: result.isError === true,
             };
           } catch (error) {
             return failure(
-              rewriteOpenHint(`Tidewave ${tool ?? 'tools/list'} at 127.0.0.1:${app.port} failed: ${message(error)}`),
+              rewriteOpenHint(`Tidewave ${tool ?? 'tools/list'} at 127.0.0.1:${app.port} failed: ${message(error)}`, app.port),
             );
           } finally {
             await app.client.close().catch(() => {});

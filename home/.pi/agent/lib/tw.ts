@@ -13,6 +13,8 @@ import {
   connect,
   rewriteOpenHint,
   run,
+  SIGN_IN_REFUSAL,
+  signInNeeded,
   worktreeRoot,
   type Run,
 } from '../../../.ultimate/extensions/tidewave/lib.ts';
@@ -571,7 +573,7 @@ export const browserWait =
 const helpTopics = {
   open: "Run tw open once from your worktree. It reports the port's Connect tab when it exists, or opens one in the background; it never focuses Helium.\n--link <url|port> [path] is for Seth's link clicks, not agents; only those bring the tab forward.",
   sessions:
-    'tw open; tw session new; keep the returned sid. Use tw session new --near SID for another session in that tab.\ntw eval SID "await browser.reload(\'/path\')"; log in as the project docs say. browser.eval takes a function; report with console.log.\nHand Seth one Connect URL, the page and the sids in an ask card. If sessions vanish while the tab exists, run tw session new; if no browser connects, ask Seth on a card. Never run tw open to wake a tab.',
+    "tw open; tw session new; keep the returned sid. Use tw session new --near SID for another session in that tab.\ntw eval SID \"await browser.reload('/path')\"; log in as the project docs say. browser.eval takes a function; report with console.log.\nHand Seth one Connect URL, the page and the sids in an ask card. If sessions vanish while the tab exists, run tw session new; if no browser connects, ask Seth on a card. Never run tw open to wake a tab.\nA new port needs Seth's one-time Tidewave sign-in in its Connect tab; tw session new and tw eval say so, and then you ask him on a card.",
   variants:
     'Use UI variants inside a real page: data-tw-container on a wrapper, data-tw-variant on alternatives; enable the toolbar UI Variants toggle. Exact attribute grammar remains unverified.\nFor real forms avoid duplicate field ids: use one dev route and one session per variant, plus an index that frames them. Use tw session new --near SID to keep sessions in one tab.',
   canvas:
@@ -762,12 +764,14 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
   const call = async (name: string, values: ToolArgs) =>
     client.callTool(name, values, { timeoutMs: 600_000, onProgress: () => {} });
 
-  const textOf = (result: Awaited<ReturnType<Client['callTool']>>) =>
-    result.content.flatMap((part) => (part.type === 'text' ? [rewriteOpenHint(part.text)] : [])).join('\n');
+  const rawText = (result: Awaited<ReturnType<Client['callTool']>>) =>
+    result.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n');
+
+  const textOf = (result: Awaited<ReturnType<Client['callTool']>>) => rewriteOpenHint(rawText(result), port);
 
   const printResult = async (result: Awaited<ReturnType<Client['callTool']>>) => {
     for (const part of result.content) {
-      if (part.type === 'text') deps.print(rewriteOpenHint(part.text));
+      if (part.type === 'text') deps.print(rewriteOpenHint(part.text, port));
 
       if (part.type === 'image') {
         const directory = join(root, 'tmp', 'tidewave');
@@ -865,6 +869,25 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
         createdAt: new Date().toISOString(),
       });
 
+      // A Connect tab without Tidewave's sign-in (kept per origin, so per port) hands out sessions that refuse every
+      // eval. Probe once with an expression that touches nothing and logs nothing; any other outcome is left to the
+      // agent's own first eval, so a signed-in port prints exactly what it did before.
+      let refused = '';
+
+      try {
+        const probe = await call('browser_eval', { action: 'eval', sid, action_inputs: { code: 'void 0' } });
+
+        if (probe.isError) refused = rawText(probe);
+      } catch (error) {
+        refused = error instanceof Error ? error.message : String(error);
+      }
+
+      if (refused.includes(SIGN_IN_REFUSAL))
+        throw new TwError(
+          `${signInNeeded(port)} Session ${sid} is kept and recorded as yours: retry tw eval ${sid} after the sign-in.`,
+          1,
+        );
+
       return printResult(result);
     }
 
@@ -899,6 +922,11 @@ export async function execute(argv: string[], deps: Dependencies): Promise<numbe
     }
 
     return printResult(await call(tool!, input));
+  } catch (error) {
+    // The refusal can also arrive as a thrown MCP error; name this port rather than a placeholder.
+    if (!(error instanceof TwError) && String(error instanceof Error ? error.message : error).includes(SIGN_IN_REFUSAL))
+      throw new TwError(signInNeeded(port), 1);
+    throw error;
   } finally {
     await client.close();
   }

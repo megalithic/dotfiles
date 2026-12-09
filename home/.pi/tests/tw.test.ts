@@ -17,7 +17,7 @@ import {
   type Dependencies,
   type Tab,
 } from '../agent/lib/tw.ts';
-import { rewriteOpenHint } from '../../.ultimate/extensions/tidewave/lib.ts';
+import { rewriteOpenHint, signInNeeded } from '../../.ultimate/extensions/tidewave/lib.ts';
 import { writeBaton } from '../../.ultimate/extensions/pi-sessions/lib.ts';
 
 const cleanup: (() => Promise<void> | void)[] = [];
@@ -29,6 +29,8 @@ afterEach(async () => {
 const text = (value: string): CallToolResult => ({ content: [{ type: 'text', text: value }] });
 
 const hint = 'Use the `open` command (or similar) to open http://any-host:4567/tidewave in the browser and try again';
+
+const refusal = 'Failed to verify Tidewave Connect free usage: Not authenticated';
 
 const page = (id: string, url: string, type = 'page'): Tab => ({ id, url, type });
 
@@ -607,12 +609,16 @@ describe('app commands', () => {
     const f = await fixture();
     let next = 0;
     Object.assign(f.deps.env, conversationEnv('101'));
-    f.respond((name) => (name === 'browser_eval' ? text(`Active session: calm-fox#${++next}`) : text('true')));
+    f.respond((name, args) =>
+      args.action === 'new-session' ? text(`Active session: calm-fox#${++next}`) : text('true'),
+    );
     expect(await f.run('session', 'new')).toBe(0);
     expect(f.calls).toEqual([
       { name: 'project_eval', args: { code: browserWait } },
       { name: 'browser_eval', args: { action: 'new-session' } },
+      { name: 'browser_eval', args: { action: 'eval', sid: 'calm-fox#1', action_inputs: { code: 'void 0' } } },
     ]);
+    expect(f.output).toEqual(['Active session: calm-fox#1']);
     expect(f.launches).toEqual([]);
     expect(f.requests).toEqual([]);
     const records = await sessions(f.deps.env.TW_STATE_DIR!, f.mcp.port);
@@ -627,7 +633,7 @@ describe('app commands', () => {
     expect((await stat(f.deps.env.TW_STATE_DIR!)).mode & 0o777).toBe(0o700);
     expect((await stat(join(f.deps.env.TW_STATE_DIR!, `${f.mcp.port}.json`))).mode & 0o777).toBe(0o600);
     await f.run('session', 'new', '--near', 'calm-fox#1');
-    expect(f.calls.at(-1)?.args).toEqual({ action: 'new-session', sid: 'calm-fox#1' });
+    expect(f.calls.at(-2)?.args).toEqual({ action: 'new-session', sid: 'calm-fox#1' });
     f.deps.stdin = async () => "await browser.reload('/new'); await browser.eval(() => console.log(document.title))";
     expect(await f.run('eval', 'calm-fox#1', '-')).toBe(0);
     expect(f.calls.at(-1)?.args).toEqual({
@@ -646,7 +652,9 @@ describe('app commands', () => {
   test('Ultimate conversations sharing a hub and worktree never share ownership or mine markings', async () => {
     const f = await fixture();
     let next = 0;
-    f.respond((name) => (name === 'browser_eval' ? text(`Active session: calm-fox#${++next}`) : text('true')));
+    f.respond((name, args) =>
+      args.action === 'new-session' ? text(`Active session: calm-fox#${++next}`) : text('true'),
+    );
     Object.assign(f.deps.env, conversationEnv('101'));
     await f.run('session', 'new');
     Object.assign(f.deps.env, conversationEnv('202'));
@@ -717,7 +725,9 @@ describe('app commands', () => {
       };
 
       Object.assign(f.deps.env, { PI_SOCKET: '/socket', PI_SOCKET_OWNER_PID: pid });
-      f.respond((name) => (name === 'browser_eval' ? text(`Active session: calm-fox#${++next}`) : text('true')));
+      f.respond((name, args) =>
+        args.action === 'new-session' ? text(`Active session: calm-fox#${++next}`) : text('true'),
+      );
       await f.run('session', 'new');
       expect((await sessions(f.deps.env.TW_STATE_DIR!, f.mcp.port))[0]?.owner).toBe(`pi:/socket:42:${started}`);
       expect(await f.run('eval', 'calm-fox#1', 'console.log(1)')).toBe(0);
@@ -786,6 +796,63 @@ describe('app commands', () => {
     expect(f.output[0]).toContain('other');
     await f.run('status', '--json');
     expect(JSON.parse(f.output[0]!).sessions[0].mine).toBeFalse();
+  });
+  test('session new on a port without sign-in fails naming who acts, and keeps the session', async () => {
+    const f = await fixture();
+    Object.assign(f.deps.env, conversationEnv('101'));
+    f.respond((_name, args) =>
+      args.action === 'new-session'
+        ? text('Active session: calm-fox#1')
+        : args.action === 'eval'
+          ? { isError: true, content: [{ type: 'text', text: refusal }] }
+          : text('true'),
+    );
+    const failure = f.run('session', 'new');
+    await expect(failure).rejects.toMatchObject({
+      exitCode: 1,
+      message: `${signInNeeded(f.mcp.port)} Session calm-fox#1 is kept and recorded as yours: retry tw eval calm-fox#1 after the sign-in.`,
+    });
+    await failure.catch(() => {});
+    const message = signInNeeded(f.mcp.port);
+    expect(message).toContain(`Connect on port ${f.mcp.port} is not signed in to Tidewave`);
+    expect(message).toContain(
+      `Seth must bring http://localhost:${f.mcp.port}/tidewave/connect to the front and press Sign in`,
+    );
+    expect(message).toContain("don't reload, close or re-open the tab");
+    expect(message).not.toContain(refusal);
+    expect(f.calls.at(-1)).toEqual({
+      name: 'browser_eval',
+      args: { action: 'eval', sid: 'calm-fox#1', action_inputs: { code: 'void 0' } },
+    });
+    expect(f.calls.filter((call) => call.args.action === 'eval')).toHaveLength(1);
+    expect(f.launches).toEqual([]);
+    expect(f.requests).toEqual([]);
+    expect((await sessions(f.deps.env.TW_STATE_DIR!, f.mcp.port)).map((session) => session.sid)).toEqual([
+      'calm-fox#1',
+    ]);
+    const cli = await main(['session', 'new'], f.deps).catch(() => -1);
+    expect(cli).toBe(1);
+  });
+  test('a later eval refused for sign-in is mapped; other probe and eval errors pass through unchanged', async () => {
+    const f = await fixture();
+    Object.assign(f.deps.env, conversationEnv('101'));
+    let evalReply: CallToolResult = { isError: true, content: [{ type: 'text', text: 'ReferenceError: nope' }] };
+    f.respond((_name, args) =>
+      args.action === 'new-session'
+        ? text('Active session: calm-fox#1')
+        : args.action === 'eval'
+          ? evalReply
+          : text('true'),
+    );
+    expect(await f.run('session', 'new')).toBe(0);
+    expect(f.output).toEqual(['Active session: calm-fox#1']);
+    expect(await f.run('eval', 'calm-fox#1', 'console.log(1)')).toBe(1);
+    expect(f.output).toEqual(['ReferenceError: nope']);
+    evalReply = { isError: true, content: [{ type: 'text', text: refusal }] };
+    expect(await f.run('eval', 'calm-fox#1', 'console.log(1)')).toBe(1);
+    expect(f.output).toEqual([signInNeeded(f.mcp.port)]);
+    expect(f.launches).toEqual([]);
+    expect(f.requests).toEqual([]);
   });
   test('session timeout never opens a tab or creates a session', async () => {
     const f = await fixture();

@@ -9,6 +9,8 @@ import {
   listing,
   openApp,
   ownApps,
+  rewriteOpenHint,
+  signInNeeded,
   type Run,
 } from '../../.ultimate/extensions/tidewave/lib.ts';
 import type { Registry } from '../agent/lib/registry.ts';
@@ -439,5 +441,19 @@ describe('tidewave app resolution', () => {
     await expect(openApp(root, fakeRun(own(other.port, redirect.port)))).rejects.toThrow(
       `No Phoenix app with Tidewave runs from ${root}`,
     );
+  });
+});
+
+describe('tidewave error rewriting', () => {
+  const refusal = 'Failed to verify Tidewave Connect free usage: Not authenticated';
+
+  test("Connect's sign-in refusal names the port and who acts; other text is unchanged", () => {
+    const mapped = rewriteOpenHint(`Error: ${refusal}`, 4123);
+    expect(mapped).toBe(`Error: ${signInNeeded(4123)}`);
+    expect(mapped).toContain('http://localhost:4123/tidewave/connect');
+    expect(mapped).toContain('Seth must bring');
+    expect(mapped).not.toContain(refusal);
+    expect(rewriteOpenHint(refusal)).toContain('http://localhost:<port>/tidewave/connect');
+    expect(rewriteOpenHint('ReferenceError: nope', 4123)).toBe('ReferenceError: nope');
   });
 });
