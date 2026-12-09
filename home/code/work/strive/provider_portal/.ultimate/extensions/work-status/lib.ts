@@ -272,6 +272,16 @@ export type Live = {
   env: Part<{ sha: string; branch?: string; url: string }>;
 };
 
+/**
+ * The open pull request's head as GitHub's branch read saw it: `stale` when the two reads disagree (a push between
+ * them), so its CI and review are not shown as the latest commit's. Merged and closed pull requests are history.
+ */
+export function pullHead(live: Pick<Live, 'head' | 'pull'>): 'same' | 'stale' | 'unknown' {
+  if (live.pull.status !== 'ok' || !live.pull.value || live.pull.value.state !== 'open') return 'same';
+  if (live.head.status !== 'ok' || !live.head.value.sha) return 'unknown';
+  return live.head.value.sha === live.pull.value.head ? 'same' : 'stale';
+}
+
 /** `exec` of an action: rejects on a non-zero exit with the error's `stderr`. */
 export type Exec = (command: string, args: string[], options?: { cwd?: string }) => Promise<{ stdout: string }>;
 

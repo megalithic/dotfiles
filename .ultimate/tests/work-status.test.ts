@@ -5,6 +5,7 @@ import {
   deployCommand,
   initial,
   pull,
+  pullHead,
   runsLatest,
   setStatus,
   target,
@@ -176,4 +177,13 @@ describe('branchHead', () => {
       reason: 'network down',
     });
   });
+});
+
+test('pullHead flags an open pull request whose head is not the latest', () => {
+  const head = (value: string | null) => ({ status: 'ok' as const, value: { sha: value } as { sha: string } });
+  const open = (state: 'open' | 'merged') => ({ status: 'ok' as const, value: { ...pull([gh(1, 'OPEN')])!, state } });
+  expect(pullHead({ head: head(sha), pull: open('open') })).toBe('same');
+  expect(pullHead({ head: head('b'.repeat(40)), pull: open('open') })).toBe('stale');
+  expect(pullHead({ head: head('b'.repeat(40)), pull: open('merged') })).toBe('same');
+  expect(pullHead({ head: { status: 'error', reason: 'x' }, pull: open('open') })).toBe('unknown');
 });

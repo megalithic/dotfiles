@@ -17,7 +17,7 @@ import {
   useDocOf,
   useNow,
 } from '@/sdk/solid'
-import { DOCUMENT, deployCommand, runsLatest, target } from './lib.ts'
+import { DOCUMENT, deployCommand, pullHead, runsLatest, target } from './lib.ts'
 import type { Live, Pull, Status, Step } from './lib.ts'
 
 const PANEL = 'work-status'
@@ -196,6 +196,8 @@ function readyAnswer(live: Live | undefined, status: Readonly<Status> | null | u
   if (!pull) return { tone: 'wait', text: 'no PR yet', detail: steps }
   if (pull.state === 'merged') return { tone: 'good', text: `PR #${pull.number} merged` }
   if (pull.state === 'closed') return { tone: 'bad', text: `PR #${pull.number} closed`, detail: steps }
+  if (pullHead(live) === 'stale')
+    return { tone: 'unknown', text: `PR #${pull.number} at ${short(pull.head)}`, detail: 'the branch moved: refresh' }
   if (pull.draft) return { tone: 'wait', text: `draft PR #${pull.number}`, detail: steps }
   return { tone: 'good', text: `PR #${pull.number} open`, detail: steps }
 }
@@ -409,11 +411,20 @@ function WorkStatus() {
                       <Show when={pull().draft}>
                         <span class="text-muted-foreground">draft</span>
                       </Show>
-                      <External class={ci[pull().ci][1]} href={`${pull().url}/checks`}>
-                        {ci[pull().ci][0]}
-                      </External>
-                      <Show when={review[pull().review]}>
-                        {(tag) => <span class={tag()[1]}>{tag()[0]}</span>}
+                      <Show
+                        when={pullHead(data()) !== 'stale'}
+                        fallback={
+                          <span class="text-warning" title={pull().head}>
+                            at {short(pull().head)}, not the latest: refresh
+                          </span>
+                        }
+                      >
+                        <External class={ci[pull().ci][1]} href={`${pull().url}/checks`}>
+                          {ci[pull().ci][0]}
+                        </External>
+                        <Show when={review[pull().review]}>
+                          {(tag) => <span class={tag()[1]}>{tag()[0]}</span>}
+                        </Show>
                       </Show>
                     </span>
                   )}

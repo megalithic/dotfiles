@@ -16,6 +16,7 @@ Invariants (keep them when changing the code):
 - **An answer belongs to one target.** Every `live` answer carries `target` (the document's branch, env and version URL it read); the panel shows only an answer whose `target` equals the document's current one, so an older answer or one still in flight for a previous branch or environment never appears as current.
 - **Unknown is never "not pushed".** A branch counts as not pushed only on a 404 for the branch while the repository itself is readable to `gh`; any other failure is an error.
 - **The pull request is this repository's.** Pull requests from a fork's branch of the same name (`isCrossRepository`) are left out.
+- **CI and review belong to the latest commit.** The branch and its pull request are two reads; when an open pull request's head differs from the branch's latest sha (`pullHead` is `stale`), the panel shows the pull request's sha and asks for a refresh instead of its CI and review.
 
 ## Actions
 
