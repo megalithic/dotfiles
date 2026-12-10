@@ -98,9 +98,10 @@ local function start()
   vim.defer_fn(function()
     if not vim.api.nvim_buf_is_valid(buf) then return end
     vim.cmd.stopinsert()
-    -- A float that couldn't be lifted over the title bar (top or zoomed pane)
-    -- ends a row above the pane, so its last row is the pane's next to last.
-    local bottom = meta.lifted and last or last - 1
+    -- Keep the pane's last row on screen. A float that couldn't be lifted over
+    -- the title bar (top or zoomed pane) is a row short, so its top row scrolls
+    -- off and every row sits one higher than in the pane.
+    local bottom = last
     vim.api.nvim_win_set_cursor(0, { bottom, 0 })
     vim.cmd("normal! zb")
     vim.api.nvim_win_set_cursor(0, { math.max(1, vim.fn.prevnonblank(bottom)), 0 })

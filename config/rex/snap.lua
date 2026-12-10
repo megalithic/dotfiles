@@ -77,7 +77,6 @@ local function prepare(ctx, view, window_id, dir, i, meta)
   -- overlay's cells sit on the pane's cells.
   local cw, ch = bounds[3] / size.columns, bounds[4] / size.rows
   local y = math.max(0, bounds[2] - ch)
-  local lifted = y < bounds[2]
   bounds = { bounds[1], y, math.min(bounds[3] + cw, 1 - bounds[1]), math.min(bounds[4] + (bounds[2] - y), 1 - y) }
   -- Hints work on the visible screen only: the last rows lines, unwrapped
   -- as text too to find soft-wrapped rows. 64 bytes per cell covers SGR.
@@ -89,7 +88,7 @@ local function prepare(ctx, view, window_id, dir, i, meta)
     meta.cwd = process.foreground and process.foreground.cwd
     meta.alt = block_call(ctx, "modes").screen == "alternate"
   end
-  meta.source_block, meta.source_zoomed, meta.lifted = ctx.block_id, zoomed, lifted
+  meta.source_block, meta.source_zoomed = ctx.block_id, zoomed
   meta.rows, meta.cols = size.rows, size.columns
   local file = assert(io.open(dir .. "/meta." .. i .. ".json", "wb"))
   assert(file:write(checked(rex.json.encode(meta))))
