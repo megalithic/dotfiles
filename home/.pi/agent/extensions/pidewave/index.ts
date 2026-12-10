@@ -529,7 +529,8 @@ export default function (
       const sub = args.trim();
 
       if (sub === 'claim') {
-        if (takeOver(ctx)) ctx.ui.notify(`Pidewave: browser prompts for ${linkOrigin} now come here.`, 'info');
+        // The lease is what routes prompts, so name its origin.
+        if (takeOver(ctx) && mine) ctx.ui.notify(`Pidewave: browser prompts for ${mine.origin} now come here.`, 'info');
 
         return;
       }

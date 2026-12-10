@@ -132,9 +132,9 @@ const safeUrl = (literal: string): URL => {
 };
 
 /**
- * Resolve the endpoint. `PHX_PORT` falls back to phx-port.sh, so a Pi started
- * from a shell without mise's environment still finds its worktree's port.
- * `override` replaces PHX_PORT (port drift).
+ * Resolve the endpoint. `PHX_PORT` comes from phx-port.sh first: it honours `PORT` (what Phoenix binds) and the
+ * worktree's own running server, while an inherited `PHX_PORT` can be stale or another checkout's. The environment
+ * is only the fallback when the script gives nothing. `override` replaces both (port drift).
  */
 export const readEndpoint = (
   ctx: ExtensionContext,
@@ -146,7 +146,7 @@ export const readEndpoint = (
   if (template === undefined) return;
 
   const value = (name: string): string => {
-    const found = name === 'PHX_PORT' ? override || process.env.PHX_PORT || resolvePort(ctx.cwd) : process.env[name];
+    const found = name === 'PHX_PORT' ? override || resolvePort(ctx.cwd) || process.env.PHX_PORT : process.env[name];
 
     if (!found) throw new Error('Missing Pidewave environment variable');
 

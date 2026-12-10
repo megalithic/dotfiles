@@ -505,15 +505,18 @@ describe('review fixes', () => {
   test('an endpoint that appears after start still gets lease polling', async () => {
     const port = ++nextPort;
     const intervals = spyOn(globalThis, 'setInterval');
+    // Another test file may share this spy: count only this test's calls.
+    const before = intervals.mock.calls.length;
+    const polls = () => intervals.mock.calls.slice(before).filter(([, delay]) => delay === 5_000);
 
     try {
       const h = harness(port, { bootstrapped: false });
       h.fire('session_start');
-      expect(intervals.mock.calls.filter(([, delay]) => delay === 5_000)).toHaveLength(0);
+      expect(polls()).toHaveLength(0);
       h.bootstrap();
       await h.command('');
       expect(readLease(port)?.pid).toBe(process.pid);
-      expect(intervals.mock.calls.filter(([, delay]) => delay === 5_000)).toHaveLength(1);
+      expect(polls()).toHaveLength(1);
     } finally {
       intervals.mockRestore();
     }

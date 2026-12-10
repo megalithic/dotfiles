@@ -82,7 +82,9 @@ Local tooling is managed by mise (`.config/mise.toml`).
 - `PHX_PORT` is exported by mise via the dotfiles template `phx-port.sh`.
 - Tidewave MCP: `http://localhost:$PHX_PORT/tidewave/mcp` (requires Phoenix in dev);
   `.pi/mcp.json` stores the literal `${PHX_PORT}` in `pidewave.url`. Pidewave
-  resolves it when the Pi session starts (`phx-port.sh` when `PHX_PORT` is unset).
+  resolves it when the Pi session starts, with `phx-port.sh` first (an inherited
+  `PHX_PORT` only when the script gives nothing); its lease, browser link, footer
+  and claim message all use that one port.
   Run `/pidewave` after changing the URL.
 - Pidewave pings Tidewave every 10s; the footer port shows only while it answers.
 - One interactive Pi per port holds the browser link (`/pidewave status`). Its

@@ -3,7 +3,9 @@ import type { ExtensionAPI, ExtensionContext, McpServerConfig } from '@earendil-
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { readEndpoint } from '../agent/extensions/pidewave/endpoint.ts';
 import pidewave, { type PidewaveStatus, STATUS_EVENT } from '../agent/extensions/pidewave/index.ts';
+import { readLease } from '../agent/extensions/pidewave/lease.ts';
 
 // Leases claimed by interactive harnesses land here, never in the real state directory.
 const stateDir = fs.mkdtempSync('/tmp/pidewave-endpoint-state-');
@@ -105,6 +107,10 @@ const harness = (
     refuse?: boolean;
     // phx-port.sh stand-in.
     port?: () => string | undefined;
+    // Only these origins answer, when given (another checkout's app on one port, ours on another).
+    serves?: string[];
+    // Origins a browser link was started for.
+    links?: string[];
   } = {},
 ) => {
   const cwd = options.cwd ?? fs.mkdtempSync('/tmp/pidewave-endpoint-');
@@ -127,7 +133,8 @@ const harness = (
 
     if (gate) await gate;
 
-    if (!up) throw new Error('connect refused secret=do-not-print');
+    if (!up || (options.serves && !options.serves.includes(target.origin)))
+      throw new Error('connect refused secret=do-not-print');
 
     const probe: Probe = {
       url: target.href,
@@ -181,7 +188,13 @@ const harness = (
     },
   });
 
-  pidewave(pi, connect, (cwd: string) => options.port?.(cwd), offlineLink);
+  const link = (origin: string) => {
+    options.links?.push(origin);
+
+    return offlineLink();
+  };
+
+  pidewave(pi, connect, (cwd: string) => options.port?.(cwd), link);
   const fire = (name: string, event: { reason?: string } = {}) => hooks.get(name)?.(event, ctx);
   cleanups.push(async () => {
     await fire('session_shutdown');
@@ -625,12 +638,84 @@ describe('Pidewave native endpoint', () => {
       expect(h.registrations).toEqual([registration('http://localhost:4567/tidewave/mcp')]);
     });
 
-    test('the environment wins over phx-port.sh', () => {
+    test('phx-port.sh wins over an inherited environment value', () => {
       process.env.PHX_PORT = '4300';
       const h = harness({ port: () => '4567' });
       h.write(template);
       h.fire('session_start');
+      expect(h.registrations).toEqual([registration('http://localhost:4567/tidewave/mcp')]);
+    });
+
+    test('the environment is the fallback when phx-port.sh gives nothing', () => {
+      process.env.PHX_PORT = '4300';
+      const h = harness({ port: () => undefined });
+      h.write(template);
+      h.fire('session_start');
       expect(h.registrations).toEqual([registration()]);
+    });
+
+    test('an override wins over both', () => {
+      process.env.PHX_PORT = '4300';
+      const h = harness();
+      h.write(template);
+      expect(readEndpoint(h.ctx, () => '4567', '4600')?.href).toBe('http://localhost:4600/tidewave/mcp');
+    });
+
+    describe('registration, lease, link, footer, claim and status all use the port phx-port.sh reports', () => {
+      const own = 'http://localhost:4400';
+
+      const run = async (options: { serves?: string[]; up?: boolean; script?: string }) => {
+        process.env.PHX_PORT = '4300';
+        const links: string[] = [];
+        const statuses: (string | undefined)[] = [];
+        const { script = '4400', ...rest } = options;
+        const h = harness({ hasUI: true, port: () => script, links, ...rest });
+
+        h.ctx.ui.setStatus = (key: string, value: string | undefined) => {
+          if (key === 'pidewave') statuses.push(value);
+        };
+
+        h.write(template);
+        h.fire('session_start');
+        await h.settle();
+        await h.pidewave(h.ctx.ui, 'claim');
+        await h.pidewave(h.ctx.ui, 'status');
+
+        const leased = h.entries.flatMap(([, entry]) => (entry.event === 'lease' ? [entry.port] : []));
+        const registered = h.registrations.map(([, config]) => ('url' in config ? new URL(config.url).origin : ''));
+
+        return { h, links, statuses, leased, registered };
+      };
+
+      test.each([
+        ['the env port answers for another checkout', { serves: ['http://localhost:4300', own] }],
+        ['the env port is dead and ours answers', { serves: [own] }],
+        ['nothing answers yet', { up: false }],
+      ])('%s', async (_name, options) => {
+        const { h, links, statuses, leased, registered } = await run(options);
+
+        expect(registered).toEqual([own]);
+        expect(leased).toEqual(['4400']);
+        expect(links).toEqual([own]);
+        expect(readLease(4300)).toBeNull();
+        expect(readLease(4400)?.pid).toBe(process.pid);
+        expect(h.connects.every((href) => href.startsWith(own))).toBe(true);
+        expect(h.notices).toContain(`Pidewave: browser prompts for ${own} now come here.`);
+        expect(h.notices.at(-1)).toStartWith(`Pidewave: ${own} (`);
+
+        for (const text of statuses) if (text) expect(JSON.parse(text)).toMatchObject({ url: own, port: 4400 });
+
+        expect(statuses.some(Boolean)).toBe(options.up !== false);
+      });
+
+      test('an env port that is right stays right', async () => {
+        const { h, links, leased, registered } = await run({ script: '4300' });
+
+        expect(registered).toEqual(['http://localhost:4300']);
+        expect(leased).toEqual(['4300']);
+        expect(links).toEqual(['http://localhost:4300']);
+        expect(h.notices).toContain('Pidewave: browser prompts for http://localhost:4300 now come here.');
+      });
     });
 
     test('neither source fails closed', () => {
