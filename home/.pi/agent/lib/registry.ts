@@ -66,10 +66,32 @@ const envPort = (env: string, fromFile = false): number | undefined => {
   return match ? Number(match[1]) : undefined;
 };
 
+const PORT_SCRIPT = path.join(os.homedir(), '.dotfiles/config/mise/tmpls/elixir/scripts/phx-port.sh');
+
+/** phx-port.sh run in `root` with the caller's PORT and GIT_WORKTREE removed: that checkout's own port. */
+const resolvedPort = async (exec: Run, root: string): Promise<number | undefined> => {
+  const out = (
+    await exec('/usr/bin/env', [
+      '-u',
+      'PORT',
+      '-u',
+      'GIT_WORKTREE',
+      'bash',
+      '-c',
+      'cd "$1" && exec bash "$2"',
+      '_',
+      root,
+      PORT_SCRIPT,
+    ])
+  ).trim();
+
+  return /^\d+$/.test(out) ? Number(out) : undefined;
+};
+
 /**
  * Opt-in process discovery for the CLI; readRegistry itself stays synchronous and subprocess-free.
- * It sends nothing to any port: it reads a `phx.server` beam's declared PORT and keeps it only when that
- * beam listens on it. Other beams in a worktree (a prod compile, whose parallel deps compile takes the first
+ * It sends nothing to any port: it reads a `phx.server` beam's declared PORT (else its checkout's port from
+ * phx-port.sh) and keeps it only when that beam listens on it. Other beams in a worktree (a prod compile, whose parallel deps compile takes the first
  * connections on its random port as workers; `mix test`; a release) are never touched.
  */
 export const withUltimateApps = async (registry: Registry, deps: UltimateAppDeps = {}): Promise<Registry> => {
@@ -129,8 +151,9 @@ export const withUltimateApps = async (registry: Registry, deps: UltimateAppDeps
         files.readFile(path.join(root, '.env')).catch(() => ''),
       ]);
 
-      // The process's own PORT wins over the file's, as Phoenix reads it.
-      const port = envPort(processEnv) ?? envPort(fileEnv, true);
+      // The process's own PORT wins over the file's, as Phoenix reads it. Without either the server is on its
+      // hash port: ask the one resolver in its checkout, without this caller's PORT (another checkout's).
+      const port = envPort(processEnv) ?? envPort(fileEnv, true) ?? (await resolvedPort(exec, root));
 
       if (port === undefined || !ports.includes(port)) return undefined;
 
