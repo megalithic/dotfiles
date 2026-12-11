@@ -42,7 +42,7 @@ ticket ta-d 'Fourth task' open 2 2026-01-01T00:00:00Z fo-root ''
 ticket ta-e 'Fifth task' open 3 2025-01-01T00:00:00Z fo-root ''
 ticket ta-closed 'Completed task' closed 0 2025-01-01T00:00:00Z fo-root ''
 ticket si-a 'Check the sample test' open 0 2025-01-01T00:00:00Z fo-root side
-ticket si-b 'Review sample config?' in_progress 0 2025-01-01T00:00:00Z '' side
+ticket si-b 'Review sample config' in_progress 0 2025-01-01T00:00:00Z '' side
 ticket si-c 'Recent side item' open 0 2025-01-01T00:00:00Z '' side
 ticket si-d 'Just under three days' open 0 2025-01-01T00:00:00Z '' side
 ticket si-closed 'Closed side item' closed 0 2025-01-01T00:00:00Z '' side
@@ -63,7 +63,7 @@ jq -e --arg dir "$TICKETS_DIR" '
   [.tasks[].id] == ["ta-a","ta-b","ta-c","ta-d","ta-e"] and
   .tasks[0].priority == 1 and .tasks[1].status == "in_progress" and
   .nextTask.id == "ta-b" and .sideCount == 4 and
-  .stale == [{id:"si-a",title:"Check the sample test",days:3},{id:"si-b",title:"Review sample config?",days:4}]
+  .stale == [{id:"si-a",title:"Check the sample test",days:3},{id:"si-b",title:"Review sample config",days:4}]
 ' "$tmp/normal.json" >/dev/null || fail 'normal JSON fields, ordering or stale boundary'
 ok 'JSON: focus, next, ordered open tasks, active next task and repo-wide stale side items'
 
