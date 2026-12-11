@@ -113,25 +113,43 @@ function human(data) {
 function usage() {
   console.log(`Usage: focus [--json]
        focus set <id> | clear | promote <id>  (Seth's terminal only)
-       focus next <text…>
-       focus side <title> [-d text]
+       focus next <text…> [--expect <ticket-id>@<set_at>|null]
+       focus side <title> [-d text] [--expect <ticket-id>@<set_at>|null]
        focus -h | --help
 
 One focus per repo. Tasks follow priority, then creation time.
-Agents may write the next step or file a side item; only Seth picks the focus.`);
+Agents may write the next step or file a side item; only Seth picks the focus.
+Non-TTY next/side require --expect from focus --json (null means no focus).`);
 }
 
 function requireSeth() {
   if (!tty) throw Object.assign(new Error('only Seth sets the focus and task order; run it in your own terminal'), { code: 6 });
 }
 
+function expectedFocus(args) {
+  const index = args.indexOf('--expect');
+  if (index === -1) {
+    if (!tty) throw Object.assign(new Error('agents pass --expect from `focus --json`'), { code: 2 });
+    return undefined;
+  }
+  const value = args[index + 1];
+  args.splice(index, 2);
+  if (value === 'null' && !args.includes('--expect')) return null;
+  const match = value?.match(/^([^@\s]+)@(\S+)$/u);
+  if (!match || !Number.isFinite(Date.parse(match[2])) || args.includes('--expect')) {
+    throw Object.assign(new Error('--expect must be <ticket-id>@<set_at> or null from `focus --json`'), { code: 2 });
+  }
+  return { ticket: match[1], set_at: match[2] };
+}
+
 try {
   const [command, ...args] = process.argv.slice(2);
+  const expect = command === 'next' || command === 'side' ? expectedFocus(args) : undefined;
   const by = tty ? 'seth' : 'agent';
   if ((command === '-h' || command === '--help') && !args.length) usage();
   else if (!command || (command === '--json' && !args.length)) {
     const data = readFocus(cwd);
-    console.log(command === '--json' ? JSON.stringify(data) : human(data));
+    console.log(command === '--json' ? JSON.stringify({ ...data, expect: data.ticket ? `${data.ticket.id}@${data.set_at}` : null }) : human(data));
   } else if (command === 'set' && args.length === 1) {
     requireSeth();
     setFocus(cwd, args[0], { by: 'seth' });
@@ -141,9 +159,9 @@ try {
   } else if (command === 'promote' && args.length === 1) {
     requireSeth();
     promote(cwd, args[0], { by: 'seth' });
-  } else if (command === 'next' && args.length) setNext(cwd, args.join(' '), { by });
+  } else if (command === 'next' && args.length) setNext(cwd, args.join(' '), { by, expect });
   else if (command === 'side' && (args.length === 1 || (args.length === 3 && args[1] === '-d'))) {
-    console.log(fileSide(cwd, args[0], { description: args[2], by }));
+    console.log(fileSide(cwd, args[0], { description: args[2], expect }));
   } else {
     usage();
     process.exitCode = 2;

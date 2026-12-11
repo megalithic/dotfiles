@@ -81,7 +81,7 @@ function realPath(path: string): string {
 
 export default function (pi: ExtensionAPI) {
   const cache = new Map<string, string | undefined>();
-  let turnFocus: string | null = null;
+  let turnFocus: { ticket: string; set_at: string } | null = null;
   let publishedCwd: string | undefined;
   let current: ExtensionContext | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -114,7 +114,8 @@ export default function (pi: ExtensionAPI) {
     timer.unref();
   });
   pi.on('agent_start', (_event, ctx) => {
-    turnFocus = readFocus(ctx.cwd).ticket?.id ?? null;
+    const focus = readFocus(ctx.cwd);
+    turnFocus = focus.ticket ? { ticket: focus.ticket.id, set_at: focus.set_at } : null;
   });
   pi.on('agent_end', (_event, ctx) => refresh(ctx));
   pi.on('session_shutdown', () => {

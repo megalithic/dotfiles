@@ -147,7 +147,24 @@ test('tool side creates a real side-tagged ticket with description and returns i
 });
 
 test('tool keeps the turn-start focus and refuses next and side after a switch or clear without writes', async () => {
-  for (const change of [() => setFocus(cwd, 'sa-other'), () => clearFocus(cwd)]) {
+  for (const change of [
+    () => setFocus(cwd, 'sa-other'),
+    () => clearFocus(cwd),
+    () => {
+      const selectedAt = focusData().set_at;
+      clearFocus(cwd);
+      // Select a distinct generation deterministically, without a timing-dependent sleep.
+      const originalNow = process.env.FOCUS_NOW;
+      process.env.FOCUS_NOW = new Date(Date.parse(selectedAt) + 1).toISOString();
+
+      try {
+        setFocus(cwd, 'sa-main');
+      } finally {
+        if (originalNow === undefined) delete process.env.FOCUS_NOW;
+        else process.env.FOCUS_NOW = originalNow;
+      }
+    },
+  ]) {
     setFocus(cwd, 'sa-main');
     fire('agent_start');
     change();
@@ -158,6 +175,23 @@ test('tool keeps the turn-start focus and refuses next and side after a switch o
       expect(snapshot()).toEqual(before);
     }
   }
+});
+
+test('no-focus turn refuses next and only files side while no focus has appeared', async () => {
+  clearFocus(cwd);
+  fire('agent_start');
+  const before = snapshot();
+  await expect(update('next')).rejects.toThrow('no focus');
+  expect(snapshot()).toEqual(before);
+  const result = await update('side');
+  const content = result.content[0];
+
+  if (content.type !== 'text') throw new Error('Expected a ticket id');
+  expect(readFileSync(join(store, `${content.text}.md`), 'utf8')).not.toContain('parent:');
+  setFocus(cwd, 'sa-main');
+  const selected = snapshot();
+  await expect(update('side')).rejects.toThrow('focus changed');
+  expect(snapshot()).toEqual(selected);
 });
 
 test('forged tool actions are refused in code without changing focus, ticket bytes or file set', async () => {
@@ -316,7 +350,7 @@ test('formatter and /focus notifications strip disk control bytes; agent next an
   const unsafe = 'Sample\u001b[2J\u001b[H\u009b title';
   const clean = 'Sample[2J[H title';
   ticket('sa-main', unsafe);
-  writeFileSync(join(store, '.focus.json'), JSON.stringify({ ticket: 'sa-main', next: { text: unsafe } }));
+  writeFileSync(join(store, '.focus.json'), JSON.stringify({ ...focusData(), next: { text: unsafe } }));
   await command('', ctx);
   expect(notices.at(-1)?.text).toContain(clean);
   // oxlint-disable-next-line no-control-regex -- assert terminal controls are removed

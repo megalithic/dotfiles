@@ -57,7 +57,7 @@ cp "$TICKETS_DIR/.focus.json" "$tmp/focus-original"
 
 "$BIN/focus" --json >"$tmp/normal.json"
 jq -e --arg dir "$TICKETS_DIR" '
-  .state == "active" and .dir == $dir and
+  .state == "active" and .dir == $dir and .expect == "fo-root@2026-01-01T00:00:00Z" and
   .ticket == {id:"fo-root",title:"Improve the sample workflow",status:"open",url:"https://example.com/task/1"} and
   .next == {text:"Write the sample test",by:"agent",at:"2026-01-10T10:00:00Z"} and
   [.tasks[].id] == ["ta-a","ta-b","ta-c","ta-d","ta-e"] and
@@ -88,7 +88,7 @@ ok 'rwt focus --json is an exact passthrough'
 for command in set clear promote; do
   args=()
   case "$command" in set) args=(ta-a) ;; promote) args=(si-a) ;; esac
-  cp "$TICKETS_DIR/si-a.md" "$tmp/side-original"
+  cp -p "$TICKETS_DIR/si-a.md" "$tmp/side-original"
   rc=0
   "$BIN/focus" "$command" "${args[@]}" </dev/null 2>"$tmp/error" | cat >"$tmp/out" || rc=$?
   [ "$rc" = 6 ] || fail "$command refusal exit: $rc"
@@ -98,11 +98,12 @@ for command in set clear promote; do
   ok "$command refuses non-TTY stdin/stdout without changing files"
 done
 
-printf 'agent input\n' | "$BIN/focus" next '  Write' 'the next test  '
+expect="$("$BIN/focus" --json | jq -r .expect)"
+printf 'agent input\n' | "$BIN/focus" next '  Write' 'the next test  ' --expect "$expect"
 jq -e '.next == {text:"Write the next test",by:"agent",at:"2026-01-10T12:00:00.000Z"}' "$TICKETS_DIR/.focus.json" >/dev/null || fail 'agent next'
 ok 'piped next records agent and trims to a single line'
 
-id="$("$BIN/focus" side 'A sample side item' -d 'Sample description')" || fail 'side create'
+id="$("$BIN/focus" side 'A sample side item' -d 'Sample description' --expect "$expect")" || fail 'side create'
 [ -f "$TICKETS_DIR/$id.md" ] || fail "side id: $id"
 rg -q '^tags: \[side\]$' "$TICKETS_DIR/$id.md" &&
   rg -q '^parent: fo-root$' "$TICKETS_DIR/$id.md" &&
@@ -115,28 +116,115 @@ script -q /dev/null "$BIN/focus" set fo-ro </dev/null >"$tmp/script" 2>&1 || fai
 jq -e '.version == 1 and .ticket == "fo-root" and .next == null and .set_at == "2026-01-10T12:00:00.000Z"' "$TICKETS_DIR/.focus.json" >/dev/null || fail "TTY set: $(cat "$tmp/script")"
 ok 'TTY set accepts a unique partial id and writes the versioned focus atomically'
 
-# A queued next must read only after taking the shared lock, not resurrect A.
+# Snapshot store contents (not lock metadata) so refusals cannot hide a new side file.
+snapshot() {
+  node --input-type=module <<'EOF'
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+const dir = process.env.TICKETS_DIR;
+console.log(JSON.stringify(readdirSync(dir).filter(name => name !== '.lock').sort().map(name => [name, readFileSync(join(dir, name)).toString('hex')])));
+EOF
+}
+for command in next side; do
+  snapshot >"$tmp/before"
+  rc=0
+  "$BIN/focus" "$command" 'Sample text' </dev/null >"$tmp/out" 2>"$tmp/error" || rc=$?
+  [ "$rc" = 2 ] || fail "$command missing expect exit: $rc"
+  rg -q 'agents pass --expect from `focus --json`' "$tmp/error" || fail 'missing expect hint'
+  snapshot >"$tmp/after"
+  cmp "$tmp/before" "$tmp/after" || fail 'missing expect wrote store'
+done
+ok 'non-TTY next and side require --expect and leave all store bytes unchanged'
+
+for transition in switch clear reselect; do
+  cp "$tmp/focus-original" "$TICKETS_DIR/.focus.json"
+  expect="$("$BIN/focus" --json | jq -r .expect)"
+  TRANSITION="$transition" node --input-type=module <<'EOF'
+const { clearFocus, setFocus } = await import(process.env.FOCUS_LIB);
+if (process.env.TRANSITION !== 'switch') clearFocus(process.cwd());
+if (process.env.TRANSITION !== 'clear') setFocus(process.cwd(), process.env.TRANSITION === 'switch' ? 'ta-a' : 'fo-root');
+EOF
+  snapshot >"$tmp/before"
+  for command in next side; do
+    rc=0
+    "$BIN/focus" "$command" 'Delayed sample text' --expect "$expect" >"$tmp/out" 2>"$tmp/error" || rc=$?
+    [ "$rc" = 6 ] || fail "$transition stale $command exit: $rc"
+    rg -q 'focus changed to .* since this turn started; not written' "$tmp/error" || fail 'stale expect message'
+    snapshot >"$tmp/after"
+    cmp "$tmp/before" "$tmp/after" || fail "$transition stale $command wrote store"
+  done
+  ok "delayed non-TTY next and side refuse after $transition with byte-identical store"
+done
+
+# A queued next must check the expectation after taking the shared lock.
+cp "$tmp/focus-original" "$TICKETS_DIR/.focus.json"
+expect="$("$BIN/focus" --json | jq -r .expect)"
 mkdir "$TICKETS_DIR/.lock"
-"$BIN/focus" next 'Queued next step' >"$tmp/queued-out" 2>"$tmp/queued-error" &
+"$BIN/focus" next 'Queued next step' --expect "$expect" >"$tmp/queued-out" 2>"$tmp/queued-error" &
 next_pid=$!
 sleep 0.3
 kill -0 "$next_pid" 2>/dev/null || fail 'next did not wait for the store lock'
 jq '.ticket = "ta-a"' "$TICKETS_DIR/.focus.json" >"$tmp/switched"
 cp "$tmp/switched" "$TICKETS_DIR/.focus.json"
 rmdir "$TICKETS_DIR/.lock"
-wait "$next_pid" || fail "queued next: $(cat "$tmp/queued-error")"
-jq -e '.ticket == "ta-a" and .next.text == "Queued next step"' "$TICKETS_DIR/.focus.json" >/dev/null || fail 'queued next resurrected the old focus'
-ok 'a concurrent queued next keeps the focus selected while it waited'
+snapshot >"$tmp/before"
+rc=0
+wait "$next_pid" || rc=$?
+[ "$rc" = 6 ] || fail "queued next exit: $rc"
+snapshot >"$tmp/after"
+cmp "$tmp/before" "$tmp/after" || fail 'queued stale next wrote store'
+ok 'queued next refuses a focus switched while it waited for the lock'
 
-cp "$TICKETS_DIR/.focus.json" "$tmp/before-expect"
-node --input-type=module <<'EOF'
-import assert from 'node:assert/strict';
-const { setNext } = await import(process.env.FOCUS_LIB);
-assert.throws(() => setNext(process.cwd(), 'Delayed step', { expect: 'fo-root' }), /focus changed to ta-a since this turn started; not written/);
-EOF
-cmp "$tmp/before-expect" "$TICKETS_DIR/.focus.json" || fail 'stale expect changed focus bytes'
-ok 'setNext with a stale expect refuses and leaves focus byte-identical'
+# Literal null carries a no-focus observation, not permission to use a new focus.
+rm "$TICKETS_DIR/.focus.json"
+"$BIN/focus" --json | jq -e '.expect == null' >/dev/null || fail 'no-focus expect'
+id="$("$BIN/focus" side 'Unparented sample' --expect null)"
+! rg -q '^parent:' "$TICKETS_DIR/$id.md" || fail 'no-focus side was parented'
+rm "$TICKETS_DIR/$id.md"
 cp "$tmp/focus-original" "$TICKETS_DIR/.focus.json"
+snapshot >"$tmp/before"
+rc=0
+"$BIN/focus" side 'Delayed sample' --expect null >"$tmp/out" 2>"$tmp/error" || rc=$?
+[ "$rc" = 6 ] || fail 'no-focus expectation accepted a new focus'
+snapshot >"$tmp/after"
+cmp "$tmp/before" "$tmp/after" || fail 'no-focus expectation wrote store'
+ok 'null expectation permits unparented side only while focus stays absent'
+
+# Hold a real tk edit open: promote must not replace the file being edited.
+mkfifo "$tmp/editor-release"
+export EDITOR_READY="$tmp/editor-ready" EDITOR_RELEASE="$tmp/editor-release"
+cat >"$tmp/editor" <<'EOF'
+#!/usr/bin/env bash
+touch "$EDITOR_READY"
+read -r _ <"$EDITOR_RELEASE"
+sed -i 's/status: open/status: closed/' "$1"
+EOF
+chmod +x "$tmp/editor"
+script -q /dev/null env EDITOR="$tmp/editor" "$BIN/tk" edit si-a </dev/null >"$tmp/edit-out" 2>&1 &
+edit_pid=$!
+for _ in {1..200}; do
+  [ ! -f "$EDITOR_READY" ] || break
+  sleep 0.025
+done
+[ -f "$EDITOR_READY" ] || fail "tk edit never opened editor: $(cat "$tmp/edit-out")"
+snapshot >"$tmp/before"
+if node --input-type=module >"$tmp/out" 2>"$tmp/error" <<'EOF'
+const { promote } = await import(process.env.FOCUS_LIB);
+promote(process.cwd(), 'si-a');
+EOF
+then fail 'promote ignored tk edit lock'; fi
+rg -q "another process is updating this repo's tickets; retry" "$tmp/error" || fail 'promote busy message'
+snapshot >"$tmp/after"
+cmp "$tmp/before" "$tmp/after" || fail 'promote replaced locked tk file'
+printf 'done\n' >"$EDITOR_RELEASE"
+wait "$edit_pid" || fail 'tk edit failed'
+node --input-type=module <<'EOF'
+const { promote } = await import(process.env.FOCUS_LIB);
+promote(process.cwd(), 'si-a');
+EOF
+rg -q '^status: closed$' "$TICKETS_DIR/si-a.md" && rg -q '^tags: \[\]$' "$TICKETS_DIR/si-a.md" || fail 'promote lost completed edit'
+cp -p "$tmp/side-original" "$TICKETS_DIR/si-a.md"
+ok 'promote refuses while tk edit owns lock, then preserves the completed edit'
 
 # A TTY view uses the expired cache without even trying gh.
 git init -q -b main .

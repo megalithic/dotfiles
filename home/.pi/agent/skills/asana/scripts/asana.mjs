@@ -37,7 +37,7 @@
 
 import { execFileSync, execSync } from 'child_process';
 import { createHash } from 'crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import { dirname, join } from 'path';
 import readline from 'readline/promises';
@@ -691,7 +691,7 @@ function createMirrorTicket(dir, task) {
   const id = sh(
     'tk',
     ['create', safeTitle(task.name), '-d', description, '--external-ref', `asana-${task.gid}`, '--tags', 'asana'],
-    { env: { ...process.env, TICKETS_DIR: dir } },
+    { env: { ...process.env, TICKETS_DIR: dir, TICKETS_LOCK_HELD: realpathSync(dir) } },
   );
 
   if (!id || !validTicketId(id)) die('tk create failed for mirror ticket');
@@ -964,13 +964,17 @@ async function cmdSync(flags) {
     let reopenedRemotely = false;
 
     if (task.completed && fm.status !== 'closed') {
-      sh('tk', ['close', entry.ticket_id], { env: { ...process.env, TICKETS_DIR: dir } });
+      sh('tk', ['close', entry.ticket_id], {
+        env: { ...process.env, TICKETS_DIR: dir, TICKETS_LOCK_HELD: realpathSync(dir) },
+      });
       process.stderr.write(`closed locally (completed in Asana): ${entry.ticket_id}\n`);
     }
 
     if (!task.completed && fm.status === 'closed' && wasCompleted) {
       // remote reopen after we saw it completed: Asana wins — reopen local
-      sh('tk', ['reopen', entry.ticket_id], { env: { ...process.env, TICKETS_DIR: dir } });
+      sh('tk', ['reopen', entry.ticket_id], {
+        env: { ...process.env, TICKETS_DIR: dir, TICKETS_LOCK_HELD: realpathSync(dir) },
+      });
       reopenedRemotely = true;
       process.stderr.write(`reopened locally (reopened in Asana): ${entry.ticket_id}\n`);
     }
@@ -1018,7 +1022,7 @@ function cmdUnlink(rest) {
 
   if (validTicketId(entry.ticket_id)) {
     sh('tk', ['add-note', entry.ticket_id, `Unlinked from Asana ${entry.gid} (${entry.url || 'no url'})`], {
-      env: { ...process.env, TICKETS_DIR: link.dir },
+      env: { ...process.env, TICKETS_DIR: link.dir, TICKETS_LOCK_HELD: realpathSync(link.dir) },
     });
   }
 

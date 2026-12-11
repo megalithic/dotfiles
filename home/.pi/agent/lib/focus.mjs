@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, readdirSync, statSync, renameSync, writeFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, readdirSync, realpathSync, statSync, renameSync, writeFileSync, unlinkSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { lockTickets, requireExternalTickets } from './tickets-lock.mjs';
 
@@ -128,7 +128,14 @@ export function readFocus(cwd) {
   if (!focus?.ticket) return { ...result, state: 'no-focus' };
   const ticket = all.find((item) => item.id === focus.ticket);
 
-  if (!ticket) return { ...result, state: 'missing', ticket: { id: line(focus.ticket) }, next: focus.next ?? null };
+  if (!ticket)
+    return {
+      ...result,
+      state: 'missing',
+      ticket: { id: line(focus.ticket) },
+      set_at: focus.set_at,
+      next: focus.next ?? null,
+    };
 
   const tasks = all.filter(
     (item) => item.parent === ticket.id && item.status !== 'closed' && !item.tags.includes('side'),
@@ -144,6 +151,7 @@ export function readFocus(cwd) {
     ...result,
     state: ticket.status === 'closed' ? 'closed' : 'active',
     ticket: focused,
+    set_at: focus.set_at,
     next: focus.next ?? null,
     nextTask: nextTask ? summary(nextTask) : undefined,
     tasks: tasks.map(summary),
@@ -230,13 +238,17 @@ export function clearFocus(cwd, { by = 'seth' } = {}) {
   }
 }
 
-// null means this turn began without a focus; undefined opts out for Seth's CLI.
+// null means this turn began without a focus; selection identity includes its generation.
 function checkExpectedFocus(focus, expect) {
-  if (expect !== undefined && (focus?.ticket ?? null) !== expect) {
+  if (expect === undefined) return;
+  const matches = expect === null ? !focus?.ticket : focus?.ticket === expect.ticket && focus?.set_at === expect.set_at;
+
+  if (!matches) {
     throw error(`focus changed to ${line(focus?.ticket || 'none')} since this turn started; not written`, 6);
   }
 }
 
+// Omitting expect is reserved for Seth's /focus next and TTY CLI, never agents.
 export function setNext(cwd, text, { by = 'agent', expect } = {}) {
   const dir = writableDir(cwd);
   const release = lockTickets(dir);
@@ -256,6 +268,7 @@ export function setNext(cwd, text, { by = 'agent', expect } = {}) {
   }
 }
 
+// Omitting expect is reserved for Seth's TTY CLI, never agents.
 export function fileSide(cwd, title, { description, expect } = {}) {
   const dir = writableDir(cwd);
   const release = lockTickets(dir);
@@ -274,7 +287,7 @@ export function fileSide(cwd, title, { description, expect } = {}) {
 
     return execFileSync(tk(), args, {
       cwd,
-      env: { ...process.env, TICKETS_DIR: dir },
+      env: { ...process.env, TICKETS_DIR: dir, TICKETS_LOCK_HELD: realpathSync(dir) },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();

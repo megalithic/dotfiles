@@ -167,6 +167,58 @@ ensure_dir() {
   mkdir -p "$TICKETS_DIR"
 }
 
+# Every writer of a store file takes <store>/.lock; nested tk calls pass TICKETS_LOCK_HELD.
+# Match tickets-lock.mjs: mkdir + pid-random owner, 2 s retry, dead-only 30 s takeover.
+lock_tickets() {
+  ensure_dir || return 1
+  TICKETS_DIR=$(cd "$TICKETS_DIR" && pwd -P) || return 1
+  [[ "${TICKETS_LOCK_HELD:-}" == "$TICKETS_DIR" ]] && return 0
+
+  local lock="$TICKETS_DIR/.lock" owner pid alive mtime
+  local token="$$-$RANDOM-$RANDOM" start=$SECONDS
+  local -a owners=()
+  while true; do
+    if mkdir "$lock" 2>/dev/null; then
+      tk_lock_owner="$lock/$token"
+      if ! (
+        set -o noclobber
+        : >"$tk_lock_owner"
+      ); then
+        rmdir "$lock"
+        return 1
+      fi
+      trap 'rm -f -- "$tk_lock_owner"; rmdir "${tk_lock_owner%/*}"' EXIT
+      return 0
+    fi
+
+    mtime=$(stat -f %m "$lock" 2>/dev/null) || mtime=$(stat -c %Y "$lock" 2>/dev/null) || mtime=0
+    if ((mtime > 0 && $(date +%s) - mtime > 30)); then
+      owners=()
+      alive=0
+      for owner in "$lock"/*; do
+        [[ -e "$owner" ]] || continue
+        owners+=("$owner")
+        pid="${owner##*/}"
+        pid="${pid%%-*}"
+        if [[ "$pid" =~ ^[0-9]+$ ]] && ((pid > 0)) && kill -0 "$pid" 2>/dev/null; then
+          alive=1
+        fi
+      done
+      if [[ $alive -eq 0 ]]; then
+        # Remove only observed owners; never recursively remove a newer lock.
+        if [[ ${#owners[@]} -gt 0 ]]; then rm -f -- "${owners[@]}"; fi
+        if rmdir "$lock" 2>/dev/null; then continue; fi
+      fi
+    fi
+
+    if ((SECONDS - start >= 2)); then
+      echo "another process is updating this repo's tickets; retry" >&2
+      return 1
+    fi
+    sleep 0.025
+  done
+}
+
 # Get ticket file path (supports partial ID matching)
 ticket_path() {
   local id="$1"
@@ -1625,7 +1677,7 @@ Commands:
   blocked [-a X] [-T X]    List open/in-progress tickets with unresolved deps
   closed [--limit=N] [-a X] [-T X] List recently closed tickets (default 20, by mtime)
   show <id>                Display ticket
-  edit <id>                Open ticket in \$EDITOR
+  edit <id>                Open ticket in \$EDITOR (holds the store lock until exit)
   add-note <id> [text]     Append timestamped note (or pipe via stdin)
   query [jq-filter]        Output tickets as JSON, optionally filtered
   migrate-beads            Import tickets from .beads/issues.jsonl
@@ -1648,6 +1700,16 @@ case "${1:-help}" in
     ;;
   help | --help | -h) ;;
   *) init_tickets_dir "${1:-}" || exit 1 ;;
+esac
+
+# Lock before any writer reads mutable ticket state. Read-only commands never wait.
+case "${1:-help}" in
+  create | status | start | close | reopen | undep | link | unlink | add-note | migrate-beads | edit)
+    lock_tickets || exit 1
+    ;;
+  dep)
+    case "${2:-}" in tree | cycle) ;; *) lock_tickets || exit 1 ;; esac
+    ;;
 esac
 
 case "${1:-help}" in

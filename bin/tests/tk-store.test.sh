@@ -55,6 +55,69 @@ out="$(cd "$tmp/outside" && tk ls)"
 [[ "$out" == *"$id"* && "$out" == *'Example task'* ]] || fail "other worktree cannot list ticket: $out"
 ok "a ticket created in worktree A is listed in worktree B"
 
+# Ordinary tk writers obey the same lock as focus and Asana.
+cp "$store/$id.md" "$tmp/ticket-original"
+for command in close add-note create; do
+  mkdir "$store/.lock"
+  touch "$store/.lock/$$-fixture"
+  # A live owner is never evicted, even when an edit/API call lasts over 30 s.
+  touch -d '2 minutes ago' "$store/.lock"
+  args=("$command" "$id")
+  case "$command" in
+    add-note) args+=("Sample note") ;;
+    create) args=(create 'Sample locked task') ;;
+  esac
+  start=$SECONDS
+  rc=0
+  tk "${args[@]}" >"$tmp/locked-out" 2>"$tmp/locked-err" || rc=$?
+  [ "$rc" = 1 ] || fail "locked $command exit: $rc"
+  [ "$((SECONDS - start))" -le 5 ] || fail "$command did not fail fast"
+  rg -q "another process is updating this repo's tickets; retry" "$tmp/locked-err" || fail "locked $command message"
+  cmp "$tmp/ticket-original" "$store/$id.md" || fail "locked $command changed ticket"
+  [ "$(fd -t f -e md . "$store" | wc -l | tr -d ' ')" = 1 ] || fail 'locked create added file'
+  rm "$store/.lock/$$-fixture"
+  rmdir "$store/.lock"
+  out="$(tk "${args[@]}")" || fail "$command failed after release"
+  [ ! -d "$store/.lock" ] || fail "$command left lock behind"
+  case "$command" in
+    close) rg -q '^status: closed$' "$store/$id.md" || fail 'close did not persist' ;;
+    add-note) rg -q '^Sample note$' "$store/$id.md" || fail 'note did not persist' ;;
+    create)
+      [ -f "$store/$out.md" ] || fail 'create did not persist'
+      rm "$store/$out.md"
+      ;;
+  esac
+  cp "$tmp/ticket-original" "$store/$id.md"
+  ok "tk $command refuses old live-owner lock unchanged, then succeeds after release"
+done
+
+# Use a real exited PID, not an assumed-unused number.
+(sleep 0) &
+dead_pid=$!
+wait "$dead_pid"
+mkdir "$store/.lock"
+touch "$store/.lock/$dead_pid-fixture"
+touch -d '2 minutes ago' "$store/.lock"
+tk close "$id" >"$tmp/out" || fail 'dead stale lock was not reclaimed'
+[ ! -d "$store/.lock" ] || fail 'reclaimed lock left behind'
+rg -q '^status: closed$' "$store/$id.md" || fail 'stale takeover did not close'
+cp "$tmp/ticket-original" "$store/$id.md"
+ok 'tk reclaims a lock older than 30 s only after its owner has exited'
+
+mkdir "$store/.lock"
+touch "$store/.lock/$$-fixture"
+TICKETS_LOCK_HELD="$store" tk close "$id" >"$tmp/out" || fail 'nested lock env did not skip acquisition'
+[ -f "$store/.lock/$$-fixture" ] || fail 'nested tk removed parent lock'
+rg -q '^status: closed$' "$store/$id.md" || fail 'nested close did not persist'
+cp "$tmp/ticket-original" "$store/$id.md"
+rc=0
+TICKETS_LOCK_HELD="$tmp" tk close "$id" >"$tmp/out" 2>"$tmp/error" || rc=$?
+[ "$rc" = 1 ] || fail 'foreign store env bypassed lock'
+cmp "$tmp/ticket-original" "$store/$id.md" || fail 'foreign store env wrote ticket'
+rm "$store/.lock/$$-fixture"
+rmdir "$store/.lock"
+ok 'nested tk trusts only TICKETS_LOCK_HELD equal to this store realpath'
+
 cat >"$store/.asana.json" <<EOF
 {"linked":[{"gid":"1111111111111111","name":"Example task","ticket_id":"$id","completed":false}]}
 EOF
@@ -83,6 +146,7 @@ cmp "$tmp/asana-original" "$store/.asana.json" || fail 'locked unlink changed th
 rmdir "$store/.lock"
 (cd "$tmp/outside" && node "$ASANA_LINK" unlink 1111111111111111) >"$tmp/unlinked" 2>"$tmp/unlink-err" || fail 'unlink after release failed'
 jq -e '.linked == [] and .unlinked[0].gid == "1111111111111111"' "$store/.asana.json" >/dev/null || fail 'unlink did not persist after release'
+rg -q '^Unlinked from Asana 1111111111111111' "$store/$id.md" || fail 'nested Asana add-note did not persist'
 ok 'Asana unlink across worktrees fails fast while locked, preserves bytes, then succeeds via the deployed skill symlink'
 
 # A computed store must not create work content anywhere under a checkout.
