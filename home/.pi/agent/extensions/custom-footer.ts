@@ -10,6 +10,7 @@ import { Value } from 'typebox/value';
 import { execFile as execFileCb } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
+import { formatFocusStatus } from './focus.ts';
 
 const execFile = promisify(execFileCb);
 
@@ -417,10 +418,15 @@ export default function (pi: ExtensionAPI) {
           // Merge remaining extension statuses into stats line.
           // Multi-pass owns the right side. Caveman never belongs in the footer.
           if (extensionStatuses.size > 0) {
-            const excludedKeys = new Set<string>(['multi-pass', 'caveman']);
+            const excludedKeys = new Set<string>(['multi-pass', 'caveman', 'focus']);
+            const statusWidth = width - visibleWidth(rightSide) - 2;
+            const focusBudget = Math.min(56, statusWidth - visibleWidth(statsLeft) - 3);
+            const focus = formatFocusStatus(extensionStatuses.get('focus') || '', theme, focusBudget);
+
+            if (focus) statsLeft += theme.fg('dim', ' │ ') + focus;
 
             const statusParts = Array.from(extensionStatuses.entries())
-              // Pidewave first so width truncation clips less important statuses.
+              // Focus already leads; pidewave comes before the remaining statuses.
               .sort(([a], [b]) => Number(b === 'pidewave') - Number(a === 'pidewave') || a.localeCompare(b))
               .filter(([key]) => !excludedKeys.has(key))
               .map(([key, text]) => {
@@ -441,11 +447,11 @@ export default function (pi: ExtensionAPI) {
               .filter((text) => text.length > 0);
 
             if (statusParts.length > 0) {
-              const extStatus = statusParts.join(theme.fg('dim', ' │ '));
-              statsLeft += theme.fg('dim', ' │ ') + extStatus;
+              const room = statusWidth - visibleWidth(statsLeft) - 3;
 
-              if (visibleWidth(statsLeft) > width) {
-                statsLeft = truncateToWidth(statsLeft, width, '...');
+              if (room > 3) {
+                const extStatus = statusParts.join(theme.fg('dim', ' │ '));
+                statsLeft += theme.fg('dim', ' │ ') + truncateToWidth(extStatus, room, '…');
               }
             }
           }
