@@ -241,17 +241,13 @@ block_by_label() { # sid label
 }
 
 port_for() { # path; a Mix project's Phoenix port from the one resolver, phx-port.sh
-  # GIT_WORKTREE always goes: a Rex terminal may carry another checkout's, and
-  # the script derives its own. PORT is the explicit override, as in Phoenix,
-  # but only for the caller's own checkout: a shell in another one carries that
-  # checkout's PORT (mise loads its .env), so there the target's .env decides.
-  local unset=(-u GIT_WORKTREE)
-  [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" ] ||
-    unset+=(-u PORT)
+  # GIT_WORKTREE goes: a Rex terminal may carry another checkout's, and the
+  # script derives its own. PORT stays: it is the explicit override, as in
+  # Phoenix, wherever the caller runs.
   if [ -f "$1/mix.exs" ]; then
-    (cd "$1" && env "${unset[@]}" bash "$DOTFILES/config/mise/tmpls/elixir/scripts/phx-port.sh" 2>/dev/null) | tail -n 1
+    (cd "$1" && env -u GIT_WORKTREE bash "$DOTFILES/config/mise/tmpls/elixir/scripts/phx-port.sh" 2>/dev/null) | tail -n 1
   else # other projects: their own PORT, if any
-    env "${unset[@]}" mise --cd "$1" env --json 2>/dev/null | jq -r '.PORT // empty'
+    env -u GIT_WORKTREE mise --cd "$1" env --json 2>/dev/null | jq -r '.PORT // empty'
   fi
 }
 

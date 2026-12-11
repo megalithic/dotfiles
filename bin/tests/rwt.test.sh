@@ -63,16 +63,18 @@ st="$("$RWT" status "$tmp/lander")" || fail "status: $st"
 jq -e '.ok and .worktree.branch == null and .session == null' <<<"$st" >/dev/null || fail "status: $st"
 ok "status reports a detached worktree's branch as null"
 
-# A Mix checkout's port comes from phx-port.sh: its .env PORT, which a PORT
-# from another checkout's shell never overrides, while its own shell's does.
+# A Mix checkout's port comes from phx-port.sh: its .env PORT, never PHX_PORT,
+# and an explicit PORT wins from inside the checkout or outside it.
 echo '# fixture' >"$tmp/lander/mix.exs"
 echo 'PORT=4101' >"$tmp/lander/.env"
-[ "$(PORT=4999 PHX_PORT=4998 "$RWT" status "$tmp/lander" | jq -r .port)" = 4101 ] ||
-  fail "status port from another checkout: $(PORT=4999 "$RWT" status "$tmp/lander")"
+[ "$(env -u PORT PHX_PORT=4998 "$RWT" status "$tmp/lander" | jq -r .port)" = 4101 ] ||
+  fail "status port from .env: $(env -u PORT "$RWT" status "$tmp/lander")"
+[ "$(PORT=4555 "$RWT" status "$tmp/lander" | jq -r .port)" = 4555 ] ||
+  fail "status port with PORT from outside: $(PORT=4555 "$RWT" status "$tmp/lander")"
 [ "$(cd "$tmp/lander" && PORT=4555 "$RWT" status . | jq -r .port)" = 4555 ] ||
-  fail "status port with its own PORT: $(cd "$tmp/lander" && PORT=4555 "$RWT" status .)"
+  fail "status port with PORT inside: $(cd "$tmp/lander" && PORT=4555 "$RWT" status .)"
 rm "$tmp/lander/mix.exs" "$tmp/lander/.env"
-ok "status: the .env PORT through phx-port.sh, overridden only by the checkout's own PORT"
+ok "status: the .env PORT through phx-port.sh; an explicit PORT wins anywhere"
 
 out="$("$RWT" new feat/y --json --no-services --no-agent 2>/dev/null)" || fail "new: $out"
 jq -e --arg p "$repo/.worktrees/feat-y" '.ok and .worktree.path == $p and .worktree.branch == "feat/y" and
