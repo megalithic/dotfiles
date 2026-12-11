@@ -2,8 +2,8 @@
 set -euo pipefail
 
 if ! command -v tk &>/dev/null; then
-	echo "Error: tk not found on PATH (expected ~/.dotfiles/bin/tk)" >&2
-	exit 1
+  echo "Error: tk not found on PATH (expected ~/.dotfiles/bin/tk)" >&2
+  exit 1
 fi
 
 TAG="ready-for-development"
@@ -22,12 +22,12 @@ If everything looks good: do nothing, the ticket stays closed."
 # Load context file if available
 CONTEXT=""
 if [ -f "plans/.ticket-context.md" ]; then
-	CONTEXT=$(cat "plans/.ticket-context.md")
-	echo "Loaded context from plans/.ticket-context.md"
+  CONTEXT=$(cat "plans/.ticket-context.md")
+  echo "Loaded context from plans/.ticket-context.md"
 fi
 
 # Set up logging — capture all stdout/stderr to log file
-LOG_DIR=".tickets/logs"
+LOG_DIR="$(tk dir --create)/logs"
 mkdir -p "$LOG_DIR"
 LOG_FILE="$LOG_DIR/$(date -u +%Y-%m-%dT%H-%M-%S).log"
 
@@ -35,64 +35,64 @@ LOG_FILE="$LOG_DIR/$(date -u +%Y-%m-%dT%H-%M-%S).log"
 exec > >(tee -a "$LOG_FILE") 2>&1
 
 echo "Starting ticket runner (tag: $TAG, verification: on)"
-# Note: not safe to run concurrently against the same .tickets directory.
+# Note: not safe to run concurrently against the same tickets folder (tk dir).
 
 while true; do
-	# Get next ready ticket with matching tag
-	TICKET=$(tk ready -T "$TAG" 2>/dev/null | head -1 | awk '{print $1}')
+  # Get next ready ticket with matching tag
+  TICKET=$(tk ready -T "$TAG" 2>/dev/null | head -1 | awk '{print $1}')
 
-	if [ -z "$TICKET" ]; then
-		echo "No more ready tickets. Done."
-		break
-	fi
+  if [ -z "$TICKET" ]; then
+    echo "No more ready tickets. Done."
+    break
+  fi
 
-	tk start "$TICKET"
-	echo "=== Working on $TICKET ==="
+  tk start "$TICKET"
+  echo "=== Working on $TICKET ==="
 
-	# Run pi with ticket-worker skill
-	WORK_PROMPT="Work on ticket $TICKET using your ticket-worker skill"
-	if [ -n "$CONTEXT" ]; then
-		WORK_PROMPT="Project context:\n\n$CONTEXT\n\n---\n\n$WORK_PROMPT"
-	fi
-	PI_STDERR_FILE=$(mktemp)
-	if pi -p "$WORK_PROMPT" 2>"$PI_STDERR_FILE"; then
-		PI_EXIT=0
-	else
-		PI_EXIT=$?
-	fi
-	cat "$PI_STDERR_FILE" >&2
-	rm -f "$PI_STDERR_FILE"
+  # Run pi with ticket-worker skill
+  WORK_PROMPT="Work on ticket $TICKET using your ticket-worker skill"
+  if [ -n "$CONTEXT" ]; then
+    WORK_PROMPT="Project context:\n\n$CONTEXT\n\n---\n\n$WORK_PROMPT"
+  fi
+  PI_STDERR_FILE=$(mktemp)
+  if pi -p "$WORK_PROMPT" 2>"$PI_STDERR_FILE"; then
+    PI_EXIT=0
+  else
+    PI_EXIT=$?
+  fi
+  cat "$PI_STDERR_FILE" >&2
+  rm -f "$PI_STDERR_FILE"
 
-	# Check if ticket was closed by the agent
-	STATUS=$(tk show "$TICKET" 2>/dev/null | grep '^status:' | awk '{print $2}')
+  # Check if ticket was closed by the agent
+  STATUS=$(tk show "$TICKET" 2>/dev/null | grep '^status:' | awk '{print $2}')
 
-	if [ "$STATUS" = "closed" ]; then
-		echo "✅ $TICKET closed — running verification"
+  if [ "$STATUS" = "closed" ]; then
+    echo "✅ $TICKET closed — running verification"
 
-		# Run verification pass
-		VERIFY_PROMPT_EXPANDED="${VERIFY_PROMPT//TICKET/$TICKET}"
-		if pi -p "$VERIFY_PROMPT_EXPANDED"; then
-			VERIFY_EXIT=0
-		else
-			VERIFY_EXIT=$?
-		fi
+    # Run verification pass
+    VERIFY_PROMPT_EXPANDED="${VERIFY_PROMPT//TICKET/$TICKET}"
+    if pi -p "$VERIFY_PROMPT_EXPANDED"; then
+      VERIFY_EXIT=0
+    else
+      VERIFY_EXIT=$?
+    fi
 
-		# Re-check status after verification
-		STATUS=$(tk show "$TICKET" 2>/dev/null | grep '^status:' | awk '{print $2}')
+    # Re-check status after verification
+    STATUS=$(tk show "$TICKET" 2>/dev/null | grep '^status:' | awk '{print $2}')
 
-		if [ "$STATUS" = "closed" ]; then
-			echo "✅ $TICKET verified"
-			COMPLETED=$((COMPLETED + 1))
-		else
-			echo "⚠️  $TICKET reopened during verification (status: $STATUS, pi exit: $VERIFY_EXIT)"
-			SKIPPED=$((SKIPPED + 1))
-		fi
-	else
-		echo "⚠️  $TICKET not closed (status: $STATUS, pi exit: $PI_EXIT). Skipping."
-		SKIPPED=$((SKIPPED + 1))
-	fi
+    if [ "$STATUS" = "closed" ]; then
+      echo "✅ $TICKET verified"
+      COMPLETED=$((COMPLETED + 1))
+    else
+      echo "⚠️  $TICKET reopened during verification (status: $STATUS, pi exit: $VERIFY_EXIT)"
+      SKIPPED=$((SKIPPED + 1))
+    fi
+  else
+    echo "⚠️  $TICKET not closed (status: $STATUS, pi exit: $PI_EXIT). Skipping."
+    SKIPPED=$((SKIPPED + 1))
+  fi
 
-	echo ""
+  echo ""
 done
 
 echo "Done. Completed: $COMPLETED, Skipped: $SKIPPED"
@@ -110,9 +110,9 @@ $(cat "$LOG_FILE")"
 echo ""
 echo "=== Running final review ==="
 if pi -p "$REVIEW_PROMPT"; then
-	true
+  true
 else
-	echo "Review agent exited with error (non-fatal)"
+  echo "Review agent exited with error (non-fatal)"
 fi
 
 echo ""

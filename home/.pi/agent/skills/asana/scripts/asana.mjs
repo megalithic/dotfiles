@@ -42,14 +42,14 @@ import { homedir } from 'os';
 import { dirname, join } from 'path';
 import readline from 'readline/promises';
 import { fileURLToPath } from 'url';
+import { lockTickets, requireExternalTickets } from '../../../lib/tickets-lock.mjs';
 
 const API_BASE = 'https://app.asana.com/api/1.0';
 
 // ---------- helpers ----------
 
 function die(msg, code = 1) {
-  process.stderr.write(`error: ${msg}\n`);
-  process.exit(code);
+  throw Object.assign(new Error(msg), { exitCode: code });
 }
 
 function extractGid(input) {
@@ -382,9 +382,14 @@ function findTicketsDir() {
 }
 
 function ticketsDirOrCreate() {
+  // Explicit overrides may not exist yet; refuse before tk creates anything.
+  if (process.env.TICKETS_DIR) requireExternalTickets(process.env.TICKETS_DIR);
+  const existing = findTicketsDir();
+
+  if (existing) requireExternalTickets(existing);
   const dir = sh('tk', ['dir', '--create']);
 
-  if (!dir) die('not inside a git repository and no .tickets/ found');
+  if (!dir) die('no tickets folder; use tk dir --create inside a git repository');
 
   return dir;
 }
@@ -410,7 +415,8 @@ function loadLinkFile() {
 }
 
 // Atomic write (temp + rename) so a crash or concurrent reader never sees a
-// partial JSON file. Last-writer-wins is acceptable; full locking is not.
+// partial JSON file. Ticket writers also hold the shared store lock for the
+// whole command, including API awaits; never save an unlocked link snapshot.
 function writeFileAtomic(path, contents) {
   const tmp = `${path}.tmp-${process.pid}`;
 
@@ -1340,18 +1346,23 @@ async function main() {
       break;
     }
 
-    case 'link': {
-      await cmdLink(flags);
-      break;
-    }
-
-    case 'sync': {
-      await cmdSync(flags);
-      break;
-    }
-
+    case 'link':
+    case 'sync':
     case 'unlink': {
-      cmdUnlink(rest);
+      const dir = cmd === 'link' ? ticketsDirOrCreate() : findTicketsDir();
+
+      if (!dir) die('no tickets folder (tk dir); run: asana.mjs link');
+      requireExternalTickets(dir);
+      const release = lockTickets(dir, "another asana.mjs is updating this repo's tickets; retry");
+
+      try {
+        if (cmd === 'link') await cmdLink(flags);
+        else if (cmd === 'sync') await cmdSync(flags);
+        else cmdUnlink(rest);
+      } finally {
+        release();
+      }
+
       break;
     }
 
@@ -1369,4 +1380,7 @@ async function main() {
   }
 }
 
-main().catch((e) => die(e.message));
+main().catch((e) => {
+  process.stderr.write(`error: ${e.message}\n`);
+  process.exitCode = e.exitCode || 1;
+});

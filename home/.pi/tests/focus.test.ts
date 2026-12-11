@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path';
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui';
 import focusExtension, { formatFocusStatus } from '../agent/extensions/focus.ts';
-import { setFocus } from '../agent/lib/focus.mjs';
+import { clearFocus, setFocus } from '../agent/lib/focus.mjs';
 
 type Handler = (event: any, ctx: ExtensionContext) => any;
 
@@ -105,6 +105,7 @@ beforeEach(() => {
   } as ExtensionAPI;
 
   focusExtension(pi);
+  fire('agent_start');
 });
 
 afterEach(() => {
@@ -143,6 +144,20 @@ test('tool side creates a real side-tagged ticket with description and returns i
   expect(source).toContain('# Check the sample test');
   expect(source).toContain('Sample description');
   expect(JSON.parse(statuses.at(-1)!).side).toBe(2);
+});
+
+test('tool keeps the turn-start focus and refuses next and side after a switch or clear without writes', async () => {
+  for (const change of [() => setFocus(cwd, 'sa-other'), () => clearFocus(cwd)]) {
+    setFocus(cwd, 'sa-main');
+    fire('agent_start');
+    change();
+    const before = snapshot();
+
+    for (const action of ['next', 'side']) {
+      await expect(update(action)).rejects.toThrow(/focus changed to .* since this turn started; not written/u);
+      expect(snapshot()).toEqual(before);
+    }
+  }
 });
 
 test('forged tool actions are refused in code without changing focus, ticket bytes or file set', async () => {
@@ -295,4 +310,23 @@ test('formatter colours only the active glyph and side suffix; closed glyph is g
     ['success', '󰓾'],
     ['dim', ' done · pick next'],
   ]);
+});
+
+test('formatter and /focus notifications strip disk control bytes; agent next and side store sanitized text', async () => {
+  const unsafe = 'Sample\u001b[2J\u001b[H\u009b title';
+  const clean = 'Sample[2J[H title';
+  ticket('sa-main', unsafe);
+  writeFileSync(join(store, '.focus.json'), JSON.stringify({ ticket: 'sa-main', next: { text: unsafe } }));
+  await command('', ctx);
+  expect(notices.at(-1)?.text).toContain(clean);
+  // oxlint-disable-next-line no-control-regex -- assert terminal controls are removed
+  expect(notices.at(-1)?.text).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/u);
+  expect(formatFocusStatus(status('active', unsafe), plainTheme, 56)).toBe(`󰓾 ${clean}`);
+  await update('next', unsafe);
+  expect(focusData().next.text).toBe(clean);
+  const result = await update('side', unsafe);
+  const content = result.content[0];
+
+  if (content.type !== 'text') throw new Error('Expected a ticket id');
+  expect(readFileSync(join(store, `${content.text}.md`), 'utf8')).toContain(`# ${clean}`);
 });

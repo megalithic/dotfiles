@@ -41,7 +41,7 @@ Ask on an `ask` card from a top-level conversation ("Seth's attention goes throu
 
 This is a rule you follow, not a lock: the script has no approval step and will run any write it is given. Nothing else stops it.
 
-Local-only commands change files, not Asana: `link`, `sync` without `--push`, and `unlink` write the current worktree's `.tickets/`; follow the pi guide's rules for them (`link` never guesses: ask Seth which task). `defaults set` and `defaults unset` write `defaults.json` beside the pi skill's source in `~/.dotfiles` (the script resolves its link), so leave them to Seth.
+Local-only commands change files, not Asana: `link`, `sync` without `--push`, and `unlink` write the shared repo tickets folder (`tk dir`), never repo files; follow the pi guide's rules for them (`link` never guesses: ask Seth which task). `defaults set` and `defaults unset` write `defaults.json` beside the pi skill's source in `~/.dotfiles` (the script resolves its link), so leave them to Seth.
 
 ## Sign-in
 

@@ -33,6 +33,12 @@ Asana task(s)  ──linked via <tickets folder>/.asana.json──▶  mirror tk
 - Repos without `.asana.json` in their tickets folder (`tk dir`) have no
   Asana context: plain tk behavior, no Asana-based recommendations.
 
+Ticket writes (`link`, `sync`, `unlink`) hold the shared tickets-folder `.lock`
+for the whole command, including API calls and prompts. A busy lock fails with
+"another asana.mjs is updating this repo's tickets; retry". These writes refuse
+any folder inside a git work tree (even legacy or explicit overrides); `status`
+remains read-only and allowed there. Mirrors must never become committable.
+
 ## Workflow commands
 
 ```bash

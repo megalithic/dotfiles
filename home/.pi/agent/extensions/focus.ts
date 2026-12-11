@@ -6,7 +6,16 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
-import { clearFocus, fileSide, promote, readFocus, setFocus, setNext, ticketsDir } from '../lib/focus.mjs';
+import {
+  clearFocus,
+  fileSide,
+  promote,
+  readFocus,
+  setFocus,
+  setNext,
+  ticketsDir,
+  sanitizeFocusText,
+} from '../lib/focus.mjs';
 
 const ONLY_SETH = 'Only Seth changes the focus, task order and promotions, with rwt focus or /focus.';
 
@@ -40,7 +49,7 @@ export function formatFocusStatus(
       const titleRoom = budget - visibleWidth(`${ICON} ${suffix}`);
 
       if (titleRoom < 16) return visibleWidth(ICON + suffix) <= budget ? icon + theme.fg('dim', suffix) : icon;
-      const title = status.title.replace(/[\r\n\t]/gu, ' ').trim();
+      const title = sanitizeFocusText(status.title).trim();
 
       return `${icon} ${truncateToWidth(title, titleRoom, '…')}${theme.fg('dim', suffix)}`;
     }
@@ -72,6 +81,7 @@ function realPath(path: string): string {
 
 export default function (pi: ExtensionAPI) {
   const cache = new Map<string, string | undefined>();
+  let turnFocus: string | null = null;
   let publishedCwd: string | undefined;
   let current: ExtensionContext | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -102,6 +112,9 @@ export default function (pi: ExtensionAPI) {
       if (current) refresh(current);
     }, 60_000);
     timer.unref();
+  });
+  pi.on('agent_start', (_event, ctx) => {
+    turnFocus = readFocus(ctx.cwd).ticket?.id ?? null;
   });
   pi.on('agent_end', (_event, ctx) => refresh(ctx));
   pi.on('session_shutdown', () => {
@@ -141,9 +154,12 @@ export default function (pi: ExtensionAPI) {
 
         const focus = readFocus(ctx.cwd);
         const title = focus.ticket?.title || focus.state;
-        ctx.ui.notify(`${title} · next: ${focus.next?.text || '—'} · ${focus.sideCount} side`, 'info');
+        ctx.ui.notify(
+          sanitizeFocusText(`${title} · next: ${focus.next?.text || '—'} · ${focus.sideCount} side`),
+          'info',
+        );
       } catch (error) {
-        ctx.ui.notify(String(error), 'error');
+        ctx.ui.notify(sanitizeFocusText(error), 'error');
       } finally {
         refresh(ctx);
       }
@@ -170,12 +186,12 @@ export default function (pi: ExtensionAPI) {
 
       try {
         if (params.action === 'next') {
-          setNext(ctx.cwd, params.text, { by: 'agent' });
+          setNext(ctx.cwd, params.text, { by: 'agent', expect: turnFocus });
 
           return { content: [{ type: 'text', text: 'Next step updated.' }], details: {} };
         }
 
-        const id = fileSide(ctx.cwd, params.text, { description: params.description });
+        const id = fileSide(ctx.cwd, params.text, { description: params.description, expect: turnFocus });
 
         return { content: [{ type: 'text', text: id }], details: {} };
       } finally {

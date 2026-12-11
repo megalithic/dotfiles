@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 const root = resolve(dirname(realpathSync(process.argv[1])), '..');
 // The tk beside this script resolves the same tickets folder, whatever PATH a caller (rwt) set.
 process.env.FOCUS_TK ||= resolve(root, 'bin/tk');
-const { readFocus, setFocus, clearFocus, setNext, fileSide, promote, STALE_DAYS } =
+const { readFocus, setFocus, clearFocus, setNext, fileSide, promote, STALE_DAYS, sanitizeFocusText } =
   await import(pathToFileURL(resolve(root, 'home/.pi/agent/lib/focus.mjs')).href);
 const cwd = process.cwd();
 const tty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
@@ -20,7 +20,7 @@ const dim = (text) => paint(text, 2);
 const cyan = (text) => paint(text, 36);
 const chars = (text) => Array.from(text);
 const size = (text) => chars(text).length;
-const single = (text) => String(text).replace(/\s+/gu, ' ').trim();
+const single = (text) => sanitizeFocusText(text).replace(/\s+/gu, ' ').trim();
 
 function cut(text, length) {
   text = single(text);
@@ -48,7 +48,7 @@ function age(at) {
 function pullRequest() {
   if (!process.stdout.isTTY || process.env.FOCUS_NO_PR) return null;
   try {
-    const data = JSON.parse(execFileSync(resolve(root, 'bin/rwt'), ['pr', cwd], {
+    const data = JSON.parse(execFileSync(resolve(root, 'bin/rwt'), ['pr', cwd, '--cached'], {
       timeout: 2000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
     }));
     return data.ok && data.pr?.number ? data.pr : null;
@@ -149,6 +149,6 @@ try {
     process.exitCode = 2;
   }
 } catch (err) {
-  console.error(`focus: ${err.message}`);
+  console.error(`focus: ${sanitizeFocusText(err.message)}`);
   process.exitCode = [2, 3, 6].includes(err.code) ? err.code : 3;
 }

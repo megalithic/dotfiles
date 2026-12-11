@@ -17,6 +17,19 @@ repo_store_dir() {
   printf '%s/%s-%s\n' "$root" "$name" "${hash:0:8}"
 }
 
+# Computed stores must never put work content in a checkout. Explicit
+# TICKETS_DIR and legacy walk-up folders remain Seth's deliberate choices.
+check_repo_store() {
+  local ancestor="$1"
+  while [[ ! -d "$ancestor" ]]; do
+    ancestor=$(dirname "$ancestor")
+  done
+  if [[ "$(git -C "$ancestor" rev-parse --is-inside-work-tree 2>/dev/null)" == true ]]; then
+    echo "Error: computed tickets store '$1' is inside a git work tree; choose an external TICKETS_HOME" >&2
+    return 1
+  fi
+}
+
 # Explicit override, then repo store, then legacy walk-up discovery.
 find_tickets_dir() {
   # Explicit env var takes priority
@@ -27,6 +40,7 @@ find_tickets_dir() {
 
   local store
   if store=$(repo_store_dir) && [[ -d "$store" ]]; then
+    check_repo_store "$store" || return 2
     echo "$store"
     return 0
   fi
@@ -67,11 +81,15 @@ init_tickets_dir() {
       return 1
     fi
     return 0
+  else
+    # An unsafe computed store is a refusal, not permission to try a fallback.
+    [[ $? -ne 2 ]] || return 1
   fi
 
   # New repos use the shared store; non-git directories retain local tickets.
   if [[ $is_write_cmd -eq 1 ]]; then
     if TICKETS_DIR=$(repo_store_dir); then
+      check_repo_store "$TICKETS_DIR" || return 1
       mkdir -p "$TICKETS_DIR" || return 1
     else
       TICKETS_DIR=".tickets"

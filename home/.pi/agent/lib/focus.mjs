@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync, statSync, renameSync, writeFileSync, unlinkSync } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { lockTickets, requireExternalTickets } from './tickets-lock.mjs';
 
 export const STALE_DAYS = 3;
 
@@ -11,7 +12,17 @@ const tk = () => process.env.FOCUS_TK || 'tk';
 
 const now = () => new Date(process.env.FOCUS_NOW || Date.now());
 
-const line = (text) => String(text).replace(/\s+/gu, ' ').trim();
+// Treat disk and agent text as data, never terminal control bytes.
+export function sanitizeFocusText(text) {
+  return (
+    String(text)
+      .replace(/[\t\r\n]/gu, ' ')
+      // oxlint-disable-next-line no-control-regex -- intentional terminal control sanitization
+      .replace(/[\u0000-\u001f\u007f-\u009f]/gu, '')
+  );
+}
+
+const line = (text) => sanitizeFocusText(text).replace(/\s+/gu, ' ').trim();
 
 function error(message, code) {
   return Object.assign(new Error(message), { code });
@@ -48,7 +59,7 @@ function parseTicket(dir, name) {
   }
 
   const body = source.slice(front?.[0].length || 0);
-  const id = fields.id || name.slice(0, -3);
+  const id = line(fields.id || name.slice(0, -3));
 
   const tags = (fields.tags || '')
     .replace(/^\[|\]$/gu, '')
@@ -62,7 +73,7 @@ function parseTicket(dir, name) {
     status: fields.status || 'open',
     priority: Number(fields.priority ?? 2),
     created: fields.created || '',
-    parent: fields.parent,
+    parent: fields.parent ? line(fields.parent) : undefined,
     tags,
     url: body.match(/^Asana:\s*(.+)$/mu)?.[1].trim() || fields['external-ref'],
     path,
@@ -117,7 +128,7 @@ export function readFocus(cwd) {
   if (!focus?.ticket) return { ...result, state: 'no-focus' };
   const ticket = all.find((item) => item.id === focus.ticket);
 
-  if (!ticket) return { ...result, state: 'missing', ticket: { id: focus.ticket }, next: focus.next ?? null };
+  if (!ticket) return { ...result, state: 'missing', ticket: { id: line(focus.ticket) }, next: focus.next ?? null };
 
   const tasks = all.filter(
     (item) => item.parent === ticket.id && item.status !== 'closed' && !item.tags.includes('side'),
@@ -145,21 +156,7 @@ function writableDir(cwd) {
   const dir = ticketsDir(cwd);
 
   if (!dir) throw error('no tickets folder; use tk dir --create to create an external store', 3);
-  let inside = false;
-
-  try {
-    inside =
-      execFileSync('git', ['-C', dir, 'rev-parse', '--is-inside-work-tree'], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim() === 'true';
-  } catch (err) {
-    if (err.code === 'ENOENT') throw err;
-    // git exits nonzero for an external, non-repository store.
-  }
-
-  if (inside)
-    throw error('refused: tickets are inside a git work tree; use a tk dir --create-style external store instead', 6);
+  requireExternalTickets(dir);
 
   if (!statSync(dir).isDirectory()) throw error('tickets folder not found; use tk dir --create', 3);
 
@@ -205,65 +202,103 @@ function writeFocus(dir, data) {
 
 export function setFocus(cwd, id, { by = 'seth' } = {}) {
   const dir = writableDir(cwd);
-  sethOnly(by);
-  const ticket = resolveTicket(dir, id);
-  writeFocus(dir, { version: 1, ticket: ticket.id, set_at: now().toISOString(), next: null });
+  const release = lockTickets(dir);
+
+  try {
+    sethOnly(by);
+    const ticket = resolveTicket(dir, id);
+    writeFocus(dir, { version: 1, ticket: ticket.id, set_at: now().toISOString(), next: null });
+  } finally {
+    release();
+  }
 }
 
 export function clearFocus(cwd, { by = 'seth' } = {}) {
   const dir = writableDir(cwd);
-  sethOnly(by);
+  const release = lockTickets(dir);
 
   try {
-    unlinkSync(join(dir, '.focus.json'));
-  } catch (err) {
-    if (err.code !== 'ENOENT') throw err;
+    sethOnly(by);
+
+    try {
+      unlinkSync(join(dir, '.focus.json'));
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+    }
+  } finally {
+    release();
   }
 }
 
-export function setNext(cwd, text, { by = 'agent' } = {}) {
-  const dir = writableDir(cwd);
-
-  if (by !== 'seth' && by !== 'agent') throw error('next author must be seth or agent', 2);
-  const focus = focusData(dir);
-
-  if (!focus?.ticket) throw error('no focus; rwt focus set <id> picks one', 3);
-  const clean = line(text).slice(0, 280).trim();
-
-  if (!clean) throw error('next step must not be empty', 2);
-  writeFocus(dir, { ...focus, next: { text: clean, by, at: now().toISOString() } });
+// null means this turn began without a focus; undefined opts out for Seth's CLI.
+function checkExpectedFocus(focus, expect) {
+  if (expect !== undefined && (focus?.ticket ?? null) !== expect) {
+    throw error(`focus changed to ${line(focus?.ticket || 'none')} since this turn started; not written`, 6);
+  }
 }
 
-export function fileSide(cwd, title, { description } = {}) {
+export function setNext(cwd, text, { by = 'agent', expect } = {}) {
   const dir = writableDir(cwd);
-  const clean = line(title);
+  const release = lockTickets(dir);
 
-  if (!clean || clean.startsWith('-')) throw error('side title must be nonempty and not start with a dash', 2);
-  const focus = focusData(dir);
-  const args = ['create', clean, '--tags', 'side'];
+  try {
+    if (by !== 'seth' && by !== 'agent') throw error('next author must be seth or agent', 2);
+    const focus = focusData(dir);
+    checkExpectedFocus(focus, expect);
 
-  if (focus?.ticket) args.push('--parent', focus.ticket);
+    if (!focus?.ticket) throw error('no focus; rwt focus set <id> picks one', 3);
+    const clean = line(text).slice(0, 280).trim();
 
-  if (description) args.push('-d', description);
+    if (!clean) throw error('next step must not be empty', 2);
+    writeFocus(dir, { ...focus, next: { text: clean, by, at: now().toISOString() } });
+  } finally {
+    release();
+  }
+}
 
-  return execFileSync(tk(), args, {
-    cwd,
-    env: { ...process.env, TICKETS_DIR: dir },
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim();
+export function fileSide(cwd, title, { description, expect } = {}) {
+  const dir = writableDir(cwd);
+  const release = lockTickets(dir);
+
+  try {
+    const clean = line(title);
+
+    if (!clean || clean.startsWith('-')) throw error('side title must be nonempty and not start with a dash', 2);
+    const focus = focusData(dir);
+    checkExpectedFocus(focus, expect);
+    const args = ['create', clean, '--tags', 'side'];
+
+    if (focus?.ticket) args.push('--parent', focus.ticket);
+
+    if (description) args.push('-d', sanitizeFocusText(description));
+
+    return execFileSync(tk(), args, {
+      cwd,
+      env: { ...process.env, TICKETS_DIR: dir },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } finally {
+    release();
+  }
 }
 
 export function promote(cwd, id, { by = 'seth' } = {}) {
   const dir = writableDir(cwd);
-  sethOnly(by);
-  const ticket = resolveTicket(dir, id);
-  const tags = ticket.tags.filter((tag) => tag !== 'side');
+  const release = lockTickets(dir);
 
-  const source = ticket.source.replace(
-    /^(---\r?\n)([\s\S]*?)(\r?\n---)/u,
-    (_match, start, front, end) => start + front.replace(/^tags:.*$/mu, `tags: [${tags.join(', ')}]`) + end,
-  );
+  try {
+    sethOnly(by);
+    const ticket = resolveTicket(dir, id);
+    const tags = ticket.tags.filter((tag) => tag !== 'side');
 
-  atomicWrite(ticket.path, source);
+    const source = ticket.source.replace(
+      /^(---\r?\n)([\s\S]*?)(\r?\n---)/u,
+      (_match, start, front, end) => start + front.replace(/^tags:.*$/mu, `tags: [${tags.join(', ')}]`) + end,
+    );
+
+    atomicWrite(ticket.path, source);
+  } finally {
+    release();
+  }
 }

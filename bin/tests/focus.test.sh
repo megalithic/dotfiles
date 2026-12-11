@@ -115,6 +115,74 @@ script -q /dev/null "$BIN/focus" set fo-ro </dev/null >"$tmp/script" 2>&1 || fai
 jq -e '.version == 1 and .ticket == "fo-root" and .next == null and .set_at == "2026-01-10T12:00:00.000Z"' "$TICKETS_DIR/.focus.json" >/dev/null || fail "TTY set: $(cat "$tmp/script")"
 ok 'TTY set accepts a unique partial id and writes the versioned focus atomically'
 
+# A queued next must read only after taking the shared lock, not resurrect A.
+mkdir "$TICKETS_DIR/.lock"
+"$BIN/focus" next 'Queued next step' >"$tmp/queued-out" 2>"$tmp/queued-error" &
+next_pid=$!
+sleep 0.3
+kill -0 "$next_pid" 2>/dev/null || fail 'next did not wait for the store lock'
+jq '.ticket = "ta-a"' "$TICKETS_DIR/.focus.json" >"$tmp/switched"
+cp "$tmp/switched" "$TICKETS_DIR/.focus.json"
+rmdir "$TICKETS_DIR/.lock"
+wait "$next_pid" || fail "queued next: $(cat "$tmp/queued-error")"
+jq -e '.ticket == "ta-a" and .next.text == "Queued next step"' "$TICKETS_DIR/.focus.json" >/dev/null || fail 'queued next resurrected the old focus'
+ok 'a concurrent queued next keeps the focus selected while it waited'
+
+cp "$TICKETS_DIR/.focus.json" "$tmp/before-expect"
+node --input-type=module <<'EOF'
+import assert from 'node:assert/strict';
+const { setNext } = await import(process.env.FOCUS_LIB);
+assert.throws(() => setNext(process.cwd(), 'Delayed step', { expect: 'fo-root' }), /focus changed to ta-a since this turn started; not written/);
+EOF
+cmp "$tmp/before-expect" "$TICKETS_DIR/.focus.json" || fail 'stale expect changed focus bytes'
+ok 'setNext with a stale expect refuses and leaves focus byte-identical'
+cp "$tmp/focus-original" "$TICKETS_DIR/.focus.json"
+
+# A TTY view uses the expired cache without even trying gh.
+git init -q -b main .
+git -c commit.gpgsign=false -c user.email=demo@example.invalid -c user.name=demo commit -qm init --allow-empty
+git checkout -q -b sample
+export XDG_CACHE_HOME="$tmp/cache" RWT_GH="$tmp/gh" RWT_TEST_GH_CALLS="$tmp/gh-calls"
+mkdir -p "$XDG_CACHE_HOME/rwt/pr"
+cache_key="$(printf '%s' "$PWD" | shasum -a 256 | cut -c1-16)"
+jq -cn --arg w "$PWD" '{worktree:$w,branch:"sample",fetched:0,pr:{number:7,state:"OPEN",isDraft:false,statusCheckRollup:[]}}' >"$XDG_CACHE_HOME/rwt/pr/$cache_key.json"
+cat >"$RWT_GH" <<'EOF'
+#!/usr/bin/env bash
+echo called >>"$RWT_TEST_GH_CALLS"
+exit 1
+EOF
+chmod +x "$RWT_GH"
+script -q /dev/null env -u FOCUS_NO_PR "$BIN/focus" </dev/null >"$tmp/cached-view" 2>&1 || fail 'TTY cached view'
+rg -q '#7' "$tmp/cached-view" || fail "cached PR missing: $(cat "$tmp/cached-view")"
+[ ! -s "$RWT_TEST_GH_CALLS" ] || fail 'focus view called gh'
+ok 'TTY focus shows an expired cached PR with zero gh calls'
+
+# Disk content is untrusted even when it bypasses the sanitized writers.
+node --input-type=module <<'EOF'
+import { readFileSync, writeFileSync } from 'node:fs';
+const dir = process.env.TICKETS_DIR;
+const unsafe = 'Sample\u001b[2J\u001b[H\u009b title';
+const path = `${dir}/fo-root.md`;
+writeFileSync(path, readFileSync(path, 'utf8').replace('# Improve the sample workflow', `# ${unsafe}`));
+const focus = JSON.parse(readFileSync(`${dir}/.focus.json`, 'utf8'));
+focus.next.text = unsafe;
+writeFileSync(`${dir}/.focus.json`, JSON.stringify(focus));
+EOF
+"$BIN/focus" >"$tmp/unsafe-plain"
+script -q /dev/null "$BIN/focus" </dev/null >"$tmp/unsafe-tty" 2>&1 || fail 'TTY sanitized view'
+node --input-type=module - "$tmp/unsafe-plain" "$tmp/unsafe-tty" <<'EOF'
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+for (const path of process.argv.slice(2)) {
+  const text = readFileSync(path, 'utf8');
+  assert(!/[\u001b\u007f-\u009f]/u.test(text), path);
+  assert(text.includes('Sample[2J[H title'), path);
+}
+EOF
+sed -i 's/# Sample.*/# Improve the sample workflow/' "$TICKETS_DIR/fo-root.md"
+cp "$tmp/focus-original" "$TICKETS_DIR/.focus.json"
+ok 'plain and TTY focus strip ticket and next ESC/C1 controls'
+
 # Exercise every library writer: CLI-only TTY guards cannot hide an unsafe store.
 git init -q "$tmp/unsafe"
 mkdir "$tmp/unsafe/.tickets"

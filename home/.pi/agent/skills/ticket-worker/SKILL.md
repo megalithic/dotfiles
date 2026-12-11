@@ -9,7 +9,7 @@ Work on a single ticket from start to finish. Follow each step in order. Do not 
 
 ## Asana-linked repos (check first)
 
-If `.tickets/.asana.json` exists, Asana is the source of truth (see the
+If `"$(tk dir)/.asana.json"` exists, Asana is the source of truth (see the
 `asana` skill):
 
 - Run `asana.mjs sync` before starting (needs an Asana browser tab; if the

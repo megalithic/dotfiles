@@ -11,9 +11,9 @@
 #                               in ~/code/work/strive repos NAME is sm-<short-kebab-name>
 #   rwt open [NAME|PATH]        ensure worktree + session exist, repair services
 #   rwt status [NAME|PATH]      worktree, session, services, port, Tidewave, PR
-#   rwt pr [NAME|PATH] [--refresh]
+#   rwt pr [NAME|PATH] [--refresh|--cached]
 #                               the branch's pull request and its colour (JSON),
-#                               cached 60 s; the pi footer and Ultimate read it
+#                               cached 60 s; --cached reads any age, never calls gh
 #   rwt focus [--json]          show this repo's focus, next step, tasks and side items
 #   rwt focus set|clear|next|side|promote
 #                               manage focus data (see rwt focus --help)
@@ -55,7 +55,7 @@ export REX_SERVER="${REX_SERVER:-unix://$HOME/Library/Application Support/rex/se
 SELF="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 DOTFILES="$(dirname "$(dirname "$SELF")")"
 
-JSON=0 ALL=0 SHOW=0 SERVICES=1 AGENT=1 BASE='' SESSION_OVERRIDE='' LINES=200 TIMEOUT=180 PROMPT='' REFRESH=0
+JSON=0 ALL=0 SHOW=0 SERVICES=1 AGENT=1 BASE='' SESSION_OVERRIDE='' LINES=200 TIMEOUT=180 PROMPT='' REFRESH=0 CACHED=0
 TARGET=
 
 rex() { "$REX" "$@"; }
@@ -819,7 +819,7 @@ cmd_prune() {
 # running), green (ready to merge: clean, not a draft, no review outstanding),
 # blue (anything else open: draft, waiting on review), merged, closed. Cached
 # 60 s per worktree; when gh fails the last answer comes back with stale:true.
-pr_lookup() { # force(0|1) -> JSON on stdout
+pr_lookup() { # force(0|1), cached-only(0|1) -> JSON on stdout
   local cache now head out
   [ -n "$BRANCH" ] && [ "$BRANCH" != "$(default_branch "$MAIN")" ] || {
     echo null
@@ -829,7 +829,12 @@ pr_lookup() { # force(0|1) -> JSON on stdout
   cache="${XDG_CACHE_HOME:-$HOME/.cache}/rwt/pr/$(printf '%s' "$WT" | shasum -a 256 | cut -c1-16).json"
   now="$(date +%s)"
   head="$(git -C "$MAIN" rev-parse --verify --quiet "refs/heads/$BRANCH")"
-  if [ "${1:-0}" = 0 ] && [ -f "$cache" ] &&
+  if [ "${2:-0}" = 1 ]; then
+    out="$(jq -ce --arg w "$WT" --arg b "$BRANCH" --argjson now "$now" 'select(.worktree == $w and .branch == $b) | .stale = ($now - .fetched >= 60)' "$cache" 2>/dev/null)" || {
+      echo null
+      return
+    }
+  elif [ "${1:-0}" = 0 ] && [ -f "$cache" ] &&
     out="$(jq -ce --arg w "$WT" --arg b "$BRANCH" --argjson now "$now" 'select(.worktree == $w and .branch == $b and $now - .fetched < 60)' "$cache" 2>/dev/null)"; then
     :
   elif out="$(cd "$MAIN" && GH_PROMPT_DISABLED=1 "${RWT_GH:-gh}" pr list --head "$BRANCH" --state all --limit 1 \
@@ -862,7 +867,7 @@ pr_lookup() { # force(0|1) -> JSON on stdout
 
 cmd_pr() {
   resolve
-  jq -cn --argjson pr "$(pr_lookup "$REFRESH")" '{ok:true, pr:$pr}'
+  jq -cn --argjson pr "$(pr_lookup "$REFRESH" "$CACHED")" '{ok:true, pr:$pr}'
 }
 
 cmd_id() {
@@ -998,6 +1003,7 @@ while [ $# -gt 0 ]; do
     --no-services) SERVICES=0 ;;
     --no-agent) AGENT=0 ;;
     --refresh) REFRESH=1 ;;
+    --cached) CACHED=1 ;;
     --base)
       BASE="${2:?--base needs a ref}"
       shift
@@ -1026,6 +1032,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+[ "$CACHED" = 0 ] || [ "$cmd" = pr ] || die 2 "--cached is only for pr"
 [ "$ALL" = 0 ] || [ "$cmd" = prune ] || die 2 "--all is only for prune"
 [ -z "$PROMPT" ] || [ "$AGENT" = 1 ] || die 2 "--prompt needs the agent tab; drop --no-agent"
 [ "$cmd" != new ] || strive_name

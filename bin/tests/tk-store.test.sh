@@ -67,12 +67,51 @@ if (s.linked.length !== 1 || e.gid !== "1111111111111111" ||
 ' "$out" "$id" || fail "Asana status did not read store link and ticket offline: $out"
 ok "Asana status from a worktree reads the store link file and local ticket offline"
 
+# Match deployment: the skill directory is a symlink, lib lives by its real source.
+mkdir -p "$tmp/deployed/.pi/agent/skills"
+ln -s "$(cd "$(dirname "$ASANA")/.." && pwd)" "$tmp/deployed/.pi/agent/skills/asana"
+ASANA_LINK="$tmp/deployed/.pi/agent/skills/asana/scripts/asana.mjs"
+cp "$store/.asana.json" "$tmp/asana-original"
+mkdir "$store/.lock"
+start=$SECONDS
+if (cd "$tmp/outside" && node "$ASANA_LINK" unlink 1111111111111111) >"$tmp/locked-out" 2>"$tmp/locked-err"; then
+  fail 'unlink succeeded while the store was locked'
+fi
+[ "$((SECONDS - start))" -le 5 ] || fail 'unlink did not fail fast'
+rg -q "another asana.mjs is updating this repo's tickets; retry" "$tmp/locked-err" || fail "unlink busy error: $(cat "$tmp/locked-err")"
+cmp "$tmp/asana-original" "$store/.asana.json" || fail 'locked unlink changed the link file'
+rmdir "$store/.lock"
+(cd "$tmp/outside" && node "$ASANA_LINK" unlink 1111111111111111) >"$tmp/unlinked" 2>"$tmp/unlink-err" || fail 'unlink after release failed'
+jq -e '.linked == [] and .unlinked[0].gid == "1111111111111111"' "$store/.asana.json" >/dev/null || fail 'unlink did not persist after release'
+ok 'Asana unlink across worktrees fails fast while locked, preserves bytes, then succeeds via the deployed skill symlink'
+
+# A computed store must not create work content anywhere under a checkout.
+for command in dir create; do
+  rc=0
+  if [ "$command" = dir ]; then args=(dir --create); else args=(create 'Sample task'); fi
+  TICKETS_HOME="$repo/local-data/tickets" tk "${args[@]}" >"$tmp/unsafe-out" 2>"$tmp/unsafe-err" || rc=$?
+  [ "$rc" -eq 1 ] || fail "unsafe computed store $command exit: $rc"
+  rg -q 'computed tickets store.*inside a git work tree' "$tmp/unsafe-err" || fail "unsafe store message: $(cat "$tmp/unsafe-err")"
+  [ ! -e "$repo/local-data" ] || fail 'unsafe computed store wrote files'
+done
+ok 'tk dir --create and create refuse an in-repo computed store without creating files'
+
 legacy="$tmp/legacy"
 git init -q -b main "$legacy"
 mkdir -p "$legacy/.tickets" "$legacy/sub"
 [ "$(cd "$legacy/sub" && tk dir)" = "$legacy/.tickets" ] || fail "legacy folder did not resolve"
 [ "$(cd "$legacy/sub" && tk dir --create)" = "$legacy/.tickets" ] || fail "--create abandoned legacy folder"
 ok "a repo without a store retains legacy walk-up discovery"
+
+cp "$tmp/asana-original" "$legacy/.tickets/.asana.json"
+if (cd "$legacy/sub" && node "$ASANA" unlink 1111111111111111) >"$tmp/legacy-out" 2>"$tmp/legacy-err"; then
+  fail 'Asana unlink allowed an in-repo legacy folder'
+fi
+rg -q 'refused: tickets are inside a git work tree' "$tmp/legacy-err" || fail "legacy Asana error: $(cat "$tmp/legacy-err")"
+cmp "$tmp/asana-original" "$legacy/.tickets/.asana.json" || fail 'refused legacy unlink changed bytes'
+[ ! -e "$legacy/.tickets/.lock" ] || fail 'refused legacy unlink created a lock'
+(cd "$legacy/sub" && node "$ASANA" status) | jq -e '.linked[0].gid == "1111111111111111"' >/dev/null || fail 'Asana read-only status refused legacy folder'
+ok 'Asana unlink refuses legacy in-repo tickets without writes; status stays allowed'
 
 legacy_hash="$(printf '%s' "$legacy" | shasum -a 256)"
 legacy_store="$TICKETS_HOME/legacy-${legacy_hash:0:8}"

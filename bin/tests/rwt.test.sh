@@ -345,6 +345,20 @@ RWT_TEST_GH='[]' "$RWT" pr feat/y --refresh | jq -e '.pr == null' >/dev/null || 
 [ "$("$RWT" pr "$repo" | jq -c .pr)" = null ] || fail "pr on the default branch"
 ok "pr: cached 60 s, stale when gh fails, null without a PR or on main"
 
+# Cached-only is independent of --refresh and never invokes gh, even on a miss.
+cache_key="$(printf '%s' "$repo/.worktrees/feat-y" | shasum -a 256 | cut -c1-16)"
+cache="$XDG_CACHE_HOME/rwt/pr/$cache_key.json"
+RWT_TEST_GH="$(pr "[$ok_run]" APPROVED CLEAN false)" "$RWT" pr feat/y --refresh >/dev/null
+jq '.fetched = 0' "$cache" >"$tmp/expired"
+cp "$tmp/expired" "$cache"
+: >"$RWT_TEST_GH_CALLS"
+"$RWT" pr feat/y --cached --refresh | jq -e '.pr.stale and .pr.number == 7' >/dev/null || fail 'cached-only stale entry'
+[ ! -s "$RWT_TEST_GH_CALLS" ] || fail 'cached-only stale entry called gh'
+rm "$cache"
+"$RWT" pr feat/y --cached | jq -e '.ok and .pr == null' >/dev/null || fail 'cached-only miss'
+[ ! -s "$RWT_TEST_GH_CALLS" ] || fail 'cached-only miss called gh'
+ok 'pr --cached returns stale entries at any age and null on a miss, never calling gh'
+
 # a/b and a-b slug alike; neither reads the other's PR, fresh or stale.
 for r in a/b a-b; do
   git init -q -b main "$tmp/$r"
