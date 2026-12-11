@@ -397,7 +397,9 @@ export default function (pi: ExtensionAPI) {
 
           const poolModelPart = providerPart ? providerPart + sep + modelPart : modelPart;
 
-          const availableForRight = width - visibleWidth(statsLeft) - 2;
+          // The focus title outranks the long model name: keep room for about 24 columns of it.
+          const focusReserve = /"state":"active"/.test(extensionStatuses.get('focus') || '') ? 27 : 0;
+          const availableForRight = width - visibleWidth(statsLeft) - 2 - focusReserve;
 
           const candidates = [
             presetPart + poolModelPart + thinkingPart,
