@@ -2,11 +2,14 @@
 # Resolve the Phoenix dev port, mirroring config/dev.exs:
 #   port: String.to_integer(System.get_env("PORT") || "#{4000 + worktree_port_offset}")
 #   worktree_port_offset = :erlang.phash2(GIT_WORKTREE, 1000)
+# The one resolver of a checkout's Phoenix port: Pidewave, rwt, dev-services.sh
+# and the jam-demo skill call it and trust no environment variable of their
+# own. PORT is the only name; nothing exports or reads PHX_PORT (an old mise
+# stub may still export it, and nothing reads it). Order: env PORT, the
+# checkout's .env/.env.local PORT, its running server, the hash.
 # Runs in place from the dotfiles template (nothing is copied into the
-# project). Called via absolute path by the mise stub's PHX_PORT env,
-# dev-services.sh, and bootstrap-pi.sh (there is no
-# .local/bin/phx-port). Root resolves via git toplevel of the caller's cwd;
-# the dirname fallback only matters if git is unavailable.
+# project). Root resolves via git toplevel of the caller's cwd; the dirname
+# fallback only matters if git is unavailable.
 set -euo pipefail
 # Root = git toplevel of the CALLER's cwd (worktree-aware — the main repo's
 # script may be invoked for a nested worktree). Script location is fallback.
@@ -17,6 +20,21 @@ base=4000 # RxWeb.Endpoint http :port base in config/dev.exs
 # 1. explicit override wins (dev.exs reads PORT first)
 if [ -n "${PORT:-}" ]; then
   echo "$PORT"
+  exit 0
+fi
+
+# 1b. the checkout's env files, which mise loads into the server's env
+#     (.env.local after .env, so it wins). Read here because mise loads them
+#     only after evaluating its other env, and callers outside mise never
+#     see them at all.
+file_port=''
+for f in "$root/.env" "$root/.env.local"; do
+  [ -f "$f" ] || continue
+  p="$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?PORT[[:space:]]*=[[:space:]]*[\"']?([0-9]+)[\"']?[[:space:]]*(#.*)?\$/\2/p" "$f" | tail -n 1 || true)"
+  [ -z "$p" ] || file_port="$p"
+done
+if [ -n "$file_port" ]; then
+  echo "$file_port"
   exit 0
 fi
 

@@ -59,12 +59,12 @@ export const connectTidewave: Connect = async (url) => {
   return client;
 };
 
-const PHX_PORT_SCRIPT = path.join(process.env.HOME ?? '', '.dotfiles/config/mise/tmpls/elixir/scripts/phx-port.sh');
+const PORT_SCRIPT = path.join(process.env.HOME ?? '', '.dotfiles/config/mise/tmpls/elixir/scripts/phx-port.sh');
 
-/** phx-port.sh: `$PORT`, else the live phx.server port for this checkout, else the cached hash port. */
+/** phx-port.sh, the one resolver: `$PORT`, the checkout's `.env` `PORT`, its live phx.server port, the hash port. */
 export const portFromScript: ResolvePort = (cwd) => {
   try {
-    const out = execFileSync('bash', [PHX_PORT_SCRIPT], {
+    const out = execFileSync('bash', [PORT_SCRIPT], {
       cwd,
       encoding: 'utf8',
       timeout: 3_000,
@@ -79,7 +79,7 @@ export const portFromScript: ResolvePort = (cwd) => {
 
 const portFromScriptAsync = (cwd: string): Promise<string | undefined> =>
   new Promise((resolve) =>
-    execFile('bash', [PHX_PORT_SCRIPT], { cwd, encoding: 'utf8', timeout: 3_000 }, (error, stdout) => {
+    execFile('bash', [PORT_SCRIPT], { cwd, encoding: 'utf8', timeout: 3_000 }, (error, stdout) => {
       const out = stdout.trim();
       resolve(!error && /^\d+$/.test(out) ? out : undefined);
     }),
@@ -107,8 +107,11 @@ const readTemplate = (ctx: ExtensionContext): string | undefined => {
   return config.pidewave.url;
 };
 
-export const usesPhxPort = (template: string): boolean =>
-  /\$\{PHX_PORT\}|\$env:PHX_PORT\b|\{env:PHX_PORT\}/.test(template);
+// `PHX_PORT` is the name older bootstraps wrote: an alias of `PORT` in the template only; its env value is never read.
+const PORT_NAMES = new Set(['PORT', 'PHX_PORT']);
+
+export const usesPort = (template: string): boolean =>
+  /\$\{(?:PHX_)?PORT\}|\$env:(?:PHX_)?PORT\b|\{env:(?:PHX_)?PORT\}/.test(template);
 
 const expand = (template: string, value: (name: string) => string): string =>
   template
@@ -132,9 +135,9 @@ const safeUrl = (literal: string): URL => {
 };
 
 /**
- * Resolve the endpoint. `PHX_PORT` comes from phx-port.sh first: it honours `PORT` (what Phoenix binds) and the
- * worktree's own running server, while an inherited `PHX_PORT` can be stale or another checkout's. The environment
- * is only the fallback when the script gives nothing. `override` replaces both (port drift).
+ * Resolve the endpoint. `${PORT}` (and its alias `${PHX_PORT}`) come only from phx-port.sh, which honours an env
+ * `PORT` the way Phoenix does; no inherited environment value is trusted on its own. `override` replaces it (port
+ * drift).
  */
 export const readEndpoint = (
   ctx: ExtensionContext,
@@ -146,7 +149,7 @@ export const readEndpoint = (
   if (template === undefined) return;
 
   const value = (name: string): string => {
-    const found = name === 'PHX_PORT' ? override || resolvePort(ctx.cwd) || process.env.PHX_PORT : process.env[name];
+    const found = PORT_NAMES.has(name) ? override || resolvePort(ctx.cwd) : process.env[name];
 
     if (!found) throw new Error('Missing Pidewave environment variable');
 
@@ -309,7 +312,7 @@ export const createEndpoint = (
     try {
       const template = readTemplate(ctx);
 
-      if (!template || !usesPhxPort(template)) return;
+      if (!template || !usesPort(template)) return;
       // phx-port.sh runs pgrep, ps and lsof: off the TUI thread when it is the real one.
       const port = resolvePort === portFromScript ? await portFromScriptAsync(ctx.cwd) : resolvePort(ctx.cwd);
 

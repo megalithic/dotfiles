@@ -34,8 +34,10 @@ unset GIT_WORKTREE
 mkdir -p "$repo/.config" "$repo/deps/fake_dep"
 cd "$repo"
 git init -q -b main
-printf 'deps/\n_build/\n.config/\n.local/\n.worktreeinclude\n' >.gitignore
+printf 'deps/\n_build/\n.config/\n.local/\n.worktreeinclude\n.env\n' >.gitignore
 echo 'IO.puts("hi")' >app.exs
+# A Mix project, so rwt asks phx-port.sh, which reads PORT from .env.
+echo '# fixture' >mix.exs
 git add . && git -c commit.gpgsign=false -c user.email=t@t -c user.name=t commit -qm init
 echo "seeded" >deps/fake_dep/marker
 printf '# copied into new worktrees\n.config/\ndeps/\n' >.worktreeinclude
@@ -45,7 +47,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 echo $((7400 + $(printf %s "$root" | cksum | cut -d' ' -f1) % 400))
 EOF
 cat >.config/server.exs <<'EOF'
-port = String.to_integer(System.fetch_env!("PHX_PORT"))
+port = String.to_integer(System.fetch_env!("PORT"))
 serve = fn serve, l ->
   {:ok, s} = :gen_tcp.accept(l)
   :gen_tcp.recv(s, 0, 1000)
@@ -60,15 +62,16 @@ spawn(fn ->
   serve.(serve, l)
 end)
 EOF
-# Like the elixir template: PHX_PORT is a default, so a Rex terminal that
-# starts with it already set gets nothing back from `mise env`.
+# Like a project's worktree setup: dev:setup writes the checkout's PORT into
+# .env, mise loads it for the server, and rwt reads it through phx-port.sh.
 cat >.config/mise.toml <<'EOF'
 [env]
-PHX_PORT = { default = "{{ exec(command='cd \"' ~ cwd ~ '\" && bash .config/port.sh') }}" }
+_.file = { path = ".env", tools = true }
 
 [tasks."dev:setup"]
 run = '''
 echo "setup in $PWD"
+echo "PORT=$(bash .config/port.sh)" >.env
 test -f deps/fake_dep/marker && echo "deps seeded by clonefile"
 [ "$(git branch --show-current)" != feat-bad ] || { echo "boom: setup failed on purpose"; exit 9; }
 '''

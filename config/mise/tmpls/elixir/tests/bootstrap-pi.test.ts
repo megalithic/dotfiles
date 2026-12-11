@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const script = path.join(import.meta.dir, '../scripts/bootstrap-pi.sh');
-const url = 'http://localhost:${PHX_PORT}/tidewave/mcp';
+const url = 'http://localhost:${PORT}/tidewave/mcp';
+// What older bootstraps wrote; Pidewave resolves it like ${PORT}.
+const legacyUrl = 'http://localhost:${PHX_PORT}/tidewave/mcp';
 const generated = { type: 'streamable-http', url, lifecycle: 'keep-alive' };
 
 // mise tasks run whichever `bash` is on PATH; macOS /bin/bash is 3.2.
@@ -78,6 +80,15 @@ for (const bash of shells) {
       const h = fixture({ mcpServers: { tidewave: generated, other }, settings: { directTools: false } });
       expect(h.run().exitCode).toBe(0);
       expect(h.read()).toEqual({ mcpServers: { other }, settings: { directTools: false }, pidewave: { url } });
+    });
+
+    test('migrates a server generated with the older ${PHX_PORT} URL and keeps an older pidewave.url', () => {
+      const h = fixture({ mcpServers: { tidewave: { ...generated, url: legacyUrl } } });
+      expect(h.run().exitCode).toBe(0);
+      expect(h.read()).toEqual({ mcpServers: {}, pidewave: { url } });
+      const kept = fixture({ mcpServers: {}, pidewave: { url: legacyUrl } });
+      expect(kept.run().exitCode).toBe(0);
+      expect(kept.read().pidewave.url).toBe(legacyUrl);
     });
 
     test('refuses custom or disabled Tidewave entries before replacing either file', () => {

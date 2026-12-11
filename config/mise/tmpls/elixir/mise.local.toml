@@ -33,10 +33,9 @@ cd "' ~ cwd ~ '" 2>/dev/null || true
 w="$HOME/.dotfiles/bin/rwt"; [ -x "$w" ] && "$w" id . 2>/dev/null || true
 ') }}""" }
 
-# Phoenix port via dotfiles phx-port.sh: $PORT override, else a running beam
-# for this checkout, else 4000 + :erlang.phash2(GIT_WORKTREE, 1000) cached in
-# .local/cache/ (mirrors worktree_port_offset in config/dev.exs).
-PHX_PORT = { default = "{{ exec(command='cd \"' ~ cwd ~ '\" 2>/dev/null; bash \"$HOME/.dotfiles/config/mise/tmpls/elixir/scripts/phx-port.sh\" 2>/dev/null || echo 4000') }}" }
+# No port variable here: PORT comes only from .env or someone setting it, and
+# config/dev.exs falls back to the GIT_WORKTREE hash itself. Anything that
+# needs the Phoenix port asks dotfiles phx-port.sh, the one resolver.
 
 [tools]
 # Precompiled postgres from github.com/theseus-rs/postgresql-binaries

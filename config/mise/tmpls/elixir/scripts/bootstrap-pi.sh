@@ -19,7 +19,10 @@ begin='<!-- mise-tmpl-gen:elixir:begin -->'
 end='<!-- mise-tmpl-gen:elixir:end -->'
 # Stored literally; the pidewave extension resolves it when a Pi session starts.
 # shellcheck disable=SC2016
-url='http://localhost:${PHX_PORT}/tidewave/mcp'
+url='http://localhost:${PORT}/tidewave/mcp'
+# What older bootstraps wrote; Pidewave resolves ${PHX_PORT} like ${PORT}.
+# shellcheck disable=SC2016
+legacy_url='http://localhost:${PHX_PORT}/tidewave/mcp'
 nl=$'\n'
 
 for f in "$mcp" "$guide" "$old"; do
@@ -31,14 +34,14 @@ done
 
 # Remove only the old generated mcpServers.tidewave entry (custom definitions
 # need manual migration) and keep an existing pidewave.url.
-# shellcheck disable=SC2016 # $url is a jq variable
+# shellcheck disable=SC2016 # $url and $legacy are jq variables
 filter='
 if type != "object" or ((.mcpServers // {}) | type) != "object" then
 	error("expected .pi/mcp.json to contain an object and object mcpServers")
 else . end
 | .mcpServers //= {}
 | if (.mcpServers | has("tidewave") | not) then .
-  elif .mcpServers.tidewave == {type: "streamable-http", url: $url, lifecycle: "keep-alive"} then del(.mcpServers.tidewave)
+  elif (.mcpServers.tidewave as $t | [$url, $legacy] | any({type: "streamable-http", url: ., lifecycle: "keep-alive"} == $t)) then del(.mcpServers.tidewave)
   else error("custom tidewave definition: migrate it to pidewave.url manually") end
 | .pidewave //= {}
 | if (.pidewave | has("url") | not) then .pidewave.url = $url
@@ -79,12 +82,15 @@ Local tooling is managed by mise (`.config/mise.toml`).
 
 - Phoenix dev port derives from `GIT_WORKTREE`:
   `4000 + :erlang.phash2(GIT_WORKTREE, 1000)` (see `config/dev.exs`).
-- `PHX_PORT` is exported by mise via the dotfiles template `phx-port.sh`.
-- Tidewave MCP: `http://localhost:$PHX_PORT/tidewave/mcp` (requires Phoenix in dev);
-  `.pi/mcp.json` stores the literal `${PHX_PORT}` in `pidewave.url`. Pidewave
-  resolves it when the Pi session starts, with `phx-port.sh` first (an inherited
-  `PHX_PORT` only when the script gives nothing); its lease, browser link, footer
-  and claim message all use that one port.
+- `PORT` (env, else `.env`) overrides it, as in Phoenix. One resolver gives the
+  port: `bash ~/.dotfiles/config/mise/tmpls/elixir/scripts/phx-port.sh` (env
+  `PORT`, the checkout's `.env` `PORT`, its running server, then the hash).
+  mise exports no port variable.
+- Tidewave MCP: `http://localhost:<port>/tidewave/mcp` (requires Phoenix in dev);
+  `.pi/mcp.json` stores the literal `${PORT}` in `pidewave.url` (an older
+  `${PHX_PORT}` means the same). Pidewave resolves it through `phx-port.sh` when
+  the Pi session starts; its lease, browser link, footer and claim message all
+  use that one port.
   Run `/pidewave` after changing the URL.
 - Pidewave pings Tidewave every 10s; the footer port shows only while it answers.
 - One interactive Pi per port holds the browser link (`/pidewave status`). Its
@@ -116,7 +122,7 @@ block="${block%"$nl"}"
 # Build both outputs before writing either file.
 mcp_in='{}'
 [ ! -e "$mcp" ] || mcp_in="$(cat "$mcp")"
-mcp_out="$(printf '%s\n' "$mcp_in" | jq -e --arg url "$url" "$filter")"
+mcp_out="$(printf '%s\n' "$mcp_in" | jq -e --arg url "$url" --arg legacy "$legacy_url" "$filter")"
 
 # One-time migration, after validation so a bad mcp.json changes nothing.
 if [ -e "$old" ]; then
@@ -148,5 +154,5 @@ printf '%s\n' "$guidance" >"$guide_tmp"
 mv "$guide_tmp" "$guide"
 mv "$mcp_tmp" "$mcp"
 
-# shellcheck disable=SC2016 # literal ${PHX_PORT} is the stored value
-echo 'bootstrapped .pi (pidewave.url -> http://localhost:${PHX_PORT}/tidewave/mcp, registered by pidewave)'
+# shellcheck disable=SC2016 # literal ${PORT} is the stored value
+echo 'bootstrapped .pi (pidewave.url -> http://localhost:${PORT}/tidewave/mcp, registered by pidewave)'

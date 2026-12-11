@@ -155,7 +155,7 @@ test('app leases expose tabs, live followers, and Rex seat metadata', () => {
   expect(readRegistry({ includeDead: true }).apps[1]?.alive).toBe(false);
 });
 
-test('Ultimate apps match real worktree ownership, prefer a listened PORT over stray PHX_PORT, and keep pi leases', async () => {
+test('Ultimate apps match real worktree ownership, read PORT only, and keep pi leases', async () => {
   const instanceHome = path.join(ultimateHome, 'projects/app');
   const project = '/work/app';
   write(path.join(instanceHome, 'ultimate.lock'), { pid: process.pid, port: 4749, project });
@@ -283,12 +283,13 @@ test('a phx.server beam is found on its declared port only, without a request to
     });
 
   try {
-    expect((await discover(` PHX_PORT=${declared.server.port}`)).apps.map((app) => app.port)).toEqual([
+    expect((await discover(` PORT=${declared.server.port}`)).apps.map((app) => app.port)).toEqual([
       declared.server.port,
     ]);
-    // No declared port, or one it does not listen on: nothing found, no fallback to its listening ports.
+    // No declared port, one it does not listen on, or only PHX_PORT (never read): nothing found, no fallback.
     expect((await discover('')).apps).toEqual([]);
-    expect((await discover(' PHX_PORT=1')).apps).toEqual([]);
+    expect((await discover(' PORT=1')).apps).toEqual([]);
+    expect((await discover(` PHX_PORT=${declared.server.port}`)).apps).toEqual([]);
     expect([...declared.requests, ...other.requests]).toEqual([]);
   } finally {
     declared.server.stop(true);

@@ -57,21 +57,18 @@ export type UltimateAppDeps = {
   };
 };
 
-const envPorts = (env: string, fromFile = false): Map<string, number> => {
-  const ports = new Map<string, number>();
+/** The last `PORT` declared in a process environment or an env file; `PHX_PORT` is not read. */
+const envPort = (env: string, fromFile = false): number | undefined => {
+  const pattern = fromFile ? /^PORT=["']?(\d+)["']?(?=\s|$)/gm : /(?:^|\s)PORT=["']?(\d+)["']?(?=\s|$)/g;
 
-  const pattern = fromFile
-    ? /^(PHX_PORT|PORT)=["']?(\d+)["']?(?=\s|$)/gm
-    : /(?:^|\s)(PHX_PORT|PORT)=["']?(\d+)["']?(?=\s|$)/g;
+  const match = [...env.matchAll(pattern)].at(-1);
 
-  for (const match of env.matchAll(pattern)) ports.set(match[1]!, Number(match[2]));
-
-  return ports;
+  return match ? Number(match[1]) : undefined;
 };
 
 /**
  * Opt-in process discovery for the CLI; readRegistry itself stays synchronous and subprocess-free.
- * It sends nothing to any port: it reads a `phx.server` beam's declared PORT/PHX_PORT and keeps it only when that
+ * It sends nothing to any port: it reads a `phx.server` beam's declared PORT and keeps it only when that
  * beam listens on it. Other beams in a worktree (a prod compile, whose parallel deps compile takes the first
  * connections on its random port as workers; `mix test`; a release) are never touched.
  */
@@ -132,13 +129,10 @@ export const withUltimateApps = async (registry: Registry, deps: UltimateAppDeps
         files.readFile(path.join(root, '.env')).catch(() => ''),
       ]);
 
-      const preferred = new Map([...envPorts(fileEnv, true), ...envPorts(processEnv)]);
+      // The process's own PORT wins over the file's, as Phoenix reads it.
+      const port = envPort(processEnv) ?? envPort(fileEnv, true);
 
-      const port = [preferred.get('PHX_PORT'), preferred.get('PORT')].find(
-        (value) => value !== undefined && ports.includes(value),
-      );
-
-      if (port === undefined) return undefined;
+      if (port === undefined || !ports.includes(port)) return undefined;
 
       return {
         port,

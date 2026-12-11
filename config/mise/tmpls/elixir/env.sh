@@ -7,7 +7,7 @@
 # is being evaluated (ancestor first for nested worktrees), so only
 # repo-keyed values belong here — everything below resolves through the
 # shared git-common-dir and yields the same result from the main checkout or
-# any of its worktrees. Worktree-sensitive vars (GIT_WORKTREE, PHX_PORT) stay
+# any of its worktrees. Worktree-sensitive vars (GIT_WORKTREE) stay
 # in the stub as `{{ cwd }}`-anchored Tera execs, because the ancestor
 # config's evaluation must resolve against the checkout being entered.
 #

@@ -627,45 +627,46 @@ describe('Pidewave native endpoint', () => {
     });
   });
 
-  describe('PHX_PORT', () => {
-    const template = { pidewave: { url: 'http://localhost:${PHX_PORT}/tidewave/mcp' } };
+  describe.each(['${PORT}', '${PHX_PORT}', '$env:PORT', '{env:PHX_PORT}'])(
+    '%s resolves through phx-port.sh',
+    (expression) => {
+      const template = { pidewave: { url: `http://localhost:${expression}/tidewave/mcp` } };
 
-    test('falls back to phx-port.sh when the environment has none', async () => {
-      delete process.env.PHX_PORT;
-      const h = harness({ port: () => '4567' });
-      h.write(template);
-      h.fire('session_start');
-      expect(h.registrations).toEqual([registration('http://localhost:4567/tidewave/mcp')]);
-    });
+      test('the script gives the port', () => {
+        const h = harness({ port: () => '4567' });
+        h.write(template);
+        h.fire('session_start');
+        expect(h.registrations).toEqual([registration('http://localhost:4567/tidewave/mcp')]);
+      });
 
-    test('phx-port.sh wins over an inherited environment value', () => {
-      process.env.PHX_PORT = '4300';
-      const h = harness({ port: () => '4567' });
-      h.write(template);
-      h.fire('session_start');
-      expect(h.registrations).toEqual([registration('http://localhost:4567/tidewave/mcp')]);
-    });
+      test('a stale environment PORT or PHX_PORT is never read on its own', () => {
+        process.env.PORT = '4300';
+        process.env.PHX_PORT = '4300';
+        const h = harness({ hasUI: true, port: () => undefined });
+        h.write(template);
+        h.fire('session_start');
+        expect(h.registrations).toEqual([]);
+        expect(h.notices).toEqual(['Pidewave endpoint unavailable: Missing Pidewave environment variable.']);
+      });
 
-    test('the environment is the fallback when phx-port.sh gives nothing', () => {
-      process.env.PHX_PORT = '4300';
-      const h = harness({ port: () => undefined });
-      h.write(template);
-      h.fire('session_start');
-      expect(h.registrations).toEqual([registration()]);
-    });
+      test('an override wins over the script', () => {
+        process.env.PHX_PORT = '4300';
+        const h = harness();
+        h.write(template);
+        expect(readEndpoint(h.ctx, () => '4567', '4600')?.href).toBe('http://localhost:4600/tidewave/mcp');
+      });
+    },
+  );
 
-    test('an override wins over both', () => {
-      process.env.PHX_PORT = '4300';
-      const h = harness();
-      h.write(template);
-      expect(readEndpoint(h.ctx, () => '4567', '4600')?.href).toBe('http://localhost:4600/tidewave/mcp');
-    });
+  describe('${PORT}', () => {
+    const template = { pidewave: { url: 'http://localhost:${PORT}/tidewave/mcp' } };
 
     describe('registration, lease, link, footer, claim and status all use the port phx-port.sh reports', () => {
       const own = 'http://localhost:4400';
 
       const run = async (options: { serves?: string[]; up?: boolean; script?: string }) => {
         process.env.PHX_PORT = '4300';
+        process.env.PORT = '4300';
         const links: string[] = [];
         const statuses: (string | undefined)[] = [];
         const { script = '4400', ...rest } = options;
@@ -718,8 +719,7 @@ describe('Pidewave native endpoint', () => {
       });
     });
 
-    test('neither source fails closed', () => {
-      delete process.env.PHX_PORT;
+    test('no script port fails closed', () => {
       const h = harness({ hasUI: true, port: () => undefined });
       h.write(template);
       h.fire('session_start');
@@ -727,30 +727,31 @@ describe('Pidewave native endpoint', () => {
       expect(h.notices).toEqual(['Pidewave endpoint unavailable: Missing Pidewave environment variable.']);
     });
 
-    test('a port that moved while Tidewave was down is registered again', async () => {
-      process.env.PHX_PORT = '4300';
-      let moved = '4300';
-      const h = harness({ port: () => moved });
-      h.write(template);
-      h.fire('session_start');
-      await h.settle();
-      h.setUp(false);
-      await h.tick();
-      moved = '4400';
-      await h.tick();
-      expect(h.registrations).toHaveLength(1);
-      await h.tick(); // Third failed tick checks phx-port.sh.
-      await h.settle();
-      expect(h.unregistrations).toEqual(['tidewave']);
-      expect(h.registrations.at(-1)).toEqual(registration('http://localhost:4400/tidewave/mcp'));
-    });
+    test.each(['${PORT}', '${PHX_PORT}'])(
+      'a %s port that moved while Tidewave was down is registered again',
+      async (expression) => {
+        let moved = '4300';
+        const h = harness({ port: () => moved });
+        h.write({ pidewave: { url: `http://localhost:${expression}/tidewave/mcp` } });
+        h.fire('session_start');
+        await h.settle();
+        h.setUp(false);
+        await h.tick();
+        moved = '4400';
+        await h.tick();
+        expect(h.registrations).toHaveLength(1);
+        await h.tick(); // Third failed tick checks phx-port.sh.
+        await h.settle();
+        expect(h.unregistrations).toEqual(['tidewave']);
+        expect(h.registrations.at(-1)).toEqual(registration('http://localhost:4400/tidewave/mcp'));
+      },
+    );
   });
 
   test('a port move found while the session shuts down never registers again', async () => {
-    process.env.PHX_PORT = '4300';
     let resolving = () => '4300';
     const h = harness({ port: () => resolving() });
-    h.write({ pidewave: { url: 'http://localhost:${PHX_PORT}/tidewave/mcp' } });
+    h.write({ pidewave: { url: 'http://localhost:${PORT}/tidewave/mcp' } });
     h.fire('session_start');
     await h.settle();
     h.setUp(false);

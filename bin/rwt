@@ -240,12 +240,19 @@ block_by_label() { # sid label
   rex block ls -s "$1" --json 2>/dev/null | jq -r --arg l "$2" '[.blocks[] | select(.label == $l)] | if length == 1 then .[0].block_id else empty end'
 }
 
-port_for() { # path; PHX_PORT (or PORT) from the project's mise env
-  # Rex terminals start with the checkout's env already applied, and mise
-  # leaves out (and `default` values never override) variables that are
-  # already set, so ask with the per-checkout ones unset. PORT stays: it is
-  # the explicit override phx-port.sh honours.
-  env -u PHX_PORT -u GIT_WORKTREE mise --cd "$1" env --json 2>/dev/null | jq -r '.PHX_PORT // .PORT // empty'
+port_for() { # path; a Mix project's Phoenix port from the one resolver, phx-port.sh
+  # GIT_WORKTREE always goes: a Rex terminal may carry another checkout's, and
+  # the script derives its own. PORT is the explicit override, as in Phoenix,
+  # but only for the caller's own checkout: a shell in another one carries that
+  # checkout's PORT (mise loads its .env), so there the target's .env decides.
+  local unset=(-u GIT_WORKTREE)
+  [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" ] ||
+    unset+=(-u PORT)
+  if [ -f "$1/mix.exs" ]; then
+    (cd "$1" && env "${unset[@]}" bash "$DOTFILES/config/mise/tmpls/elixir/scripts/phx-port.sh" 2>/dev/null) | tail -n 1
+  else # other projects: their own PORT, if any
+    env "${unset[@]}" mise --cd "$1" env --json 2>/dev/null | jq -r '.PORT // empty'
+  fi
 }
 
 beam_pid() { [ -n "$1" ] && pgrep -g "$1" -x beam.smp | head -n 1; }
@@ -698,7 +705,7 @@ cmd_wait_ready() {
   local port i
   port="$(port_for "$WT")"
   [ -n "$port" ] || {
-    log "no PHX_PORT/PORT for $WT; nothing to wait for"
+    log "no Phoenix port for $WT; nothing to wait for"
     return 0
   }
   log "waiting for http://127.0.0.1:$port (up to ${TIMEOUT}s)"

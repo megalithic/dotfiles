@@ -25,8 +25,9 @@ description: Record a captioned demo video of the Strive Provider Portal (provid
 
 ## Prerequisites
 
-- Phoenix dev server running for this checkout (port `$PHX_PORT`; the main
-  checkout uses 4000) and Tidewave MCP reachable.
+- Phoenix dev server running for this checkout and Tidewave MCP reachable. Its
+  port is what `~/.dotfiles/config/mise/tmpls/elixir/scripts/phx-port.sh`
+  prints from the checkout (an env `PORT` overrides it, as in Phoenix).
 - Helium is the Tidewave-connected browser. The `chrome-cdp` skill reaches it
   (script: `~/.pi/agent/skills/chrome-cdp/scripts/cdp.mjs`).
 - Jam CLI comes from mise: the main checkout's `.config/mise.local.toml` pins
@@ -179,7 +180,7 @@ call, with the start URL, title and requester written as quoted literals:
 
 ```bash
 me=pi:${HOSTNAME%%.*}:$PI_SESSION_ID
-~/.pi/agent/skills/jam-demo/scripts/recording-lock.mjs acquire "$me" "http://localhost:$PHX_PORT/invitations" 'Enrollment invitation page' 'user' \
+~/.pi/agent/skills/jam-demo/scripts/recording-lock.mjs acquire "$me" "http://localhost:$(~/.dotfiles/config/mise/tmpls/elixir/scripts/phx-port.sh)/invitations" 'Enrollment invitation page' 'user' \
   && ~/.pi/agent/skills/jam-demo/scripts/vision-mode.sh on
 ```
 
@@ -194,9 +195,9 @@ me=pi:${HOSTNAME%%.*}:$PI_SESSION_ID
   in vision mode, counts as stale, and the next `acquire` takes it over. Vision
   mode stays on between takes, so a live holder's lock does not go stale.
 
-`vision-mode.sh` (`PHX_PORT`, default 4000) finds this port's Tidewave Connect
-tab, clicks the switch through chrome-cdp, and waits for it to change. Each
-worktree has its own tab and switch.
+`vision-mode.sh` (the `phx-port.sh` port, or `PORT` when set) finds this
+port's Tidewave Connect tab, clicks the switch through chrome-cdp, and waits
+for it to change. Each worktree has its own tab and switch.
 
 - Exit 1 with "no Tidewave Connect tab" means open it as in step 1.
 - Turning it on activates Helium and brings the tab to the front, which would
@@ -327,7 +328,7 @@ stops the upload if the title is empty or any text has an em or en dash:
 jq -n \
   --arg v "$PWD/tmp/tidewave/recordings/recording-<timestamp>.mp4" \
   --arg t 'Enrollment invitation page' \
-  --arg u "http://localhost:$PHX_PORT/invitations" \
+  --arg u "http://localhost:$(~/.dotfiles/config/mise/tmpls/elixir/scripts/phx-port.sh)/invitations" \
   --arg d "$(gh pr list --head "$(git branch --show-current)" --state all --json url --jq '.[0].url // empty' | sed 's/^/PR: /')" \
   '{kind: "video", videoPath: $v, title: $t, url: $u, screenDimensions: {width: <w>, height: <h>}, micEnabled: false} + (if $d == "" then {} else {description: $d} end)' \
   > /tmp/jam-payload.json
@@ -382,7 +383,7 @@ in vision mode, with the `url` Tidewave is showing and `vision`).
 
 If `tell_pi` cannot find `<holder.owner>`, the holder died and may have left
 vision mode on. Turn it off with
-`PHX_PORT=<port of holder.url> ~/.pi/agent/skills/jam-demo/scripts/vision-mode.sh off`.
+`PORT=<port of holder.url> ~/.pi/agent/skills/jam-demo/scripts/vision-mode.sh off`.
 Once the lock is 15 minutes old (`holder.startedAt`), the next `acquire` takes
 it over. Tell the requester when that is, since no "recorder available" message
 will come.
@@ -391,7 +392,7 @@ will come.
 is on, and its owner can't be found. Tell the requester it is busy at
 `<recording[0].url>` with an unknown owner. When the entry shows `vision: true`
 and the requester confirms nothing is being recorded there, run
-`PHX_PORT=<port> vision-mode.sh off` and go back to step 2. Otherwise ask them
+`PORT=<port> vision-mode.sh off` and go back to step 2. Otherwise ask them
 to try again later.
 
 **The owner** does nothing extra on a "waiting" message. Finish the take, then

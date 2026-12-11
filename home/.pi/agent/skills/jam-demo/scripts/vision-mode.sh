@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Turn Tidewave vision mode on or off on the Tidewave Connect tab for $PHX_PORT (default 4000), through chrome-cdp.
+# Turn Tidewave vision mode on or off, through chrome-cdp, on the Tidewave Connect tab for this checkout's Phoenix
+# port: phx-port.sh's answer, which an env PORT overrides (default 4000).
 set -euo pipefail
 
 want=${1:-}
@@ -7,7 +8,8 @@ want=${1:-}
   echo "usage: vision-mode.sh on|off" >&2
   exit 2
 }
-port=${PHX_PORT:-4000}
+port=$(bash ~/.dotfiles/config/mise/tmpls/elixir/scripts/phx-port.sh 2>/dev/null | tail -n 1 || true)
+port=${port:-4000}
 cdp=~/.pi/agent/skills/chrome-cdp/scripts/cdp.mjs
 target_state=$([ "$want" = on ] && echo true || echo false)
 

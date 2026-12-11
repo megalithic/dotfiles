@@ -2,8 +2,8 @@
 # Foreground services runner for the tmux services window (dev:services task).
 # Titles the window services-<phoenix port> and mirrors pane output to
 # .local/log/services.log (consumed by the `logs` task), then runs the
-# Phoenix server (m s). Port derivation stays in phx-port.sh — authoritative,
-# mirrors dev.exs PORT-override semantics; $PHX_PORT is the fallback.
+# Phoenix server (m s). The port comes from phx-port.sh, the one resolver
+# (dev.exs PORT-override semantics); without it the window keeps its name.
 #
 # m s runs the OTP shell (iex), which pushes the kitty/CSI-u keyboard
 # protocol and bracketed paste onto the pane. When the BEAM dies abruptly
@@ -38,7 +38,6 @@ if [ -n "${TMUX_PANE:-}" ] && command -v tmux >/dev/null 2>&1; then
   : >"$log_dir/services.log"
   tmux pipe-pane -t "$TMUX_PANE" "cat >> \"$PWD/$log_dir/services.log\"" 2>/dev/null || true
   port="$(bash "$HOME/.dotfiles/config/mise/tmpls/elixir/scripts/phx-port.sh" 2>/dev/null | tail -n 1 || true)"
-  [ -n "$port" ] || port="${PHX_PORT:-}"
   if [ -n "$port" ]; then
     tmux rename-window -t "$TMUX_PANE" "services-${port}" 2>/dev/null || true
   fi
