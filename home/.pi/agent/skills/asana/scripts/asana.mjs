@@ -378,31 +378,13 @@ function currentBranch() {
 }
 
 function findTicketsDir() {
-  let dir = process.cwd();
-
-  while (dir !== '/') {
-    const candidate = join(dir, '.tickets');
-
-    if (existsSync(candidate)) return candidate;
-
-    dir = dirname(dir);
-  }
-
-  return null;
+  return sh('tk', ['dir']);
 }
 
 function ticketsDirOrCreate() {
-  const existing = findTicketsDir();
+  const dir = sh('tk', ['dir', '--create']);
 
-  if (existing) return existing;
-
-  const root = sh('git', ['rev-parse', '--show-toplevel']);
-
-  if (!root) die('not inside a git repository and no .tickets/ found');
-
-  const dir = join(root, '.tickets');
-
-  mkdirSync(dir, { recursive: true });
+  if (!dir) die('not inside a git repository and no .tickets/ found');
 
   return dir;
 }
@@ -447,7 +429,7 @@ function validGid(gid) {
 }
 
 // tk ticket ids (e.g. dot-a1b2). Anything else — slashes, dots, absolute
-// paths — is rejected before being joined into a path under .tickets/.
+// paths — is rejected before being joined into a path under the tickets folder.
 function validTicketId(id) {
   return /^[a-z0-9]+-[a-z0-9]+$/.test(String(id));
 }
@@ -703,7 +685,7 @@ function createMirrorTicket(dir, task) {
   const id = sh(
     'tk',
     ['create', safeTitle(task.name), '-d', description, '--external-ref', `asana-${task.gid}`, '--tags', 'asana'],
-    { cwd: dirname(dir) },
+    { env: { ...process.env, TICKETS_DIR: dir } },
   );
 
   if (!id || !validTicketId(id)) die('tk create failed for mirror ticket');
@@ -918,7 +900,7 @@ async function cmdLink(flags) {
 async function cmdSync(flags) {
   const link = loadLinkFile();
 
-  if (!link) die('no .tickets/.asana.json here; run: asana.mjs link');
+  if (!link) die("no Asana link file in this repo's tickets folder (tk dir); run: asana.mjs link");
 
   const { dir, path, data } = link;
 
@@ -976,13 +958,13 @@ async function cmdSync(flags) {
     let reopenedRemotely = false;
 
     if (task.completed && fm.status !== 'closed') {
-      sh('tk', ['close', entry.ticket_id], { cwd: dirname(dir) });
+      sh('tk', ['close', entry.ticket_id], { env: { ...process.env, TICKETS_DIR: dir } });
       process.stderr.write(`closed locally (completed in Asana): ${entry.ticket_id}\n`);
     }
 
     if (!task.completed && fm.status === 'closed' && wasCompleted) {
       // remote reopen after we saw it completed: Asana wins — reopen local
-      sh('tk', ['reopen', entry.ticket_id], { cwd: dirname(dir) });
+      sh('tk', ['reopen', entry.ticket_id], { env: { ...process.env, TICKETS_DIR: dir } });
       reopenedRemotely = true;
       process.stderr.write(`reopened locally (reopened in Asana): ${entry.ticket_id}\n`);
     }
@@ -1017,7 +999,7 @@ async function cmdSync(flags) {
 function cmdUnlink(rest) {
   const link = loadLinkFile();
 
-  if (!link) die('no .tickets/.asana.json here');
+  if (!link) die("no Asana link file in this repo's tickets folder (tk dir)");
 
   const gid = extractGid(rest[0] || die('usage: asana unlink <url|gid>'));
   const entry = link.data.linked.find((l) => l.gid === gid);
@@ -1030,7 +1012,7 @@ function cmdUnlink(rest) {
 
   if (validTicketId(entry.ticket_id)) {
     sh('tk', ['add-note', entry.ticket_id, `Unlinked from Asana ${entry.gid} (${entry.url || 'no url'})`], {
-      cwd: dirname(link.dir),
+      env: { ...process.env, TICKETS_DIR: link.dir },
     });
   }
 

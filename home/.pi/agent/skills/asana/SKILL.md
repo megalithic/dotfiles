@@ -10,10 +10,13 @@ Asana URLs or bare task gids.
 
 ## Ticket model (Asana-first)
 
-Asana tasks are the **official tickets**. tk is a per-worktree working layer:
+Asana tasks are the **official tickets**. tk is a per-repo working layer.
+Tickets live in the folder `tk dir` prints, outside the repo under
+`~/.local/share/tickets/` by default, shared by every worktree. Repos with a
+legacy `.tickets/` keep using it until a repo store exists.
 
 ```
-Asana task(s)  ──linked via .tickets/.asana.json──▶  mirror tk tickets (read-mostly)
+Asana task(s)  ──linked via <tickets folder>/.asana.json──▶  mirror tk tickets (read-mostly)
                                                           └── local sub-task tk tickets (your decomposition)
 ```
 
@@ -27,8 +30,8 @@ Asana task(s)  ──linked via .tickets/.asana.json──▶  mirror tk tickets
   each may become its own PR or just commits on the main ticket's PR.
   Completing a sub-task posts **nothing** to Asana — Asana only hears about
   work when the mirror closes via `sync --push`.
-- Repos without `.tickets/.asana.json` have no Asana context: plain tk
-  behavior, no Asana-based recommendations.
+- Repos without `.asana.json` in their tickets folder (`tk dir`) have no
+  Asana context: plain tk behavior, no Asana-based recommendations.
 
 ## Workflow commands
 
@@ -192,7 +195,7 @@ Useful `opt_fields`: `name,notes,completed,assignee.name,due_on,permalink_url,pa
 
 - Task gid extraction handles `/task/<gid>` URLs, bare gids, and any long numeric id in the string.
 - Caches live in `~/.local/state/pi/asana/` (`mine.json`, `tasks/<gid>.json`);
-  the stop-hook reads only these + `.tickets/` — never the API.
+  the stop-hook reads only these + the tickets folder (`tk dir`) — never the API.
 - API docs: https://developers.asana.com/reference/rest-api-reference
 - Mutating actions (comment/update/complete/DELETE, `sync --push`): confirm
   with the user first unless they explicitly asked for the change.

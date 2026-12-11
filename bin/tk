@@ -2,15 +2,34 @@
 set -euo pipefail
 
 # ticket - minimal ticket system with dependency tracking
-# Stores markdown files with YAML frontmatter in .tickets/
+# Stores markdown files with YAML frontmatter in a shared per-repo store.
 
-# Find .tickets directory by walking parent directories
+# Main checkout identity is shared by every linked worktree. Keep stores outside
+# worktrees so pruning a checkout never removes its tickets.
+repo_store_dir() {
+  local main name hash root
+  main=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  [[ "$main" == */.git ]] && main=$(dirname "$main")
+  main=$(cd "$main" && pwd -P) || return 1
+  name=$(printf '%s' "$(basename "$main")" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_')
+  hash=$(printf '%s' "$main" | shasum -a 256)
+  root="${TICKETS_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/tickets}"
+  printf '%s/%s-%s\n' "$root" "$name" "${hash:0:8}"
+}
+
+# Explicit override, then repo store, then legacy walk-up discovery.
 find_tickets_dir() {
   # Explicit env var takes priority
   [[ -n "${TICKETS_DIR:-}" ]] && {
     echo "$TICKETS_DIR"
     return 0
   }
+
+  local store
+  if store=$(repo_store_dir) && [[ -d "$store" ]]; then
+    echo "$store"
+    return 0
+  fi
 
   # Walk parents looking for .tickets
   local dir="$PWD"
@@ -32,7 +51,7 @@ find_tickets_dir() {
   return 1
 }
 
-# Commands that can create .tickets if not found
+# Commands that can create a tickets directory if not found
 WRITE_COMMANDS="create migrate-beads"
 
 # Initialize TICKETS_DIR based on command type
@@ -50,15 +69,38 @@ init_tickets_dir() {
     return 0
   fi
 
-  # Not found - write commands can initialize in current directory
+  # New repos use the shared store; non-git directories retain local tickets.
   if [[ $is_write_cmd -eq 1 ]]; then
-    TICKETS_DIR=".tickets"
+    if TICKETS_DIR=$(repo_store_dir); then
+      mkdir -p "$TICKETS_DIR" || return 1
+    else
+      TICKETS_DIR=".tickets"
+    fi
     return 0
   fi
 
-  echo "Error: no .tickets directory found (searched parent directories)" >&2
+  echo "Error: no tickets directory found (checked repo store and parent directories)" >&2
   echo "Run 'tk create' to initialize, or set TICKETS_DIR env var" >&2
   return 1
+}
+
+cmd_dir() {
+  case "${1:-}" in
+    --create)
+      [[ $# -eq 1 ]] || return 1
+      init_tickets_dir create || return 1
+      ensure_dir || return 1
+      ;;
+    "")
+      [[ $# -eq 0 ]] || return 1
+      TICKETS_DIR=$(find_tickets_dir) || return 1
+      ;;
+    *)
+      echo "Usage: tk dir [--create]" >&2
+      return 1
+      ;;
+  esac
+  (cd "$TICKETS_DIR" && pwd -P)
 }
 
 TICKET_PAGER="${TICKET_PAGER:-${PAGER:-}}"
@@ -97,7 +139,7 @@ generate_id() {
 
   # 4-char random lower case alphanumeric string
   local hash
-  hash=$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 4)
+  hash=$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom 2>/dev/null | head -c 4)
 
   echo "${prefix}-${hash}"
 }
@@ -1539,6 +1581,7 @@ $cmd - minimal ticket system with dependency tracking
 Usage: $cmd <command> [args]
 
 Commands:
+  dir [--create]          Print absolute tickets folder (optionally create it)
   create [title] [options] Create ticket, prints ID
     -d, --description      Description text
     --design               Design notes
@@ -1569,14 +1612,22 @@ Commands:
   query [jq-filter]        Output tickets as JSON, optionally filtered
   migrate-beads            Import tickets from .beads/issues.jsonl
 
-Tickets stored as markdown files in .tickets/
+Tickets stored as markdown files in a shared per-repo folder outside worktrees:
+  \${TICKETS_HOME:-\${XDG_DATA_HOME:-\$HOME/.local/share}/tickets}/<repo>-<hash>/
+Legacy .tickets/ folders remain in use until a repo store exists; TICKETS_DIR overrides both.
+Run '$cmd dir' to print the resolved folder.
 Supports partial ID matching (e.g., '$cmd show 5c4' matches 'nw-5c46')
 EOF
 }
 
 # Main dispatch
-# Initialize tickets dir (skip for help)
+# Resolve dir before initialization: discovery must work without a folder.
 case "${1:-help}" in
+  dir)
+    shift
+    cmd_dir "$@"
+    exit $?
+    ;;
   help | --help | -h) ;;
   *) init_tickets_dir "${1:-}" || exit 1 ;;
 esac
