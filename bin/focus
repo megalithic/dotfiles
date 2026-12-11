@@ -1,0 +1,152 @@
+#!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const root = resolve(dirname(realpathSync(process.argv[1])), '..');
+const { readFocus, setFocus, clearFocus, setNext, fileSide, promote, STALE_DAYS } =
+  await import(pathToFileURL(resolve(root, 'home/.pi/agent/lib/focus.mjs')).href);
+const cwd = process.cwd();
+const tty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+const colour = process.stdout.isTTY && process.env.NO_COLOR === undefined;
+const width = Math.max(1, Math.min(Number(process.env.COLUMNS) || process.stdout.columns || 80, 100));
+const now = new Date(process.env.FOCUS_NOW || Date.now()).getTime();
+const blank = '         ';
+const paint = (text, code) => colour ? `\x1b[${code}m${text}\x1b[0m` : text;
+const dim = (text) => paint(text, 2);
+const cyan = (text) => paint(text, 36);
+const chars = (text) => Array.from(text);
+const size = (text) => chars(text).length;
+const single = (text) => String(text).replace(/\s+/gu, ' ').trim();
+
+function cut(text, length) {
+  text = single(text);
+  if (size(text) <= length) return text;
+  if (length <= 1) return length > 0 ? '…' : '';
+  const part = chars(text).slice(0, length - 1).join('').trimEnd();
+  const word = part.lastIndexOf(' ');
+  return `${word >= 0 && part.length - word <= 10 ? part.slice(0, word) : part}…`;
+}
+
+function row(label, text, right = '', style = (value) => value, rightStyle = dim) {
+  const available = Math.max(0, width - 9 - (right ? size(right) + 2 : 0));
+  const left = cut(text, available);
+  const gap = right ? ' '.repeat(Math.max(2, width - 9 - size(left) - size(right))) : '';
+  return `${dim(label.padStart(7))}  ${style(left)}${gap}${rightStyle(right)}`;
+}
+
+function age(at) {
+  const minutes = Math.max(0, Math.floor((now - new Date(at).getTime()) / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / 1440)}d`;
+}
+
+function pullRequest() {
+  if (!process.stdout.isTTY || process.env.FOCUS_NO_PR) return null;
+  try {
+    const data = JSON.parse(execFileSync(resolve(root, 'bin/rwt'), ['pr', cwd], {
+      timeout: 2000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }));
+    return data.ok && data.pr?.number ? data.pr : null;
+  } catch {
+    return null;
+  }
+}
+
+function nextLines(next) {
+  if (!next?.text) return [row('Next', 'not written yet', '', dim)];
+  const right = `${next.by === 'seth' ? 'you' : 'agent'} · ${age(next.at)}`;
+  const space = Math.max(1, width - 9 - 2 - size(right) - 2);
+  const text = single(next.text);
+  let first = text;
+  let rest = '';
+  if (size(text) > space) {
+    const chunk = chars(text).slice(0, space).join('');
+    const word = chunk.lastIndexOf(' ');
+    const end = word > 0 && chunk.length - word <= 10 ? word : chunk.length;
+    first = text.slice(0, end);
+    rest = text.slice(end).trim();
+  }
+  const gap = ' '.repeat(Math.max(2, width - 9 - 2 - size(first) - size(right)));
+  const lines = [`${dim('   Next')}  ${cyan('▸')} ${first}${gap}${dim(right)}`];
+  if (rest) lines.push(blank + cut(rest, Math.max(0, width - 9)));
+  return lines;
+}
+
+function human(data) {
+  if (data.state === 'none-folder') return dim('no tickets in this repo');
+  if (data.state === 'no-focus') return [row('Focus', 'none'), dim(`${blank}rwt focus set <id> picks one${data.sideCount ? ` · ${data.sideCount} side` : ''}`)].join('\n');
+  if (data.state === 'missing' || data.state === 'closed') {
+    const first = data.state === 'missing' ? row('Focus', `${data.ticket.id} not found`) :
+      `${dim('  Focus')}  ${paint('✓', 32)} ${dim(cut(data.ticket.title, Math.max(0, width - 17)))}  ${dim('done')}`;
+    return `${first}\n${dim(`${blank}rwt focus set <id> picks the next one`)}`;
+  }
+  const pr = pullRequest();
+  const codes = { yellow: 33, blue: 34, green: 32, red: 31, merged: 35, closed: 2 };
+  const lines = [row('Focus', data.ticket.title, pr ? `#${pr.number}` : '', (text) => paint(text, 1), (text) => paint(text, codes[pr?.colour] || 2)), ...nextLines(data.next)];
+  if (!data.tasks.length) lines.push(dim(`${blank}no tasks yet`));
+  data.tasks.slice(0, 3).forEach((task, index) => {
+    const right = index === 2 && data.tasks.length > 3 ? `+${data.tasks.length - 3} more` : '';
+    const available = Math.max(0, width - 9 - 4 - (right ? size(right) + 2 : 0));
+    const title = cut(task.title, available);
+    const gap = right ? ' '.repeat(Math.max(2, width - 9 - 4 - size(title) - size(right))) : '';
+    lines.push(`${blank}${dim(String(index + 1))} ${task.status === 'in_progress' ? cyan('▸') : ' '} ${title}${gap}${dim(right)}`);
+  });
+  if (data.sideCount) {
+    let side = `${data.sideCount} side`;
+    if (data.stale.length) {
+      side += ` · ${data.stale.length} idle ${STALE_DAYS}d+: `;
+      const titles = data.stale.slice(0, 2);
+      const more = data.stale.length > 2 ? ` +${data.stale.length - 2}` : '';
+      const titleWidth = Math.max(1, Math.min(24, Math.floor((width - 9 - size(side) - size(more) - (titles.length - 1) * 2) / titles.length)));
+      side += titles.map((item) => cut(item.title, titleWidth)).join(', ') + more;
+    }
+    lines.push(dim(blank + cut(side, Math.max(0, width - 9))));
+  }
+  return lines.join('\n');
+}
+
+function usage() {
+  console.log(`Usage: focus [--json]
+       focus set <id> | clear | promote <id>  (Seth's terminal only)
+       focus next <text…>
+       focus side <title> [-d text]
+       focus -h | --help
+
+One focus per repo. Tasks follow priority, then creation time.
+Agents may write the next step or file a side item; only Seth picks the focus.`);
+}
+
+function requireSeth() {
+  if (!tty) throw Object.assign(new Error('only Seth sets the focus and task order; run it in your own terminal'), { code: 6 });
+}
+
+try {
+  const [command, ...args] = process.argv.slice(2);
+  const by = tty ? 'seth' : 'agent';
+  if ((command === '-h' || command === '--help') && !args.length) usage();
+  else if (!command || (command === '--json' && !args.length)) {
+    const data = readFocus(cwd);
+    console.log(command === '--json' ? JSON.stringify(data) : human(data));
+  } else if (command === 'set' && args.length === 1) {
+    requireSeth();
+    setFocus(cwd, args[0], { by: 'seth' });
+  } else if (command === 'clear' && !args.length) {
+    requireSeth();
+    clearFocus(cwd, { by: 'seth' });
+  } else if (command === 'promote' && args.length === 1) {
+    requireSeth();
+    promote(cwd, args[0], { by: 'seth' });
+  } else if (command === 'next' && args.length) setNext(cwd, args.join(' '), { by });
+  else if (command === 'side' && (args.length === 1 || (args.length === 3 && args[1] === '-d'))) {
+    console.log(fileSide(cwd, args[0], { description: args[2], by }));
+  } else {
+    usage();
+    process.exitCode = 2;
+  }
+} catch (err) {
+  console.error(`focus: ${err.message}`);
+  process.exitCode = [2, 3, 6].includes(err.code) ? err.code : 3;
+}
