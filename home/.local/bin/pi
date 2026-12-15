@@ -4,6 +4,13 @@ set -euo pipefail
 # Extensions run pinned helpers (plannotator) by name from PATH.
 export PATH="$HOME/.pi/agent/bin:$PATH"
 
+# In a Rex block (not tmux), Plannotator shows its pages in a Rex split. An
+# explicit PLANNOTATOR_PRESENTER, even empty, wins.
+if [[ -n "${REX_BLOCK:-}" && -z "${TMUX:-}" && -z "${PLANNOTATOR_PRESENTER+set}" ]]; then
+  repo="$(cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.." && pwd)"
+  export PLANNOTATOR_PRESENTER="$repo/bin/plannotator-rex-presenter"
+fi
+
 # This wrapper shadows pi on PATH, so run the real binary by absolute path.
 pi_bin="$(mise which pi)"
 
