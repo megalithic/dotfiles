@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Launchd entrypoint (workbookpro): keep mega, the Ultimate fork in ~/code/oss/mega,
+# running on 127.0.0.1:4760 by running its own launcher (`mega start`) in the
+# foreground, with no tmux and no window. Its agents' shells inherit this
+# environment, so it loads mise's, the same PATH a terminal has; the launcher
+# clears inherited ULTIMATE_* variables and sets mega's two homes itself.
+# While another mega already runs (one started in a terminal: the port is fixed,
+# so a second start fails), it waits instead of exiting, so KeepAlive never
+# loops; it takes over once that one stops.
+#
+# Under KeepAlive, `~/code/oss/mega/mega stop` is a restart: launchd starts mega
+# again about 10 s later. To really stop it until the next login:
+#   launchctl bootout gui/$(id -u)/dev.mise.com.megadots.mega
+# and to start it again:
+#   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.com.megadots.mega.plist
+set -euo pipefail
+
+launcher="${MEGA_LAUNCHER:-$HOME/code/oss/mega/mega}"
+wait="${MEGA_LAUNCHD_WAIT:-30}"
+mise="$(command -v mise || echo "$HOME/.local/bin/mise")"
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export MISE_ENV="${MISE_ENV:-$(hostname -s)}"
+eval "$(cd "$HOME" && "$mise" env -s bash)"
+# mega outlives pin bumps, and `mise env` names each pinned tool's versioned
+# install folder: drop swifties' and resolve them through the shims, last on
+# PATH (a shim costs ~70 ms, so nothing else goes through them).
+PATH="$(tr ':' '\n' <<<"$PATH" | grep -Ev '/mise/installs/(aeroplay|avwatchd|miccheckd|notiwatchd|pidewaved|shade|sup)/' | paste -sd: -)"
+export PATH="$PATH:$HOME/.local/share/mise/shims"
+
+if [[ ! -x "$launcher" ]]; then
+  echo "mega-launchd: no launcher at $launcher; clone megalithic/mega to ~/code/oss/mega" >&2
+  exit 1
+fi
+
+announced=""
+while "$launcher" status >/dev/null 2>&1; do
+  if [[ -z "$announced" ]]; then
+    echo "mega-launchd: mega already runs; waiting for it to stop" >&2
+    announced=1
+  fi
+  sleep "$wait"
+done
+
+exec "$launcher" start
