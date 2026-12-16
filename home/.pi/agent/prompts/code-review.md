@@ -92,5 +92,5 @@ Jev (`typesafe_evaluate`, operator opt-in already on; 20 attempts per session, n
 - Final reply, in this order:
   1. Artifact URL and one line: arbiter verdict + counts per severity.
   2. **The engineer summary, verbatim, inside a fenced markdown block** so it can be copied straight into Slack or a GitHub PR comment. This is required on every run: written for the PR author, it opens with what blocks merge (no greeting, thanks or praise), then what is good to have, then cleanup and the rest of the review's suggestions. Never paraphrase it in prose instead of pasting it.
-  3. Model substitutions and what was not checked (e.g. "no DB in the review worktree", missing reports, unverifiable external contracts).
+  3. Model substitutions and what could not be checked, each with its reason (e.g. "no DB in the review worktree", missing reports, unverifiable external contracts).
   Leave the worktree in place unless asked; mention `rwt prune <branch>` as the cleanup. Do not post the summary to GitHub or Slack yourself; the user decides where it goes.

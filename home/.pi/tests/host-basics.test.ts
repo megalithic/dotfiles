@@ -5,7 +5,7 @@ import path from 'node:path';
 const home = path.join(import.meta.dir, '../..');
 
 // The host rules pi and Ultimate both carry, word for word: neither can include a shared file into its AGENTS.md.
-const shared = ['Host basics', 'Time-sensitive handoffs'];
+const shared = ['Host basics', 'Check before you report', 'Time-sensitive handoffs'];
 
 function section(file: string, heading: string) {
   const text = fs.readFileSync(path.join(home, file), 'utf8');
