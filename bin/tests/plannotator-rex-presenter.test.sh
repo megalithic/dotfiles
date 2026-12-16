@@ -46,9 +46,9 @@ not_ok() { jq -e '.protocol == 1 and .ok == false and (.error | length > 0)' >/d
 
 out="$(run REX_BLOCK=b1 REX_SESSION=s1 <<<"$present")"
 [[ "$out" == '{"protocol":1,"ok":true,"handle":{"block":"b9","session":"s1"}}' ]] || fail "present answer: $out"
-[[ "$(cat "$CALLS")" == "rex <split> <-b> <b1> <-s> <s1> <--split=right> <--focus=false> <--label> <Plannotator> <--shell=none> <--json> <--> <$tmp/fake/terminal-browser> <open> <http://localhost:19432/?x=1>" ]] ||
+[[ "$(cat "$CALLS")" == "rex <split> <-b> <b1> <-s> <s1> <--split=right> <--focus=true> <--label> <Plannotator> <--shell=none> <--json> <--> <$tmp/fake/terminal-browser> <open> <http://localhost:19432/?x=1>" ]] ||
   fail "split arguments"
-ok "present splits right of REX_BLOCK without focus and answers the block as handle"
+ok "present splits right of REX_BLOCK, focused, and answers the block as handle"
 
 out="$(run <<<'{"protocol":1,"action":"dismiss","handle":{"block":"b9","session":"s1"}}')"
 [[ "$out" == '{"protocol":1,"ok":true}' ]] || fail "dismiss answer: $out"

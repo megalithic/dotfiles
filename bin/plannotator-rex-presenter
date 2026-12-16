@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Plannotator presenter (protocol 1): shows a session page in Terminal Browser
-# in a Rex split to the right of the calling Pi, without taking focus, and
+# in a Rex split to the right of the calling Pi, focused, and
 # closes that split when Plannotator dismisses it.
 #
 # Plannotator runs this with one JSON request on stdin and reads one JSON
@@ -31,7 +31,7 @@ case "$action" in
     browser="$(command -v terminal-browser)" || refuse "terminal-browser not found"
     scope=()
     [[ -n "${REX_SESSION:-}" ]] && scope=(-s "$REX_SESSION")
-    created="$(rex split -b "$REX_BLOCK" ${scope[@]+"${scope[@]}"} --split=right --focus=false \
+    created="$(rex split -b "$REX_BLOCK" ${scope[@]+"${scope[@]}"} --split=right --focus=true \
       --label Plannotator --shell=none --json -- "$browser" open "$url")" ||
       refuse "rex split failed"
     block="$(jq -r '.block_ids[0] // empty' <<<"$created")"
