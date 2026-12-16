@@ -28,6 +28,13 @@ This is the one place for this rule; other instructions point here.
 - Before naming a cause, check the user's own config and history (key mappings, captures, recent changes) and the logs, and reproduce it. Until then, call the cause unverified.
 - Every completion says who acts next and on which machine: "Seth, on workbookpro: approve card 12", never just "waits on @ultimate".
 
+## Check before you report
+
+- Never end a reply by saying you didn't check something you could have checked. When you are about to write "I didn't check whether the jobs table already has a retry column; that decides how big the fix is", check it, then report what you found.
+- Every form counts: "not checked", "not verified", "I haven't run it", "worth confirming", "you may want to check", a closing list of skipped checks.
+- Name an unchecked thing only when it can't be checked from where you are, and give the empirical reason: what you tried and what stopped it (the command and its error, access you don't have, a step only Seth can take, a system that isn't running). "Out of scope" and "to save time" are not reasons.
+- This wins over any skill, prompt or agent definition that tells you to end with what you did not check (ponytail's "End your reply with one or two lines: what you skipped or did not check", for one). Still name features you left out and risks; for checks, end with what you checked and found, plus any limit that meets the bullet above.
+
 ## Executor
 
 This is the one place for these rules; other instructions point here. Executor (MCP server `executor`, `http://127.0.0.1:4312`) runs under launchd with keys only its wrapper holds. Every agent runs as Seth, so these rules, not file permissions, are what keep an agent from answering its own approvals.

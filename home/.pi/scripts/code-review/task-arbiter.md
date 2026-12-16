@@ -41,7 +41,7 @@ A second section headed exactly `## Engineer summary`. This is what gets pasted 
 - Four groups, skip empty ones, in this order: `**Blocks merge**` (must change before merge), `**Good to have**` (fix before or right after merge), `**Cleanup**` (worth doing now), `**Other suggestions**` (everything else the reviewers raised that survived, including decisions the author needs to escalate).
 - One bullet per item: `path:line` in backticks, then one sentence saying what to change and why. ≤ 25 words after the path. Name the smallest fix, not the problem's history.
 - ≤ 20 bullets total, ≤ 250 words. Short sentences, everyday words, no hedging.
-- Close with one line listing what the review could not check.
+- Close with one line listing what the review could not check and why (no database in the worktree, a missing report). Leave the line out when there is nothing.
 
 ### Part 3 — JSON
 
