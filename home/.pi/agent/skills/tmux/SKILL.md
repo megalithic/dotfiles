@@ -7,7 +7,7 @@ script: scripts/wait-for-text.sh
 
 # tmux Skill
 
-Use tmux as a programmable terminal multiplexer for interactive work. Works on Linux and macOS with stock tmux; avoid custom config by using a private socket.
+Use tmux as a programmable terminal multiplexer for interactive work. Works on Linux and macOS with stock tmux. Always work on a private socket, and start its server with `-f /dev/null`: a private socket alone still loads the user's config.
 
 **Script location:** `~/.dotfiles/home/.pi/agent/skills/tmux/scripts/`
 
@@ -53,7 +53,7 @@ SOCKET_DIR=${TMPDIR:-/tmp}/claude-tmux-sockets  # well-known dir for all agent s
 mkdir -p "$SOCKET_DIR"
 SOCKET="$SOCKET_DIR/claude.sock"                # keep agent sessions separate from your personal tmux
 SESSION=claude-python                           # slug-like names; avoid spaces
-tmux -S "$SOCKET" new -d -s "$SESSION" -n shell
+tmux -S "$SOCKET" -f /dev/null new -d -s "$SESSION" -n shell  # -f /dev/null: never load the user's config
 tmux -S "$SOCKET" send-keys -t "$SESSION":0.0 -- 'python3 -q' Enter
 tmux -S "$SOCKET" capture-pane -p -J -t "$SESSION":0.0 -S -200  # watch output
 tmux -S "$SOCKET" kill-session -t "$SESSION"                   # clean up
@@ -79,7 +79,9 @@ This must ALWAYS be printed right after a session was started and once again at 
 ## Targeting panes and naming
 
 - Target format: `{session}:{window}.{pane}`, defaults to `:0.0` if omitted. Keep names short (e.g., `claude-py`, `claude-gdb`).
-- Use `-S "$SOCKET"` consistently to stay on the private socket path. If you need user config, drop `-f /dev/null`; otherwise `-f /dev/null` gives a clean config.
+- Use `-S "$SOCKET"` consistently to stay on the private socket path.
+- Every command that can start a server (`new-session`/`new`, `start-server`) carries `-f /dev/null`, without exception. A server started without it loads the user's config, which restores their whole saved layout into your server and resumes their saved Pi sessions there. Set the options you need yourself with `set-option` after the server is up.
+- Run `kill-server` only with your own `-S "$SOCKET"`: a bare `tmux kill-server` kills the user's own server.
 - Inspect: `tmux -S "$SOCKET" list-sessions`, `tmux -S "$SOCKET" list-panes -a`.
 
 ## Finding sessions
@@ -90,15 +92,15 @@ This must ALWAYS be printed right after a session was started and once again at 
 ## Sending input safely
 
 - **Always verify the target pane has the expected process before sending keys** (see Pane Safety Rules above).
-- Prefer literal sends to avoid shell splitting: `tmux -L "$SOCKET" send-keys -t target -l -- "$cmd"`
+- Prefer literal sends to avoid shell splitting: `tmux -S "$SOCKET" send-keys -t target -l -- "$cmd"`
 - When composing inline commands, use single quotes or ANSI C quoting to avoid expansion: `tmux ... send-keys -t target -- $'python3 -m http.server 8000'`.
 - To send control keys: `tmux ... send-keys -t target C-c`, `C-d`, `C-z`, `Escape`, etc.
 
 ## Watching output
 
-- Capture recent history (joined lines to avoid wrapping artifacts): `tmux -L "$SOCKET" capture-pane -p -J -t target -S -200`.
+- Capture recent history (joined lines to avoid wrapping artifacts): `tmux -S "$SOCKET" capture-pane -p -J -t target -S -200`.
 - For continuous monitoring, poll with the helper script (below) instead of `tmux wait-for` (which does not watch pane output).
-- You can also temporarily attach to observe: `tmux -L "$SOCKET" attach -t "$SESSION"`; detach with `Ctrl+b d`.
+- You can also temporarily attach to observe: `tmux -S "$SOCKET" attach -t "$SESSION"`; detach with `Ctrl+b d`.
 - When giving instructions to a user, **explicitly print a copy/paste monitor command** alongside the action don't assume they remembered the command.
 
 ## Spawning Processes

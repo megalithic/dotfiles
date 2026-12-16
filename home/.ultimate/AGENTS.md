@@ -6,6 +6,7 @@
 - Browser: Helium (`net.imput.helium`). Hammerspoon is the default URL handler and routes links to it.
 - GNU sed comes first on PATH via mise (`config/mise/config.toml` `_.path`), so BSD `sed -i ''` fails. Change files with your edit tools; in scripts, use GNU sed syntax.
 - `rg` reads `~/.config/ripgrep/rc` (`RIPGREP_CONFIG_PATH`), which adds line:col prefixes, `--hidden` and `--follow`. Use `rg --no-config` when a script or pipeline parses its output.
+- Never start a tmux server that loads Seth's config. An agent's own server is always `tmux -L <name> -f /dev/null …` (or `-S <socket> -f /dev/null …`): his config restores his whole saved layout into any new server and resumes his saved Pi sessions in it (2026-12-16: 18 of them). Run `kill-server` only with your own `-L` or `-S`, never against his server.
 
 ## Changing ~/.dotfiles
 
