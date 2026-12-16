@@ -63,7 +63,7 @@ After starting a session ALWAYS tell the user how to monitor the session by givi
 
 ```
 To monitor this session yourself:
-  tmux -S "$SOCKET" attach -t claude-lldb
+  tmux -S "$SOCKET" -f /dev/null attach -t claude-lldb
 
 Or to capture the output once:
   tmux -S "$SOCKET" capture-pane -p -J -t claude-lldb:0.0 -S -200
@@ -80,7 +80,7 @@ This must ALWAYS be printed right after a session was started and once again at 
 
 - Target format: `{session}:{window}.{pane}`, defaults to `:0.0` if omitted. Keep names short (e.g., `claude-py`, `claude-gdb`).
 - Use `-S "$SOCKET"` consistently to stay on the private socket path.
-- Every command that can start a server (`new-session`/`new`, `start-server`) carries `-f /dev/null`, without exception. A server started without it loads the user's config, which restores their whole saved layout into your server and resumes their saved Pi sessions there. Set the options you need yourself with `set-option` after the server is up.
+- Every command that can start a server carries `-f /dev/null`, without exception: `new-session`/`new`, `attach-session`/`attach`, `start-server`/`start`, `list-keys`/`lsk` and `list-commands`/`lscm` all start one when none is running on the socket (an attach after the server has exited, for example). A server started without it loads the user's config, which restores their whole saved layout into your server and resumes their saved Pi sessions there. Set the options you need yourself with `set-option` after the server is up.
 - Run `kill-server` only with your own `-S "$SOCKET"`: a bare `tmux kill-server` kills the user's own server.
 - Inspect: `tmux -S "$SOCKET" list-sessions`, `tmux -S "$SOCKET" list-panes -a`.
 
@@ -100,7 +100,7 @@ This must ALWAYS be printed right after a session was started and once again at 
 
 - Capture recent history (joined lines to avoid wrapping artifacts): `tmux -S "$SOCKET" capture-pane -p -J -t target -S -200`.
 - For continuous monitoring, poll with the helper script (below) instead of `tmux wait-for` (which does not watch pane output).
-- You can also temporarily attach to observe: `tmux -S "$SOCKET" attach -t "$SESSION"`; detach with `Ctrl+b d`.
+- You can also temporarily attach to observe: `tmux -S "$SOCKET" -f /dev/null attach -t "$SESSION"`; detach with `Ctrl+b d`.
 - When giving instructions to a user, **explicitly print a copy/paste monitor command** alongside the action don't assume they remembered the command.
 
 ## Spawning Processes

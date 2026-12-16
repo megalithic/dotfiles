@@ -9,7 +9,8 @@ popup_socket="$runtime_dir/socket"
 self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
 popup_tmux() {
-  env -u TMUX tmux -S "$popup_socket" "$@"
+  # -f /dev/null on every call: attach-session starts a server too when none is running.
+  env -u TMUX tmux -S "$popup_socket" -f /dev/null "$@"
 }
 
 show_session_env() {
@@ -43,7 +44,7 @@ open_popup_shell() {
   chmod 700 "$runtime_dir"
 
   if ! popup_tmux has-session -t "=$session" 2>/dev/null; then
-    popup_tmux -f /dev/null new-session -d -s "$session" -c "$cwd" "$shell" -l
+    popup_tmux new-session -d -s "$session" -c "$cwd" "$shell" -l
   fi
 
   self_q=$(printf '%q' "$self")
@@ -55,7 +56,7 @@ open_popup_shell() {
   popup_tmux set-environment -t "=$session" POPUP_OUTER_SOCKET "$outer_socket"
   popup_tmux set-environment -t "=$session" POPUP_OUTER_CLIENT "$outer_client"
 
-  exec env -u TMUX tmux -S "$popup_socket" attach-session -t "=$session"
+  exec env -u TMUX tmux -S "$popup_socket" -f /dev/null attach-session -t "=$session"
 }
 
 open_ftm() {
