@@ -22,7 +22,7 @@ state="$(gh release view "v$ver" -R megalithic/swifties --json isDraft --jq 'if 
   exit 1
 }
 
-tools='aeroplay|miccheckd|notiwatchd|pidewaved|avwatchd|shade|sup'
+tools='aeroplay|miccheckd|notiwatchd|pidewaved|avwatchd|shade|sup|handoffd'
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 changed=0

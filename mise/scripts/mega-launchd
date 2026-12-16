@@ -25,7 +25,7 @@ eval "$(cd "$HOME" && "$mise" env -s bash)"
 # mega outlives pin bumps, and `mise env` names each pinned tool's versioned
 # install folder: drop swifties' and resolve them through the shims, last on
 # PATH (a shim costs ~70 ms, so nothing else goes through them).
-PATH="$(tr ':' '\n' <<<"$PATH" | grep -Ev '/mise/installs/(aeroplay|avwatchd|miccheckd|notiwatchd|pidewaved|shade|sup)/' | paste -sd: -)"
+PATH="$(tr ':' '\n' <<<"$PATH" | grep -Ev '/mise/installs/(aeroplay|avwatchd|miccheckd|notiwatchd|pidewaved|shade|sup|handoffd)/' | paste -sd: -)"
 export PATH="$PATH:$HOME/.local/share/mise/shims"
 
 if [[ ! -x "$launcher" ]]; then
