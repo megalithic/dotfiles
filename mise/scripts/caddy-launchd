@@ -10,10 +10,15 @@
 #   https://<machine>.mess.sh/_hubs   -> index page of the hubs and Rex
 #   https://<machine>.mess.sh/<other> -> the machine's main hub, path kept
 #   <alias>.mess.sh, <hub>.<alias>.mess.sh redirect to the <machine> names
+#                                        (a machine's `alias` and `aliases`)
+#   https://<name>.mess.sh[/...]      -> https://<hub>.<machine>.mess.sh, path kept
+#                                        (top-level `names`, one hub each)
 #
 # Hub names and aliases are plain lowercase names that never shadow an
 # Ultimate path (api, assets, icons, src, node_modules); rendering refuses
-# anything else, a duplicate, or a main that names no hub.
+# anything else, a duplicate, or a main that names no hub. Machine names,
+# machine aliases and top-level names share mess.sh's first label, so none may
+# repeat another, and a name must point at a hub in the map.
 #
 # Upstreams are each hub's Tailscale Serve address, reached through this Mac's
 # tailscaled. Serve picks the hub by TLS server name, passes Host through and
@@ -94,7 +99,14 @@ render() {
 EOF
   jq -r --arg domain "$domain" --arg tailnet "$tailnet" --arg rex "$rex_url" --arg here "$machine" '
     def check($ok; $why): if $ok then . else error("caddy-launchd: \($why)") end;
-    .machines | to_entries[] | .key as $m | .value as $v | "\($m).\($domain)" as $site |
+    . as $map | ($map.names // {}) as $tops |
+    ([$map.machines | keys[]] + [$map.machines[] | (.alias // empty), (.aliases // [])[]] + ($tops | keys)) as $labels |
+    check(all($labels[]; test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")); "machine aliases and names must be lowercase letters, digits or -") |
+    check(($labels | unique | length) == ($labels | length); "a machine alias or name repeats a machine, alias or name") |
+    check(all($tops[]; $map.machines[.machine // ""].hubs[.hub // ""] != null); "each name must point at a hub of a machine in the map") |
+    ($tops | to_entries[] |
+      "\n\(.key).\($domain) {\n\timport tls\n\troute {\n\t\timport gate\n\t\tredir https://\(.value.hub).\(.value.machine).\($domain){uri}\n\t}\n}"),
+    ($map.machines | to_entries[] | .key as $m | .value as $v | "\($m).\($domain)" as $site |
     ($v.hubs | to_entries | map({hub: .key, serve: .value.serve, aliases: (.value.aliases // [])})) as $hubs |
     [$hubs[] | .hub, .aliases[]] as $names |
     check($v.hubs[$v.main // ""] != null; "\($m): main must name one of its hubs") |
@@ -113,7 +125,7 @@ EOF
     ($hubs | map("<li><a href=\\\"https://\(.hub).\($site)/\\\">\(.hub)</a>\(if .aliases == [] then "" else " (also /\(.aliases | join(", /")))" end)\(if .hub == $v.main then " (main)" else "" end)</li>") | join("")
       + (if $m == $here and $rex != "" then "<li><a href=\\\"\($rex)\\\">rex</a> (its own tailnet device)</li>" else "" end)) as $links |
     "\n*.\($site), \($site) {\n\timport tls\n\troute {\n\t\timport gate\n\($proxies)\n\($redirs)\n\t\t@index {\n\t\t\thost \($site)\n\t\t\tpath /_hubs\n\t\t}\n\t\thandle @index {\n\t\t\theader Content-Type \"text/html; charset=utf-8\"\n\t\t\trespond \"<!doctype html><title>\($site)</title><h1>\($site)</h1><ul>\($links)</ul>\"\n\t\t}\n\t\t@main host \($site)\n\t\tredir @main https://\($v.main).\($site){uri}\n\t\trespond 404\n\t}\n}",
-    (if $v.alias then "\n*.\($v.alias).\($domain), \($v.alias).\($domain) {\n\timport tls\n\troute {\n\t\timport gate\n\t\t@sub header_regexp sub Host ^([a-z0-9-]+)\\.\($v.alias)\\.\n\t\tredir @sub https://{re.sub.1}.\($site){uri}\n\t\tredir https://\($site){uri}\n\t}\n}" else empty end)
+    (($v.alias // empty), ($v.aliases // [])[] | "\n*.\(.).\($domain), \(.).\($domain) {\n\timport tls\n\troute {\n\t\timport gate\n\t\t@sub header_regexp sub Host ^([a-z0-9-]+)\\.\(.)\\.\n\t\tredir @sub https://{re.sub.1}.\($site){uri}\n\t\tredir https://\($site){uri}\n\t}\n}"))
   ' "$map"
 }
 

@@ -43,12 +43,14 @@ printf '%s\n' '#!/usr/bin/env bash' \
   >"$bin/tailscale"
 chmod +x "$bin/tailscale"
 
-# map <workbookpro hubs json> [main]: writes a two-machine map.
+# map <workbookpro hubs json> [main] [names json] [megabookpro alias]: writes a two-machine map.
+names='{"mega":{"machine":"workbookpro","hub":"swifties"}}'
 map() {
+  local main=${2:-dotfiles} tops=${3:-$names} alias=${4:-mbp}
   cat >"$map_dir/hubs.json" <<EOF
-{"domain":"mess.sh","server":"megabookpro","machines":{
-  "megabookpro":{"alias":"mega","main":"dotfiles","hubs":{"dotfiles":{"root":"~/.dotfiles","serve":4749}}},
-  "workbookpro":{"alias":"work","main":"${2:-dotfiles}","hubs":$1}}}
+{"domain":"mess.sh","server":"megabookpro","names":$tops,"machines":{
+  "megabookpro":{"alias":"$alias","main":"dotfiles","hubs":{"dotfiles":{"root":"~/.dotfiles","serve":4749}}},
+  "workbookpro":{"alias":"work","aliases":["wbp"],"main":"$main","hubs":$1}}}
 EOF
 }
 render() {
@@ -72,6 +74,20 @@ map "$good" nope
 render
 [ "$status" -ne 0 ] || fail "should refuse a main that names no hub"
 [[ $output == *"main must name one of its hubs"* ]] || fail "main message"
+# Machine names, machine aliases and top-level names share the first label.
+for case in \
+  '{"work":{"machine":"workbookpro","hub":"swifties"}}|dotfiles|mbp' \
+  '{"megabookpro":{"machine":"workbookpro","hub":"swifties"}}|dotfiles|mbp' \
+  '{"mega":{"machine":"workbookpro","hub":"swifties"}}|dotfiles|mega' \
+  '{"mega":{"machine":"workbookpro","hub":"swifties"}}|dotfiles|wbp' \
+  '{"mega":{"machine":"workbookpro","hub":"nope"}}|dotfiles|mbp' \
+  '{"mega":{"machine":"nope","hub":"swifties"}}|dotfiles|mbp' \
+  '{"Mega":{"machine":"workbookpro","hub":"swifties"}}|dotfiles|mbp'; do
+  IFS='|' read -r bad_names bad_main bad_alias <<<"$case"
+  map "$good" "$bad_main" "$bad_names" "$bad_alias"
+  render
+  [ "$status" -ne 0 ] || fail "should refuse names $bad_names with megabookpro alias $bad_alias"
+done
 
 map "$good"
 render
@@ -93,8 +109,8 @@ backend=18444
   printf '{\n\tadmin off\n\tauto_https off\n\tdefault_bind 127.0.0.1\n}\n'
   printf '(tls) {\n}\n(gate) {\n\t@stranger not header X-Owner owner@example.com\n\trespond @stranger 403\n}\n'
   printf ':%s {\n\trespond "backend {host}{uri}"\n}\n' "$backend"
-  sed -n '/^\*\.megabookpro\.mess\.sh/,$p' <<<"$config" |
-    sed -E "s#^(\*\.[a-z.]+), ([a-z.]+) \{#http://\1:$port, http://\2:$port {#" |
+  sed -n '/^(gate) {/,$p' <<<"$config" | sed '1,/^}/d' |
+    sed -E "s#^(\*\.[a-z.]+), ([a-z.]+) \{#http://\1:$port, http://\2:$port {#; s#^([a-z0-9-]+\.mess\.sh) \{#http://\1:$port {#" |
     sed -E "s#reverse_proxy https://[^ ]+#reverse_proxy http://127.0.0.1:$backend#; /transport http \{/,/^\t\t\t\t\}/d"
 } >"$test_root/Caddyfile"
 "$caddy" run --config "$test_root/Caddyfile" --adapter caddyfile >"$test_root/caddy.log" 2>&1 &
@@ -135,9 +151,17 @@ check $o "http://nope.$w/" 404 ""
 check $o "http://work.mess.sh/spp" 302 "https://$w/spp"
 check $o "http://spp.work.mess.sh/" 302 "https://spp.$w/"
 check $o "http://megabookpro.mess.sh/x" 302 "https://dotfiles.megabookpro.mess.sh/x"
+check $o "http://wbp.mess.sh/spp" 302 "https://$w/spp"
+check $o "http://spp.wbp.mess.sh/x" 302 "https://spp.$w/x"
+check $o "http://mbp.mess.sh/x" 302 "https://megabookpro.mess.sh/x"
+check $o "http://dotfiles.mbp.mess.sh/" 302 "https://dotfiles.megabookpro.mess.sh/"
+check $o "http://mega.mess.sh/" 302 "https://swifties.$w/"
+check $o "http://mega.mess.sh/x?conversation=5" 302 "https://swifties.$w/x?conversation=5"
+[[ $config != *"*.mega.mess.sh"* ]] || fail "a top-level name got a wildcard site"
 # The gate runs before every proxy, redirect and the index.
 for url in "http://$w/" "http://$w/spp" "http://$w/_hubs" "http://spp.$w/" "http://swifties.$w/" \
-  "http://nope.$w/" "http://work.mess.sh/" "http://spp.work.mess.sh/"; do
+  "http://nope.$w/" "http://work.mess.sh/" "http://spp.work.mess.sh/" "http://wbp.mess.sh/" \
+  "http://mbp.mess.sh/" "http://mega.mess.sh/"; do
   check "" "$url" 403 ""
   check stranger@example.com "$url" 403 ""
 done

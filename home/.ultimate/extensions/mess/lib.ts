@@ -4,9 +4,16 @@ import { join } from 'node:path'
 
 export type HubMap = {
   domain: string
+  /** Top-level `<name>.mess.sh` names; Caddy redirects each to its hub's canonical origin. */
+  names?: Record<string, { machine: string; hub: string }>
   machines: Record<
     string,
-    { alias?: string; main?: string; hubs: Record<string, { root: string; serve: number; aliases?: string[] }> }
+    {
+      alias?: string
+      aliases?: string[]
+      main?: string
+      hubs: Record<string, { root: string; serve: number; aliases?: string[] }>
+    }
   >
 }
 
