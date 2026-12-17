@@ -278,7 +278,10 @@ test('a turn never waits for the memory lookup; turns after it answers get it, n
   handlers.get('session_start')!({}, session);
   expect(turn()).toEqual([]);
   answer(index.clone());
-  await settle();
+
+  // Polls rather than sleeping once: on a busy Mac the answer can take longer than one settle.
+  for (let i = 0; i < 400 && turn().length === 0; i += 1) await settle();
+
   expect(turn()[0]?.path).toBe(`${instance.url} project memory (root #1)`);
 
   // Session A's lookup is still pending when session B starts outside any Ultimate; A's late answer is dropped.

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -9,6 +9,12 @@ const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// Step 2 probes every beam.smp on the machine with ps and lsof (seconds on a busy Mac), and no test here is
+// about a running server: a pgrep that finds none keeps each run hermetic and fast.
+const noBeams = fs.realpathSync(fs.mkdtempSync('/tmp/phx-port-bin-'));
+fs.writeFileSync(path.join(noBeams, 'pgrep'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+afterAll(() => fs.rmSync(noBeams, { recursive: true, force: true }));
 
 // A git checkout whose hash port is already cached, so no Elixir boots: the cache is what step 3 prints.
 const checkout = (files: Record<string, string> = {}) => {
@@ -24,7 +30,10 @@ const checkout = (files: Record<string, string> = {}) => {
 
 const resolve = (cwd: string, env: Record<string, string> = {}) => {
   const { PORT: _port, PHX_PORT: _phx, GIT_WORKTREE: _wt, ...rest } = process.env;
-  const result = Bun.spawnSync(['bash', script], { cwd, env: { ...rest, GIT_WORKTREE: 'wt', ...env } });
+  const result = Bun.spawnSync(['bash', script], {
+    cwd,
+    env: { ...rest, PATH: `${noBeams}:${rest.PATH}`, GIT_WORKTREE: 'wt', ...env },
+  });
   expect(result.exitCode).toBe(0);
 
   return result.stdout.toString().trim();
