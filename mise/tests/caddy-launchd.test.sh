@@ -59,34 +59,44 @@ render() {
 
 good='{"dotfiles":{"root":"~/.dotfiles","serve":4749},"provider-portal":{"root":"~/p","serve":4748,"aliases":["spp","provider_portal"]},"swifties":{"root":"~/s","serve":4747}}'
 
-for bad in \
-  '{"dotfiles":{"root":"~","serve":1,"aliases":["api"]}}' \
-  '{"dotfiles":{"root":"~","serve":1,"aliases":["_hubs"]}}' \
-  '{"dotfiles":{"root":"~","serve":1,"aliases":["Spp"]}}' \
-  '{"dotfiles":{"root":"~","serve":1,"aliases":["favicon.svg"]}}' \
-  '{"dotfiles":{"root":"~","serve":1},"x":{"root":"~","serve":2,"aliases":["dotfiles"]}}' \
-  '{"assets":{"root":"~","serve":1}}'; do
-  map "$bad"
+# Each bad hub map fails on its own check: no top-level names, so nothing else refuses it first.
+shape="hub names and aliases must be lowercase"
+shadow="shadows an Ultimate path"
+for case in \
+  "{\"dotfiles\":{\"root\":\"~\",\"serve\":1,\"aliases\":[\"api\"]}}|$shadow" \
+  "{\"dotfiles\":{\"root\":\"~\",\"serve\":1,\"aliases\":[\"_hubs\"]}}|$shape" \
+  "{\"dotfiles\":{\"root\":\"~\",\"serve\":1,\"aliases\":[\"Spp\"]}}|$shape" \
+  "{\"dotfiles\":{\"root\":\"~\",\"serve\":1,\"aliases\":[\"favicon.svg\"]}}|$shape" \
+  "{\"dotfiles\":{\"root\":\"~\",\"serve\":1},\"x\":{\"root\":\"~\",\"serve\":2,\"aliases\":[\"dotfiles\"]}}|duplicate hub name or alias" \
+  "{\"dotfiles\":{\"root\":\"~\",\"serve\":1},\"assets\":{\"root\":\"~\",\"serve\":2}}|$shadow"; do
+  IFS='|' read -r bad want <<<"$case"
+  map "$bad" dotfiles '{}'
   render
   [ "$status" -ne 0 ] || fail "should refuse $bad"
+  [[ $output == *"$want"* ]] || fail "$bad: want \"$want\""
 done
-map "$good" nope
+map "$good" nope '{}'
 render
 [ "$status" -ne 0 ] || fail "should refuse a main that names no hub"
 [[ $output == *"main must name one of its hubs"* ]] || fail "main message"
 # Machine names, machine aliases and top-level names share the first label.
+repeat="repeats a machine, alias or name"
+missing="must point at a hub of a machine in the map"
+label="machine aliases and names must be lowercase"
 for case in \
-  '{"work":{"machine":"workbookpro","hub":"swifties"}}|dotfiles|mbp' \
-  '{"megabookpro":{"machine":"workbookpro","hub":"swifties"}}|dotfiles|mbp' \
-  '{"mega":{"machine":"workbookpro","hub":"swifties"}}|dotfiles|mega' \
-  '{"mega":{"machine":"workbookpro","hub":"swifties"}}|dotfiles|wbp' \
-  '{"mega":{"machine":"workbookpro","hub":"nope"}}|dotfiles|mbp' \
-  '{"mega":{"machine":"nope","hub":"swifties"}}|dotfiles|mbp' \
-  '{"Mega":{"machine":"workbookpro","hub":"swifties"}}|dotfiles|mbp'; do
-  IFS='|' read -r bad_names bad_main bad_alias <<<"$case"
-  map "$good" "$bad_main" "$bad_names" "$bad_alias"
+  "{\"work\":{\"machine\":\"workbookpro\",\"hub\":\"swifties\"}}|mbp|$repeat" \
+  "{\"megabookpro\":{\"machine\":\"workbookpro\",\"hub\":\"swifties\"}}|mbp|$repeat" \
+  "{\"mega\":{\"machine\":\"workbookpro\",\"hub\":\"swifties\"}}|mega|$repeat" \
+  "{\"mega\":{\"machine\":\"workbookpro\",\"hub\":\"swifties\"}}|wbp|$repeat" \
+  "{\"mega\":{\"machine\":\"workbookpro\",\"hub\":\"nope\"}}|mbp|$missing" \
+  "{\"mega\":{\"machine\":\"nope\",\"hub\":\"swifties\"}}|mbp|$missing" \
+  "{\"Mega\":{\"machine\":\"workbookpro\",\"hub\":\"swifties\"}}|mbp|$label" \
+  "{}|Mbp|$label"; do
+  IFS='|' read -r bad_names bad_alias want <<<"$case"
+  map "$good" dotfiles "$bad_names" "$bad_alias"
   render
   [ "$status" -ne 0 ] || fail "should refuse names $bad_names with megabookpro alias $bad_alias"
+  [[ $output == *"$want"* ]] || fail "names $bad_names, alias $bad_alias: want \"$want\""
 done
 
 map "$good"
