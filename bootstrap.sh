@@ -85,6 +85,55 @@ normalize_hostname() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9-' '-' | sed 's/--*/-/g;s/^-//;s/-$//'
 }
 
+# Sets HOST from --host/HOST=, or asks, defaulting to the current Unix hostname.
+choose_host() {
+  HOST=""
+  CURRENT_HOST=$(normalize_hostname "$(uname -n | cut -d. -f1)")
+  if [ -n "$FORCE_HOST" ]; then
+    HOST=$(normalize_hostname "$FORCE_HOST")
+    [ -n "$HOST" ] || die "--host cannot be empty after normalization"
+    ok "Host override: $HOST"
+  else
+    REPLY=$(ask_tty_default "Hostname [$CURRENT_HOST]:" "$CURRENT_HOST")
+    HOST=$(normalize_hostname "$REPLY")
+    [ -n "$HOST" ] || die "Hostname cannot be empty after normalization"
+  fi
+}
+
+SMB_SERVER_PREFS=/Library/Preferences/SystemConfiguration/com.apple.smb.server
+
+# Prints one of macOS's four names, or nothing when it is unset. Reading needs no sudo.
+macos_name() {
+  case "$1" in
+    NetBIOSName) defaults read "$SMB_SERVER_PREFS" NetBIOSName 2>/dev/null || true ;;
+    *) scutil --get "$1" 2>/dev/null || true ;;
+  esac
+}
+
+# macOS keeps four names and each can drift on its own: ComputerName (Sharing,
+# Finder), LocalHostName (Bonjour, <name>.local), HostName (Unix: `hostname`,
+# `uname -n`) and the SMB server's NetBIOSName. Check every one and set only
+# those that differ, so a run where all four match needs no sudo.
+# mise/tests/bootstrap-hostname.test.sh covers this.
+set_macos_names() {
+  names_host="$1"
+  names_changed=0
+  for names_key in ComputerName LocalHostName HostName NetBIOSName; do
+    names_old=$(macos_name "$names_key")
+    if [ "$names_key" = NetBIOSName ]; then
+      # NetBIOS names are case-insensitive and often stored in upper case.
+      [ "$(printf '%s' "$names_old" | tr '[:upper:]' '[:lower:]')" = "$names_host" ] && continue
+      sudo defaults write "$SMB_SERVER_PREFS" NetBIOSName -string "$names_host"
+    else
+      [ "$names_old" = "$names_host" ] && continue
+      sudo scutil --set "$names_key" "$names_host"
+    fi
+    ok "$names_key: ${names_old:-(not set)} -> $names_host"
+    names_changed=1
+  done
+  [ "$names_changed" = 1 ] || ok "macOS names already $names_host (ComputerName, LocalHostName, HostName, NetBIOSName)"
+}
+
 use_standalone_mise() {
   PATH="$HOME/.local/bin:$PATH"
   export PATH
@@ -224,25 +273,47 @@ usage() {
   printf '  --host <name>  set macOS hostname and skip prompt\n'
 }
 
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --force) FORCE=1 ;;
-    --host)
-      shift
-      [ $# -gt 0 ] || die "--host requires a value"
-      FORCE_HOST="$1"
-      ;;
-    -h | --help)
-      usage
-      exit 0
-      ;;
-    *)
-      usage >&2
-      die "Unknown argument: $1"
-      ;;
-  esac
-  shift
-done
+parse_args() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --force) FORCE=1 ;;
+      --host)
+        shift
+        [ $# -gt 0 ] || die "--host requires a value"
+        FORCE_HOST="$1"
+        ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      *)
+        usage >&2
+        die "Unknown argument: $1"
+        ;;
+    esac
+    shift
+  done
+}
+
+# The whole hostname step, as bootstrap runs it: choose the host, select its
+# mise overlay, then converge macOS's names on it. Keep the names call
+# unconditional: guarding it on the Unix hostname alone was the bug.
+setup_host() {
+  choose_host
+  # Host-specific mise config: mise merges ~/.config/mise/config.$MISE_ENV.toml
+  # on top of the global config (shell init exports this for later sessions).
+  export MISE_ENV="$HOST"
+  set_macos_names "$HOST"
+}
+
+# Test seam: `BOOTSTRAP_LIB=1 . bootstrap.sh` defines the functions above and
+# stops here, before anything touches the machine.
+if [ "${BOOTSTRAP_LIB:-0}" = 1 ]; then
+  # shellcheck disable=SC2317 # exit is reached only when not sourced
+  return 0 2>/dev/null || exit 0
+fi
+
+parse_args "$@"
 
 # flags forwarded to mise sub-commands (word-split on purpose; flags contain no spaces)
 MISE_DOTFILES_FLAGS=""
@@ -333,30 +404,7 @@ fi
 
 ensure_mise_standalone
 
-HOST=""
-CURRENT_HOST=$(normalize_hostname "$(uname -n | cut -d. -f1)")
-if [ -n "$FORCE_HOST" ]; then
-  HOST=$(normalize_hostname "$FORCE_HOST")
-  [ -n "$HOST" ] || die "--host cannot be empty after normalization"
-  ok "Host override: $HOST"
-else
-  REPLY=$(ask_tty_default "Hostname [$CURRENT_HOST]:" "$CURRENT_HOST")
-  HOST=$(normalize_hostname "$REPLY")
-  [ -n "$HOST" ] || die "Hostname cannot be empty after normalization"
-fi
-
-# Host-specific mise config: mise merges ~/.config/mise/config.$MISE_ENV.toml
-# on top of the global config (shell init exports this for later sessions).
-export MISE_ENV="$HOST"
-
-if [ "$HOST" != "$CURRENT_HOST" ]; then
-  say "Switching macOS hostname: $CURRENT_HOST -> $HOST"
-  sudo scutil --set ComputerName "$HOST"
-  sudo scutil --set LocalHostName "$HOST"
-  sudo scutil --set HostName "$HOST"
-  sudo defaults write /Library/Preferences/SystemConfiguration/com.apple.smb.server NetBIOSName -string "$HOST"
-  ok "Hostname set to $HOST"
-fi
+setup_host
 
 xcode_license_check=$(xcodebuild -license check 2>&1 || true)
 case "$xcode_license_check" in
