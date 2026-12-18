@@ -10,7 +10,6 @@ import { Value } from 'typebox/value';
 import { execFile as execFileCb } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
-import { formatFocusStatus } from './focus.ts';
 
 const execFile = promisify(execFileCb);
 
@@ -398,7 +397,8 @@ export default function (pi: ExtensionAPI) {
           const poolModelPart = providerPart ? providerPart + sep + modelPart : modelPart;
 
           // The focus title outranks the long model name: keep room for about 24 columns of it.
-          const focusReserve = /"state":"active"/.test(extensionStatuses.get('focus') || '') ? 27 : 0;
+          const focusText = extensionStatuses.get('focus') || '';
+          const focusReserve = focusText ? 27 : 0;
           const availableForRight = width - visibleWidth(statsLeft) - 2 - focusReserve;
 
           const candidates = [
@@ -423,7 +423,8 @@ export default function (pi: ExtensionAPI) {
             const excludedKeys = new Set<string>(['multi-pass', 'caveman', 'focus']);
             const statusWidth = width - visibleWidth(rightSide) - 2;
             const focusBudget = Math.min(56, statusWidth - visibleWidth(statsLeft) - 3);
-            const focus = formatFocusStatus(extensionStatuses.get('focus') || '', theme, focusBudget);
+            // focus.ts publishes finished, themed text; only fit it to the room left.
+            const focus = focusText && focusBudget >= 6 ? truncateToWidth(focusText, focusBudget, '…') : '';
 
             if (focus) statsLeft += theme.fg('dim', ' │ ') + focus;
 

@@ -92,7 +92,9 @@ export default function (pi: ExtensionAPI) {
 
     try {
       const focus = readFocus(ctx.cwd);
-      status = JSON.stringify({ state: focus.state, title: focus.ticket?.title || '', side: focus.sideCount });
+      const data = JSON.stringify({ state: focus.state, title: focus.ticket?.title || '', side: focus.sideCount });
+      // Publish finished, themed text: any footer (pi's own, composer, custom-footer) shows statuses as they are.
+      status = formatFocusStatus(data, ctx.ui.theme, 56) || undefined;
     } catch {
       // A malformed or unreadable store must not leave a previous repo's focus visible.
       status = undefined;

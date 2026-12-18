@@ -38,6 +38,9 @@ let handlers: Map<string, Handler>;
 
 let statuses: (string | undefined)[];
 
+// SAFETY: focus.ts only calls theme.fg on the context theme.
+const plainTheme = { fg: (_name: string, text: string) => text } as ExtensionContext['ui']['theme'];
+
 let notices: { text: string; level: string }[];
 
 function ticket(id: string, title: string, tags = '') {
@@ -80,7 +83,7 @@ beforeEach(() => {
   handlers = new Map();
   statuses = [];
   notices = [];
-  // SAFETY: focus only reads cwd and these two UI methods from its context.
+  // SAFETY: focus only reads cwd and these UI members (setStatus, notify, theme.fg) from its context.
   ctx = {
     cwd,
     ui: {
@@ -89,6 +92,7 @@ beforeEach(() => {
         statuses.push(text);
       },
       notify: (text: string, level = 'info') => notices.push({ text, level }),
+      theme: plainTheme,
     },
   } as ExtensionContext;
 
@@ -122,7 +126,7 @@ afterEach(() => {
 test('tool next records agent authorship and publishes focus without repeated renders', async () => {
   fire('session_start');
   expect(statuses).toHaveLength(1);
-  expect(JSON.parse(statuses[0]!)).toEqual({ state: 'active', title: 'Improve the sample workflow', side: 1 });
+  expect(statuses[0]).toBe('󰓾 Improve the sample workflow · 1 side');
   await update('next');
   expect(focusData().next).toMatchObject({ text: 'Check the sample step', by: 'agent' });
   fire('agent_end');
@@ -130,7 +134,7 @@ test('tool next records agent authorship and publishes focus without repeated re
   ticket('sa-new', 'Check the sample fixture', 'side');
   fire('agent_end');
   expect(statuses).toHaveLength(2);
-  expect(JSON.parse(statuses[1]!).side).toBe(2);
+  expect(statuses[1]).toBe('󰓾 Improve the sample workflow · 2 side');
 });
 
 test('tool side creates a real side-tagged ticket with description and returns its id', async () => {
@@ -143,7 +147,7 @@ test('tool side creates a real side-tagged ticket with description and returns i
   expect(source).toContain('parent: sa-main');
   expect(source).toContain('# Check the sample test');
   expect(source).toContain('Sample description');
-  expect(JSON.parse(statuses.at(-1)!).side).toBe(2);
+  expect(statuses.at(-1)).toContain('· 2 side');
 });
 
 test('tool keeps the turn-start focus and refuses next and side after a switch or clear without writes', async () => {
@@ -279,10 +283,8 @@ test('/focus set is Seth-owned; summary, next, promote and clear work and errors
   expect(notices.at(-1)?.level).toBe('error');
   await command('invalid', ctx);
   expect(notices.at(-1)?.text).toContain('Usage: /focus');
-  expect(JSON.parse(statuses.at(-1)!).state).toBe('no-focus');
+  expect(statuses.at(-1)).toBe('󰓾 no focus');
 });
-
-const plainTheme = { fg: (_name: string, text: string) => text };
 
 const status = (state: string, title = 'Improve the sample workflow', side = 0) =>
   JSON.stringify({ state, title, side });
