@@ -1,13 +1,15 @@
 ---
 name: tmux
-description: "Remote control tmux sessions for interactive CLIs (python, gdb, etc.) by sending keystrokes and scraping pane output."
+description: "Only when the user asks for tmux by name: remote control tmux sessions for interactive CLIs (python, gdb, etc.) by sending keystrokes and scraping pane output. Never for multiplexing or background work the user did not ask to run in tmux; that goes through Rex (the `rex` skill)."
 license: Vibecoded
 script: scripts/wait-for-text.sh
 ---
 
 # tmux Skill
 
-Use tmux as a programmable terminal multiplexer for interactive work. Works on Linux and macOS with stock tmux. Always work on a private socket, and start its server with `-f /dev/null`: a private socket alone still loads the user's config.
+Use this skill only when the user asked for tmux by name. For anything else (a TTY, an interactive program, a detached server, background work) use Rex: see the Rex bullet under "Host basics" in `~/.ultimate/AGENTS.md`.
+
+When asked, use tmux as a programmable terminal multiplexer for interactive work. Works on Linux and macOS with stock tmux. Always work on a private socket, and start its server with `-f /dev/null`: a private socket alone still loads the user's config.
 
 **Script location:** `~/.dotfiles/home/.pi/agent/skills/tmux/scripts/`
 

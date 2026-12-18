@@ -46,4 +46,4 @@ mise run doctor              # health check
 ## Interactive input and secrets
 
 - TTY input (sudo, logins, PINs): use `interactive_shell`, not Bash. For sudo, check `sudo -n true`; if it isn't cached, run `sudo -v` in the overlay, then the real command in Bash.
-- op/fnox failing: run `op whoami`; on "operation not permitted", restart the terminal app and tmux server, then `pkill -f 'op daemon'`; GUI-free fallback: `export OP_SERVICE_ACCOUNT_TOKEN="$(fnox --profile bootstrap get OP_SERVICE_ACCOUNT_TOKEN)"` (YubiKey).
+- op/fnox failing: run `op whoami`; on "operation not permitted", ask Seth to restart the terminal app (and his tmux server, when he runs one; never do that yourself), then `pkill -f 'op daemon'`; GUI-free fallback: `export OP_SERVICE_ACCOUNT_TOKEN="$(fnox --profile bootstrap get OP_SERVICE_ACCOUNT_TOKEN)"` (YubiKey).
