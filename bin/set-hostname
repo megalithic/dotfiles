@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
+# set-hostname [name]: set macOS's four names (ComputerName, LocalHostName, HostName,
+# NetBIOSName) to one name, by default the current short hostname. It runs bootstrap.sh's
+# own step, so only the names that differ are changed and sudo is asked for only then.
 
-set -Eueo pipefail
+set -euo pipefail
 
-HOSTNAME=${1:-$(hostname -s)}
+name=${1:-$(hostname -s)}
 
-echo "░ -> setting hostname to $HOSTNAME.." &&
-  (sudo scutil --set HostName "$HOSTNAME" &&
-    sudo scutil --set LocalHostName "$HOSTNAME" &&
-    sudo scutil --set ComputerName "$HOSTNAME" &&
-    sudo defaults write /Library/Preferences/SystemConfiguration/com.apple.smb.server NetBIOSName -string "$HOSTNAME") &&
-  echo "░ [✓] set new hostname to $HOSTNAME" ||
-  echo "░ [x] failed to completely set new hostname"
+# shellcheck disable=SC1091 # resolved at run time, through the ~/bin link
+BOOTSTRAP_LIB=1 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../bootstrap.sh"
+
+name=$(normalize_hostname "$name")
+[ -n "$name" ] || die "Hostname cannot be empty after normalization"
+set_macos_names "$name"

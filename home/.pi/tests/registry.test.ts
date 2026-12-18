@@ -270,12 +270,20 @@ test('a phx.server beam is found on its declared port only, without a request to
   const declared = listen();
   const other = listen();
 
-  const discover = (env: string) =>
+  const resolverCalls: string[][] = [];
+
+  const discover = (env: string, resolved = '') =>
     withUltimateApps(readRegistry(), {
       run: async (command, args) => {
         if (args.includes('cwd')) return `p10\nn${root}`;
 
         if (command === 'ps') return `beam.smp -extra mix phx.server${args.includes('-E') ? env : ''}`;
+
+        if (command === '/usr/bin/env') {
+          resolverCalls.push(args);
+
+          return `${resolved}\n`;
+        }
 
         return `p10\nn127.0.0.1:${other.server.port}\nn127.0.0.1:${declared.server.port}`;
       },
@@ -290,6 +298,14 @@ test('a phx.server beam is found on its declared port only, without a request to
     expect((await discover('')).apps).toEqual([]);
     expect((await discover(' PORT=1')).apps).toEqual([]);
     expect((await discover(` PHX_PORT=${declared.server.port}`)).apps).toEqual([]);
+    // No PORT anywhere (the template's default): the hash port phx-port.sh resolves in the server's own checkout,
+    // with the caller's PORT removed, counts only when the server listens on it.
+    expect((await discover('', String(declared.server.port))).apps.map((app) => app.port)).toEqual([
+      declared.server.port,
+    ]);
+    expect((await discover('', '1')).apps).toEqual([]);
+    expect(resolverCalls.at(-1)?.slice(0, 4)).toEqual(['-u', 'PORT', '-u', 'GIT_WORKTREE']);
+    expect(resolverCalls.at(-1)).toContain(root);
     expect([...declared.requests, ...other.requests]).toEqual([]);
   } finally {
     declared.server.stop(true);

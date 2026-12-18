@@ -110,14 +110,21 @@ for (const bash of shells) {
       expect(r.out).toContain(`kept ${t63(`rx_dev_provider_portal-${long}`)}`);
     });
 
-    test("drop never touches a live worktree's or the main checkout's databases", () => {
-      for (const id of [`provider_portal-${long}`, 'ult_7', 'ult_8']) {
+    // One script run per test: each run takes a few hundred ms, and several in one test outlast its timeout on a busy Mac.
+    for (const id of [`provider_portal-${long}`, 'ult_7', 'ult_8']) {
+      test(`drop never touches a live worktree's databases (${id})`, () => {
         const r = run(['drop', id]);
         expect(r.code).toBe(0);
         expect(r.out).toContain(`kept the databases of ${id}`);
         expect(r.dropped).toEqual([]);
-      }
+      });
+    }
+
+    test('drop refuses an empty id', () => {
       expect(run(['drop', '']).code).toBe(2);
+    });
+
+    test("drop never touches the main checkout's databases", () => {
       // Every id truncates to the long main database's own name.
       const r = run(['drop', 'ult_9'], { cwd: bare });
       expect(r.dropped).toEqual(['rx_test_ult_9']);

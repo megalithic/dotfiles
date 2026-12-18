@@ -53,9 +53,10 @@ Needs Seth's go: it changes the NAS and its Tailscale serve config.
 
 ## Each Mac
 
-`handoffd` ships in a swifties release; its pin and LaunchAgent wait, commented out,
-in `config/mise/config.toml`. Once they're active: `mise run up` (installs it, renders
-its credentials, starts the agent). `~/.config/handoffd/config.json` sets the defaults
+`handoffd` ships in swifties releases from 0.20.0 and is pinned in
+`config/mise/config.toml`, so it is installed (`~/.local/bin/handoffd`) but not started:
+its LaunchAgent waits there, commented out, until the relay is up. Once it's active:
+`mise run up` (renders its credentials, starts the agent). `~/.config/handoffd/config.json` sets the defaults
 (`send`, `receive`: both on); the live switches are `handoffd send on|off`,
 `handoffd receive on|off` and `handoffd status`, kept in
 `~/.local/state/handoffd/state.json`, which wins over the config. To return to the

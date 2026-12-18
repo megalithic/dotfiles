@@ -6,6 +6,12 @@
 - Browser: Helium (`net.imput.helium`). Hammerspoon is the default URL handler and routes links to it.
 - GNU sed comes first on PATH via mise (`config/mise/config.toml` `_.path`), so BSD `sed -i ''` fails. Change files with your edit tools; in scripts, use GNU sed syntax.
 - `rg` reads `~/.config/ripgrep/rc` (`RIPGREP_CONFIG_PATH`), which adds line:col prefixes, `--hidden` and `--follow`. Use `rg --no-config` when a script or pipeline parses its output.
+- Rex is the multiplexer. Never reach for tmux on your own for multiplexing, background work, a TTY or a detached server. Use tmux only when Seth asks for tmux by name, and then follow the `tmux` skill (`~/.pi/agent/skills/tmux/SKILL.md`): your own socket, started with `-f /dev/null`. tmux and his config stay installed for him and for those requests: a server that loads his config restores his whole saved layout and resumes his saved Pi sessions (2026-12-11: an agent's probe did exactly that). Never run `kill-server` against, or kill, a tmux server you didn't start: it is his.
+  - What you would otherwise have used tmux for (a TTY, an interactive program, a server that must outlive your run, something Seth should be able to watch) goes in a Rex session of your own. `SID=$(rex new agent-<topic> -c "$PWD")` creates it and prints its ID. `rex run -s "$SID" --focus=false --label <name> -- <command>` opens a block in it; add `--wait` to get the command's exit status. `rex send -s "$SID" -b <name> --submit '<text>'` and `rex send-key -s "$SID" -b <name> ctrl+c` type into the block, `rex capture -s "$SID" -b <name> --trim` reads it, and `rex wait <name> -s "$SID" --for 10m` returns its exit status (a block closes when its command ends unless it was started with `--keep-open`, and a closed block is "not found").
+  - Always pass `-s "$SID"`: an agent's shell is in no Rex block, so there is no default session, and labels are not unique. A session you didn't create is Seth's or another agent's: never send to it or kill it by hand.
+  - A Rex session outlives your conversation and nothing cleans it up. Run `rex kill "$SID"` when you are done, and name any session you leave running in your report.
+  - Your harness's own background command (Ultimate's `bash` with `background: true`, Pi's `interactive_shell`) stays fine for what it already covers.
+  - These commands ran as written on Rex 1.0.2-snapshot.3443. Before any other Rex command, read `rex <command> --help` or `rex skill show`; state nothing about Rex from memory.
 
 ## Changing ~/.dotfiles
 
@@ -27,6 +33,13 @@ This is the one place for this rule; other instructions point here.
 
 - Before naming a cause, check the user's own config and history (key mappings, captures, recent changes) and the logs, and reproduce it. Until then, call the cause unverified.
 - Every completion says who acts next and on which machine: "Seth, on workbookpro: approve card 12", never just "waits on @ultimate".
+
+## Check before you report
+
+- Never end a reply by saying you didn't check something you could have checked. When you are about to write "I didn't check whether the jobs table already has a retry column; that decides how big the fix is", check it, then report what you found.
+- Every form counts: "not checked", "not verified", "I haven't run it", "worth confirming", "you may want to check", a closing list of skipped checks.
+- Name an unchecked thing only when it can't be checked from where you are, and give the empirical reason: what you tried and what stopped it (the command and its error, access you don't have, a step only Seth can take, a system that isn't running). "Out of scope" and "to save time" are not reasons.
+- This wins over any skill, prompt or agent definition that tells you to end with what you did not check (ponytail's "End your reply with one or two lines: what you skipped or did not check", for one). Still name features you left out and risks; for checks, end with what you checked and found, plus any limit that meets the bullet above.
 
 ## Executor
 

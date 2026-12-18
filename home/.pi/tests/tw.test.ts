@@ -1445,15 +1445,26 @@ for (const alias of [false, true])
 
       expect((await readFile(f.openLog, 'utf8')).trim()).toBe('-b net.imput.helium');
     });
-    test('path prefers exact then Connect then any Tidewave', async () => {
-      const f = await fixture([
-        page('i', 'http://localhost:4100/tidewave'),
-        page('k', 'http://localhost:4100/tidewave/connect'),
-      ]);
+
+    // One CLI process per test: each spawn takes about a second on a loaded Mac, and three in one test outlast its timeout.
+    const both = () => [
+      page('i', 'http://localhost:4100/tidewave'),
+      page('k', 'http://localhost:4100/tidewave/connect'),
+    ];
+
+    test('path prefers the exact Tidewave tab', async () => {
+      const f = await fixture(both());
 
       expect(JSON.parse((await f.cli(alias, 'http://localhost:4100/tidewave')).out).targetId).toBe('i');
+    });
+    test('path prefers Connect over another Tidewave tab', async () => {
+      const f = await fixture(both());
+
       expect(JSON.parse((await f.cli(alias, 'http://localhost:4100/tidewave/mcp')).out).targetId).toBe('k');
-      f.tabs.pop();
+    });
+    test('path falls back to any Tidewave tab without Connect', async () => {
+      const f = await fixture([page('i', 'http://localhost:4100/tidewave')]);
+
       expect(JSON.parse((await f.cli(alias, 'http://localhost:4100/tidewave/mcp')).out).targetId).toBe('i');
     });
     test('opens once then reuses, rewriting 127 to localhost', async () => {

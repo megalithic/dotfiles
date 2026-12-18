@@ -317,6 +317,13 @@ describe('lease lifecycle', () => {
   });
 });
 
+// Waits for the async delivery to finish: a fixed sleep fails when the Mac is busy.
+const until = async (done: () => boolean, ms = 4000) => {
+  for (const end = Date.now() + ms; !done() && Date.now() < end;) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
+
 describe('browser prompts', () => {
   test('the holder links its origin and delivers prompts over its own bridge socket', async () => {
     const port = ++nextPort;
@@ -360,7 +367,7 @@ describe('browser prompts', () => {
 
     const tab = { targetId: 't1', url: `${origin}/x`, title: 'x', kind: 'app' as const };
     events!.message({ kind: 'prompt', text: '<user_prompt>hi</user_prompt>' }, tab);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await until(() => evaluations.some((expression) => expression.includes('Sent to worker')));
 
     expect(requests).toEqual([
       expect.objectContaining({
@@ -404,7 +411,7 @@ describe('browser prompts', () => {
         kind: 'app',
       },
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => evaluations.some((expression) => expression.includes('its bridge socket is not running')));
     expect(evaluations.at(-1)).toContain('its bridge socket is not running');
   });
 

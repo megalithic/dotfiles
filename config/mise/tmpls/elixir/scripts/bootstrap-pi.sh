@@ -32,6 +32,11 @@ for f in "$mcp" "$guide" "$old"; do
   fi
 done
 
+# Pi reads only .pi/mcp.json, never the root .mcp.json, so a repo with lat.md/
+# gets its lat MCP server here; an existing lat entry is kept.
+lat=false
+[ ! -d lat.md ] || lat=true
+
 # Remove only the old generated mcpServers.tidewave entry (custom definitions
 # need manual migration) and keep an existing pidewave.url.
 # shellcheck disable=SC2016 # $url and $legacy are jq variables
@@ -43,6 +48,7 @@ else . end
 | if (.mcpServers | has("tidewave") | not) then .
   elif (.mcpServers.tidewave as $t | [$url, $legacy] | any({type: "streamable-http", url: ., lifecycle: "keep-alive"} == $t)) then del(.mcpServers.tidewave)
   else error("custom tidewave definition: migrate it to pidewave.url manually") end
+| if $lat then .mcpServers.lat //= {command: "mise", args: ["exec", "--", "lat", "mcp"]} else . end
 | .pidewave //= {}
 | if (.pidewave | has("url") | not) then .pidewave.url = $url
   elif (.pidewave.url | type) == "string" and (.pidewave.url | length) > 0 then .
@@ -122,7 +128,7 @@ block="${block%"$nl"}"
 # Build both outputs before writing either file.
 mcp_in='{}'
 [ ! -e "$mcp" ] || mcp_in="$(cat "$mcp")"
-mcp_out="$(printf '%s\n' "$mcp_in" | jq -e --arg url "$url" --arg legacy "$legacy_url" "$filter")"
+mcp_out="$(printf '%s\n' "$mcp_in" | jq -e --arg url "$url" --arg legacy "$legacy_url" --argjson lat "$lat" "$filter")"
 
 # One-time migration, after validation so a bad mcp.json changes nothing.
 if [ -e "$old" ]; then

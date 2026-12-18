@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Plannotator presenter (protocol 1): shows a session page in Terminal Browser
+# in a Rex split to the right of the calling Pi, focused, and
+# closes that split when Plannotator dismisses it.
+#
+# Plannotator runs this with one JSON request on stdin and reads one JSON
+# answer on stdout (@plannotator/pi-extension generated/presenter.ts):
+#   {"protocol":1,"action":"present","url":…,"kind":…} -> {"protocol":1,"ok":true,"handle":…}
+#   {"protocol":1,"action":"dismiss","handle":…}        -> {"protocol":1,"ok":true}
+# Any not-ok answer makes Plannotator open the default browser instead.
+# home/.local/bin/pi sets PLANNOTATOR_PRESENTER to this script inside Rex only.
+set -euo pipefail
+
+answer() { jq -cn --argjson ok "$1" --arg error "${2:-}" --argjson handle "${3:-null}" \
+  '{protocol: 1, ok: $ok} + if $ok then if $handle == null then {} else {handle: $handle} end else {error: $error} end'; }
+refuse() {
+  answer false "$1"
+  exit 0
+}
+
+request="$(cat)"
+action="$(jq -r '.action // empty' <<<"$request" 2>/dev/null)" || refuse "invalid request"
+
+case "$action" in
+  present)
+    # Inside tmux, REX_BLOCK can be stale (tmux keeps the env it started with)
+    # and names the block running all of tmux: leave tmux to the browser.
+    [[ -n "${REX_BLOCK:-}" && -z "${TMUX:-}" ]] || refuse "not a Pi in a Rex block"
+    url="$(jq -r '.url // empty' <<<"$request")"
+    [[ "$url" =~ ^https?:// ]] || refuse "not an http(s) url"
+    browser="$(command -v terminal-browser)" || refuse "terminal-browser not found"
+    scope=()
+    [[ -n "${REX_SESSION:-}" ]] && scope=(-s "$REX_SESSION")
+    created="$(rex split -b "$REX_BLOCK" ${scope[@]+"${scope[@]}"} --split=right --focus=true \
+      --label Plannotator --shell=none --json -- "$browser" open "$url")" ||
+      refuse "rex split failed"
+    block="$(jq -r '.block_ids[0] // empty' <<<"$created")"
+    [[ -n "$block" ]] || refuse "rex split returned no block"
+    answer true "" "$(jq -cn --arg block "$block" --arg session "${REX_SESSION:-}" \
+      '{block: $block} + (if $session == "" then {} else {session: $session} end)')"
+    ;;
+  dismiss)
+    block="$(jq -r '.handle.block // empty' <<<"$request")"
+    session="$(jq -r '.handle.session // empty' <<<"$request")"
+    [[ -n "$block" ]] || refuse "handle has no block"
+    scope=()
+    [[ -n "$session" ]] && scope=(-s "$session")
+    rex block close ${scope[@]+"${scope[@]}"} "$block" >/dev/null || refuse "rex block close failed"
+    answer true
+    ;;
+  *) refuse "unknown action" ;;
+esac

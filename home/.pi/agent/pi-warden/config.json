@@ -1,5 +1,8 @@
 {
   "typesafe": true,
+  "cause": {
+    "enabled": true
+  },
   "action": {
     "commandRules": [
       {

@@ -35,6 +35,11 @@ The `pi` and `work-tickets` wrappers live in `home/.local/bin/`.
   packages, and separate extension state stay outside the repo.
 - Plannotator is version+sha256 pinned in `scripts/install-pi-tools` and lands
   in `~/.pi/agent/bin`.
+- Plannotator pages open in a Rex split, not the browser, when Pi runs in a Rex
+  block outside tmux: the `pi` wrapper sets `PLANNOTATOR_PRESENTER` to
+  `bin/plannotator-rex-presenter` (Terminal Browser, split right and focused,
+  closed when the session ends; `?` in the page shows its key map). Anywhere
+  else, or when it fails, the browser opens as before.
 - The `pi` wrapper resolves the actual CLI with `mise which`, runs it under
   `mise x npm:@earendil-works/pi-coding-agent`, injects secrets with
   `fnox exec --replace`, and exports non-secret `LAT_LLM_*` metadata. The

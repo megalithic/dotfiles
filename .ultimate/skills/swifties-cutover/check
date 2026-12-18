@@ -5,11 +5,13 @@
 set -uo pipefail
 export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:$PATH"
 
-tools=(aeroplay miccheckd notiwatchd pidewaved avwatchd shade sup)
-copies=(notiwatchd pidewaved avwatchd) # run from ~/.local/bin copies their postinstall writes
+tools=(aeroplay miccheckd notiwatchd pidewaved avwatchd shade sup handoffd)
+copies=(notiwatchd pidewaved avwatchd handoffd) # run from ~/.local/bin copies their postinstall writes
 apps=(aeroplay:AeroPlay miccheckd:MicCheck shade:Shade sup:Sup)
 # launchd label suffix:tool, and whether its environment must carry TERMINAL=rex
-agents=(avwatch:avwatchd notiwatch:notiwatchd:rex pidewave:pidewaved:rex miccheck:miccheckd aeroplay:aeroplay shade:shade sup:sup)
+agents=(avwatch:avwatchd notiwatch:notiwatchd:rex pidewave:pidewaved:rex miccheck:miccheckd aeroplay:aeroplay shade:shade sup:sup handoff:handoffd)
+# Installed, but its agent may be commented out in the deployed config: then it must not be loaded
+optional=(handoff)
 
 installs="$HOME/.local/share/mise/installs"
 fail=0
@@ -85,6 +87,10 @@ if [[ -z $off ]]; then say codesign ok "${#apps[@]} app bundles (--deep --strict
 for a in "${agents[@]}"; do
   IFS=: read -r name tool term <<<"$a"
   out="$(launchctl print "gui/$(id -u)/dev.mise.io.swifties.$name" 2>/dev/null)"
+  if [[ " ${optional[*]} " == *" $name "* ]] && ! grep -q "^\[bootstrap\.macos\.launchd\.agents\.\"io\.swifties\.$name\"\]" "$HOME"/.config/mise/config.toml "$HOME"/.config/mise/config.*.toml 2>/dev/null; then
+    if [[ -z $out ]]; then say launchd off "$name: $tool installed, no agent in the deployed config"; else say launchd fail "$name: loaded, but the deployed config has no agent for it"; fi
+    continue
+  fi
   [[ -n $out ]] || {
     say launchd fail "$name: not loaded"
     continue

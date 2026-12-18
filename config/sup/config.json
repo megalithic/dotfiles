@@ -17,7 +17,7 @@
   "toast": {
     "screen": "primary",
     "position": "bottom-left",
-    "offset": 24,
+    "offset": 40,
     "width": 360,
     "spacing": 8,
     "max_visible": 4,
@@ -27,7 +27,8 @@
       "urgent": 0,
       "critical": 0
     },
-    "group_count": true
+    "group_count": true,
+    "controls": false
   },
   "actions": {
     "dismiss": "toasts"

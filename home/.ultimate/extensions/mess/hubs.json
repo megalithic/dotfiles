@@ -1,9 +1,12 @@
 {
   "domain": "mess.sh",
   "server": "megabookpro",
+  "names": {
+    "mega": { "machine": "workbookpro", "hub": "mega" }
+  },
   "machines": {
     "megabookpro": {
-      "alias": "mega",
+      "alias": "mbp",
       "main": "dotfiles",
       "hubs": {
         "dotfiles": { "root": "~/.dotfiles", "serve": 4749 }
@@ -11,6 +14,7 @@
     },
     "workbookpro": {
       "alias": "work",
+      "aliases": ["wbp"],
       "main": "dotfiles",
       "hubs": {
         "dotfiles": { "root": "~/.dotfiles", "serve": 4749 },
@@ -19,7 +23,8 @@
           "serve": 4748,
           "aliases": ["spp", "provider_portal"]
         },
-        "swifties": { "root": "~/code/swifties", "serve": 4747 }
+        "swifties": { "root": "~/code/swifties", "serve": 4747 },
+        "mega": { "root": "~/code/oss/mega", "serve": 4760 }
       }
     }
   }

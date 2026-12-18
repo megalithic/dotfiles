@@ -19,6 +19,19 @@ keep_alive = true
 stdout_path = "~/Library/Logs/pi-control-web/stdout.log"
 stderr_path = "~/Library/Logs/pi-control-web/stderr.log"
 
+# mega, Seth's Ultimate fork (~/code/oss/mega), on 127.0.0.1:4760 from login on:
+# the wrapper runs the clone's own `mega start` in the foreground, no tmux, no window,
+# and waits while a mega started in a terminal runs. Under KeepAlive `mega stop` is a
+# restart (back in about 10 s); to really stop it:
+# `launchctl bootout gui/$(id -u)/dev.mise.com.megadots.mega`.
+[bootstrap.macos.launchd.agents."com.megadots.mega"]
+program = "~/.dotfiles/mise/scripts/mega-launchd"
+run_at_load = true
+keep_alive = true
+# Directly in ~/Library/Logs: launchd creates the file but not a missing folder.
+stdout_path = "~/Library/Logs/mega.log"
+stderr_path = "~/Library/Logs/mega.log"
+
 [tasks."setup:host"]
 description = "Initialize workbookpro-only integration"
 run = '''

@@ -10,7 +10,8 @@
 #                               the agent tab's Pi gets TEXT as its first message;
 #                               in ~/code/work/strive repos NAME is sm-<short-kebab-name>
 #   rwt open [NAME|PATH]        ensure worktree + session exist, repair services
-#   rwt status [NAME|PATH]      worktree, session, services, port, Tidewave, PR
+#   rwt status [NAME|PATH] [--port N]
+#                               worktree, session, services, port, Tidewave, PR
 #   rwt pr [NAME|PATH] [--refresh|--cached]
 #                               the branch's pull request and its colour (JSON),
 #                               cached 60 s; --cached reads any age, never calls gh
@@ -30,9 +31,13 @@
 #   rwt agent [NAME|PATH] [--prompt TEXT] [--json] [--session SID]
 #                               restart only Pi in the agent tab, continuing its session
 #   rwt logs [NAME|PATH] [-n N] services output, read from Rex scrollback
-#   rwt wait-ready [NAME|PATH] [--timeout S]
+#   rwt wait-ready [NAME|PATH] [--timeout S] [--port N]
 #                               block until the server answers; works from any
 #                               shell, so callers need no poll loop of their own
+#
+# The port: --port N, else an env PORT only when run inside the target
+# checkout (as Phoenix would bind it there), else the target's own: its .env
+# PORT, its running server, its hash port (phx-port.sh).
 #   rwt prune NAME              remove a clean, merged worktree + session + branch,
 #                               then its databases (the project's db:drop-worktree)
 #   rwt prune --all             prune every branch worktree that passes those checks;
@@ -56,7 +61,7 @@ export REX_SERVER="${REX_SERVER:-unix://$HOME/Library/Application Support/rex/se
 SELF="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 DOTFILES="$(dirname "$(dirname "$SELF")")"
 
-JSON=0 ALL=0 SHOW=0 SERVICES=1 AGENT=1 BASE='' SESSION_OVERRIDE='' LINES=200 TIMEOUT=180 PROMPT='' REFRESH=0 CACHED=0
+JSON=0 ALL=0 SHOW=0 SERVICES=1 AGENT=1 BASE='' SESSION_OVERRIDE='' LINES=200 TIMEOUT=180 PROMPT='' REFRESH=0 CACHED=0 PORT_FLAG=''
 TARGET=
 
 rex() { "$REX" "$@"; }
@@ -245,13 +250,22 @@ block_by_label() { # sid label
 }
 
 port_for() { # path; a Mix project's Phoenix port from the one resolver, phx-port.sh
-  # GIT_WORKTREE goes: a Rex terminal may carry another checkout's, and the
-  # script derives its own. PORT stays: it is the explicit override, as in
-  # Phoenix, wherever the caller runs.
+  # --port wins anywhere. GIT_WORKTREE goes: a Rex terminal may carry another
+  # checkout's, and the script derives its own. An env PORT counts only in the
+  # caller's own checkout, where Phoenix started from this shell would bind it;
+  # elsewhere it is the caller's checkout's (mise loads its .env), so it goes
+  # and the target's .env decides. Never let an env PORT reach another checkout.
+  [ -z "$PORT_FLAG" ] || {
+    echo "$PORT_FLAG"
+    return
+  }
+  local unset=(-u GIT_WORKTREE) here
+  here="$(git rev-parse --show-toplevel 2>/dev/null)" && here="$(cd "$here" && pwd -P)"
+  [ "$here" = "$(cd "$1" 2>/dev/null && pwd -P)" ] || unset+=(-u PORT)
   if [ -f "$1/mix.exs" ]; then
-    (cd "$1" && env -u GIT_WORKTREE bash "$DOTFILES/config/mise/tmpls/elixir/scripts/phx-port.sh" 2>/dev/null) | tail -n 1
+    (cd "$1" && env "${unset[@]}" bash "$DOTFILES/config/mise/tmpls/elixir/scripts/phx-port.sh" 2>/dev/null) | tail -n 1
   else # other projects: their own PORT, if any
-    env -u GIT_WORKTREE mise --cd "$1" env --json 2>/dev/null | jq -r '.PORT // empty'
+    env "${unset[@]}" mise --cd "$1" env --json 2>/dev/null | jq -r '.PORT // empty'
   fi
 }
 
@@ -928,7 +942,12 @@ cmd_services_block() { # path
     echo "[rwt] no dev:services task in $1"
     services_done 0
   }
-  port="$(port_for .)"
+  # The guard checks the port the server will bind. It starts under `mise run`,
+  # where the checkout's .env PORT beats one this tab inherited, and an
+  # inherited one beats the rest; port_for alone would put the inherited first.
+  local mise_port
+  mise_port="$(env -u GIT_WORKTREE mise env --json 2>/dev/null | jq -r '.PORT // empty')"
+  port="$(PORT="${mise_port:-${PORT:-}}" port_for .)"
   if [ -n "$port" ]; then
     for _ in $(seq 1 60); do
       [ "$(http_code "http://127.0.0.1:$port/")" = 000 ] && break
@@ -1019,6 +1038,11 @@ while [ $# -gt 0 ]; do
       ;;
     --timeout)
       TIMEOUT="${2:?--timeout needs seconds}"
+      shift
+      ;;
+    --port)
+      [[ "${2:-}" =~ ^[1-9][0-9]{0,4}$ ]] || die 2 "--port needs a port number"
+      PORT_FLAG="$2"
       shift
       ;;
     --prompt)

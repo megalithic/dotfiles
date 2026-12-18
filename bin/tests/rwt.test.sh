@@ -63,18 +63,36 @@ st="$("$RWT" status "$tmp/lander")" || fail "status: $st"
 jq -e '.ok and .worktree.branch == null and .session == null' <<<"$st" >/dev/null || fail "status: $st"
 ok "status reports a detached worktree's branch as null"
 
-# A Mix checkout's port comes from phx-port.sh: its .env PORT, never PHX_PORT,
-# and an explicit PORT wins from inside the checkout or outside it.
+# A Mix checkout's port comes from phx-port.sh: its .env PORT, never PHX_PORT.
+# An env PORT wins only inside the checkout, as Phoenix started there would
+# bind it; from another checkout it is that checkout's (mise loads its .env),
+# so it never names the target's port. --port wins anywhere.
 echo '# fixture' >"$tmp/lander/mix.exs"
 echo 'PORT=4101' >"$tmp/lander/.env"
 [ "$(env -u PORT PHX_PORT=4998 "$RWT" status "$tmp/lander" | jq -r .port)" = 4101 ] ||
   fail "status port from .env: $(env -u PORT "$RWT" status "$tmp/lander")"
-[ "$(PORT=4555 "$RWT" status "$tmp/lander" | jq -r .port)" = 4555 ] ||
-  fail "status port with PORT from outside: $(PORT=4555 "$RWT" status "$tmp/lander")"
 [ "$(cd "$tmp/lander" && PORT=4555 "$RWT" status . | jq -r .port)" = 4555 ] ||
   fail "status port with PORT inside: $(cd "$tmp/lander" && PORT=4555 "$RWT" status .)"
-rm "$tmp/lander/mix.exs" "$tmp/lander/.env"
-ok "status: the .env PORT through phx-port.sh; an explicit PORT wins anywhere"
+[ "$(cd "$repo" && PORT=4555 "$RWT" status "$tmp/lander" | jq -r .port)" = 4101 ] ||
+  fail "status port with another checkout's PORT: $(cd "$repo" && PORT=4555 "$RWT" status "$tmp/lander")"
+[ "$(cd "$repo" && PORT=4555 "$RWT" status "$tmp/lander" --port 4556 | jq -r .port)" = 4556 ] ||
+  fail "status --port from outside: $(cd "$repo" && "$RWT" status "$tmp/lander" --port 4556)"
+[ "$(cd "$tmp/lander" && PORT=4555 "$RWT" status . --port 4556 | jq -r .port)" = 4556 ] ||
+  fail "status --port inside: $(cd "$tmp/lander" && "$RWT" status . --port 4556)"
+"$RWT" status "$tmp/lander" --port 4x >/dev/null 2>&1 && fail "status accepted --port 4x"
+# The reported case: a shell in a checkout whose .env sets PORT asks about one
+# whose .env has none; it must get the target's own port (its hash, cached).
+rm "$tmp/lander/.env"
+mkdir -p "$tmp/lander/.local/cache"
+echo 4202 >"$tmp/lander/.local/cache/phx-port-$("$RWT" id "$tmp/lander" | tr -c 'A-Za-z0-9_.' '-')"
+echo '# fixture' >"$repo/mix.exs"
+echo 'PORT=4101' >"$repo/.env"
+[ "$(cd "$repo" && PORT=4101 "$RWT" status "$tmp/lander" | jq -r .port)" = 4202 ] ||
+  fail "status port of a checkout without .env PORT: $(cd "$repo" && PORT=4101 "$RWT" status "$tmp/lander")"
+wr="$(cd "$repo" && PORT=4101 "$RWT" wait-ready "$tmp/lander" --timeout 1 2>&1)" && fail "wait-ready: $wr"
+grep -q ':4202 after' <<<"$wr" || fail "wait-ready port of another checkout: $wr"
+rm -r "$tmp/lander/mix.exs" "$tmp/lander/.local" "$repo/mix.exs" "$repo/.env"
+ok "status, wait-ready: an env PORT counts only inside its checkout; --port anywhere"
 
 out="$("$RWT" new feat/y --json --no-services --no-agent 2>/dev/null)" || fail "new: $out"
 jq -e --arg p "$repo/.worktrees/feat-y" '.ok and .worktree.path == $p and .worktree.branch == "feat/y" and

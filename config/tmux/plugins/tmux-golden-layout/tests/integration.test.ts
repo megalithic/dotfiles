@@ -27,7 +27,8 @@ const previousSocket = process.env.GL_TMUX_SOCKET;
 const previousTmpdir = process.env.TMPDIR;
 
 function tmux(...args: string[]): string {
-  return execFileSync("tmux", ["-S", SOCK, ...args], { encoding: "utf8", env: ENV }).trim();
+  // -f /dev/null on every call: list-keys starts a server too when none is running.
+  return execFileSync("tmux", ["-S", SOCK, "-f", "/dev/null", ...args], { encoding: "utf8", env: ENV }).trim();
 }
 
 function gl(...args: string[]): { status: number; stdout: string; stderr: string } {
@@ -75,7 +76,7 @@ const TARGET_H = Math.round(H * GOLDEN_FRACTION); // 31
 beforeAll(() => {
   process.env.GL_TMUX_SOCKET = SOCK;
   process.env.TMPDIR = dir;
-  tmux("-f", "/dev/null", "new-session", "-d", "-x", String(W), "-y", String(H));
+  tmux("new-session", "-d", "-x", String(W), "-y", String(H));
   tmux("set-option", "-g", "@gl-debug", "on");
   loadPlugin(); // exactly as tmux would (run-shell during config sourcing)
 });

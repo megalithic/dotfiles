@@ -75,6 +75,19 @@ for (const bash of shells) {
       expect(fs.readFileSync(h.guidance, 'utf8')).toStartWith('<!-- mise-tmpl-gen:elixir:begin -->');
     });
 
+    test('adds the lat MCP server only when lat.md/ exists and keeps a custom one', () => {
+      const lat = { command: 'mise', args: ['exec', '--', 'lat', 'mcp'] };
+      const h = fixture();
+      fs.mkdirSync(path.join(h.cwd, 'lat.md'));
+      expect(h.run().exitCode).toBe(0);
+      expect(h.read()).toEqual({ mcpServers: { lat }, pidewave: { url } });
+      const custom = { command: 'lat', args: ['mcp'] };
+      const kept = fixture({ mcpServers: { lat: custom } });
+      fs.mkdirSync(path.join(kept.cwd, 'lat.md'));
+      expect(kept.run().exitCode).toBe(0);
+      expect(kept.read().mcpServers.lat).toEqual(custom);
+    });
+
     test('migrates only the generated server and preserves unrelated MCP settings', () => {
       const other = { command: 'example-mcp', disabled: true };
       const h = fixture({ mcpServers: { tidewave: generated, other }, settings: { directTools: false } });
