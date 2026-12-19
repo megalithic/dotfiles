@@ -396,10 +396,7 @@ export default function (pi: ExtensionAPI) {
 
           const poolModelPart = providerPart ? providerPart + sep + modelPart : modelPart;
 
-          // The focus title outranks the long model name: keep room for about 24 columns of it.
-          const focusText = extensionStatuses.get('focus') || '';
-          const focusReserve = focusText ? 27 : 0;
-          const availableForRight = width - visibleWidth(statsLeft) - 2 - focusReserve;
+          const availableForRight = width - visibleWidth(statsLeft) - 2;
 
           const candidates = [
             presetPart + poolModelPart + thinkingPart,
@@ -420,16 +417,10 @@ export default function (pi: ExtensionAPI) {
           // Merge remaining extension statuses into stats line.
           // Multi-pass owns the right side. Caveman never belongs in the footer.
           if (extensionStatuses.size > 0) {
-            const excludedKeys = new Set<string>(['multi-pass', 'caveman', 'focus']);
-            const statusWidth = width - visibleWidth(rightSide) - 2;
-            const focusBudget = Math.min(56, statusWidth - visibleWidth(statsLeft) - 3);
-            // focus.ts publishes finished, themed text; only fit it to the room left.
-            const focus = focusText && focusBudget >= 6 ? truncateToWidth(focusText, focusBudget, '…') : '';
-
-            if (focus) statsLeft += theme.fg('dim', ' │ ') + focus;
+            const excludedKeys = new Set<string>(['multi-pass', 'caveman']);
 
             const statusParts = Array.from(extensionStatuses.entries())
-              // Focus already leads; pidewave comes before the remaining statuses.
+              // Pidewave first so width truncation clips less important statuses.
               .sort(([a], [b]) => Number(b === 'pidewave') - Number(a === 'pidewave') || a.localeCompare(b))
               .filter(([key]) => !excludedKeys.has(key))
               .map(([key, text]) => {
@@ -450,11 +441,11 @@ export default function (pi: ExtensionAPI) {
               .filter((text) => text.length > 0);
 
             if (statusParts.length > 0) {
-              const room = statusWidth - visibleWidth(statsLeft) - 3;
+              const extStatus = statusParts.join(theme.fg('dim', ' │ '));
+              statsLeft += theme.fg('dim', ' │ ') + extStatus;
 
-              if (room > 3) {
-                const extStatus = statusParts.join(theme.fg('dim', ' │ '));
-                statsLeft += theme.fg('dim', ' │ ') + truncateToWidth(extStatus, room, '…');
+              if (visibleWidth(statsLeft) > width) {
+                statsLeft = truncateToWidth(statsLeft, width, '...');
               }
             }
           }
