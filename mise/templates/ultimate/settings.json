@@ -22,7 +22,10 @@
       ".dotfiles": "https://megabookpro.{{TAILNET}}:4749"
     },
     "workbookpro": {
-      ".dotfiles": "https://workbookpro.{{TAILNET}}:4749"
+      ".dotfiles": "https://workbookpro.{{TAILNET}}:4749",
+      "provider_portal": "https://workbookpro.{{TAILNET}}:4748",
+      "swifties": "https://workbookpro.{{TAILNET}}:4747",
+      "mega": "https://workbookpro.{{TAILNET}}:4760"
     }
   },
   "mcpServers": {
