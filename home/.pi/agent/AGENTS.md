@@ -32,6 +32,10 @@
 
 - Before using Tidewave (`mcp__tidewave__*`, the Connect page, `~/bin/tw`), read and follow "Tidewave" in `~/.ultimate/AGENTS.md`.
 
+## What may go to a hosted model
+
+- Anything that would hurt if a stranger read it runs on a local model (`llamacpp/…`); work code goes only to providers Seth's employer approved; secrets never go in a prompt. Before you open such material, switch models or call a model from a script, read and follow "What may go to a hosted model" in `~/.ultimate/AGENTS.md`.
+
 ## Time-sensitive handoffs
 
 - When you hand Seth something with a deadline (an expiring approval link, a login code, a time-limited decision), also run `~/bin/notify -u critical -s ultimate -g <topic> -t <title> -m <where to find it>`; it shows a critical toast that stays until dismissed.
