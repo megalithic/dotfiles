@@ -29,6 +29,17 @@ This is the one place for this rule; other instructions point here.
 - Afterwards, once the test passes: sign the commits not pushed yet in one pass, `git rebase --force-rebase --gpg-sign <upstream>`, and show `git diff <old-tip> <new-tip>` is empty. Leave pushed unsigned commits alone unless Seth asks; the report names the commits that went out unsigned (GitHub shows them without "Verified").
 - Never print the token (`gh auth token`, `gh auth status -t`) or the environment.
 
+## What may go to a hosted model
+
+This is the one place for this rule; other instructions point here. Seth's rule (2026-12-18): anything that would hurt if a stranger read it runs on a local model; work code goes only to providers his employer approved; secrets never go in a prompt. No provider's retention promise can be checked from outside, so "zero retention" changes none of this.
+
+- **Would hurt if a stranger read it:** his private notes and journal, health, money and family matters, personal messages and mail, and what the hubs remember about him. Public code, docs and generic questions are not.
+- **Your own context is a prompt.** Whatever you read, a file or a command's output, goes to the model you run on. On a hosted model (anything but `llamacpp/…`), don't open that material: hand the step to a local model, or stop.
+- **Local means** the llama.cpp router on the same Mac, `http://127.0.0.1:18080` (`curl -sf http://127.0.0.1:18080/health`; `/v1/models` lists what it serves). Pi and Ultimate both list it as provider `llamacpp`: `llamacpp/flint-40b`, `llamacpp/gemma4-26b`, `llamacpp/inkling2-mini` (checked on workbookpro, 2026-12-18). Nothing else is local, whatever a provider calls itself.
+- **When no local model can do it** (the router is down, the model is too small, the task needs tools it can't drive): stop and say so on a card. Never fall back to a hosted model quietly.
+- **Work code:** in a work repository, keep the model you were started on. Choose another provider (a subagent's `model`, a script that calls an API, a gateway or reseller) only when Seth has named it as approved; none is listed here.
+- **Secrets** (keys, tokens, passwords, recovery codes): never read a value into your context or write one into a brief, message or prompt, a local model's included. Pass the name or the path and let the command read it.
+
 ## Certainty
 
 - Before naming a cause, check the user's own config and history (key mappings, captures, recent changes) and the logs, and reproduce it. Until then, call the cause unverified.
