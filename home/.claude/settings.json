@@ -20,13 +20,20 @@
   },
   "enabledPlugins": {
     "vercel@claude-plugins-official": true,
-    "lua-lsp@claude-plugins-official": true
+    "lua-lsp@claude-plugins-official": true,
+    "atlas@atlas": true
   },
   "extraKnownMarketplaces": {
     "claude-plugins-official": {
       "source": {
         "source": "github",
         "repo": "anthropics/claude-plugins-official"
+      }
+    },
+    "atlas": {
+      "source": {
+        "source": "directory",
+        "path": "/Applications/Atlas.app/Contents/Resources/agents"
       }
     }
   },
