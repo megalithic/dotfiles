@@ -48,10 +48,21 @@ depends = ["deps:ts"]
 # Existing extension tests mock pi-durable globally; the native-store suite needs a fresh module registry.
 run = "bun test ./home/.pi/tests ./.ultimate/tests ./config/mise/tmpls/elixir/tests ./config/hammerspoon2/tests ./config/nas/handoff/tests && bun test ./tools/ultimate-rehearsal/tests"
 
-[tasks."update:pi:candidate"]
-description = "Prepare an exact Pi runtime + types change in a clean linked worktree"
-usage = 'arg "<version>" help="Exact Pi version (for example 1.7.0)"'
-run = 'bash "{{config_root}}/mise/scripts/update-pi-candidate" "$usage_version"'
+[tasks."update:pi"]
+description = "Pin Pi to a version (default latest) and match its dev packages"
+usage = 'arg "[version]" default="latest" help="Pi version, e.g. 1.10.0"'
+dir = "{{config_root}}"
+run = '''
+set -eu
+pkg=npm:@earendil-works/pi-coding-agent
+mise use --path config/mise/conf.d/ai/mise.toml --pin "$pkg@$usage_version"
+manifest="$(mise where "$pkg")/node_modules/@earendil-works/pi-coding-agent/package.json"
+v="$(jq -er .version "$manifest")"
+bun add --dev --exact "@earendil-works/pi-agent-core@$v" "@earendil-works/pi-ai@$v" \
+  "@earendil-works/pi-coding-agent@$v" "@earendil-works/pi-tui@$v" \
+  "typebox@$(jq -er .dependencies.typebox "$manifest")"
+echo "Pi $v pinned. Run mise run check, then commit."
+'''
 
 [tasks."test:mise"]
 description = "Test mise helpers without converging the machine"

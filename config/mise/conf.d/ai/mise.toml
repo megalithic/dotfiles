@@ -8,8 +8,8 @@ atlas = "github:InsaneArts/atlas"
 [tools]
 "aqua:openai/codex" = "latest"
 claude = "latest"
-# Keep runtime and package.json/bun.lock types together via update:pi:candidate.
-"npm:@earendil-works/pi-coding-agent" = "1.7.0"
+# Upgrade with `mise run update:pi [version]`: it also moves package.json's Pi dev packages.
+"npm:@earendil-works/pi-coding-agent" = "1.10.0"
 "llama.cpp" = "latest"
 ollama = "latest"
 "pipx:huggingface-hub" = "latest"
