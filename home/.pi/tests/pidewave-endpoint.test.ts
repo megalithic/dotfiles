@@ -185,6 +185,7 @@ const harness = (
       notify: (text: string) => notices.push(text),
       setWidget: () => {},
       setStatus: () => {},
+      theme: { fg: (name: string, text: string) => `<${name}>${text}` },
     },
   });
 
@@ -704,7 +705,7 @@ describe('Pidewave native endpoint', () => {
         expect(h.notices).toContain(`Pidewave: browser prompts for ${own} now come here.`);
         expect(h.notices.at(-1)).toStartWith(`Pidewave: ${own} (`);
 
-        for (const text of statuses) if (text) expect(JSON.parse(text)).toMatchObject({ url: own, port: 4400 });
+        for (const text of statuses) if (text) expect(text).toContain('\u{F1A81} 4400');
 
         expect(statuses.some(Boolean)).toBe(options.up !== false);
       });
@@ -808,15 +809,8 @@ describe('Pidewave native endpoint', () => {
     expect(statuses.at(-1)).toBeUndefined();
     h.setUp(true);
     await h.tick();
-    expect(JSON.parse(statuses.at(-1)!)).toEqual({
-      url: 'http://localhost:4300',
-      boundHere: true,
-      connected: true,
-      port: 4300,
-      role: 'holder',
-      cdp: 'down',
-      tabs: 0,
-    });
+    // Rendered text, never JSON: the holder's port in Tidewave blue.
+    expect(statuses.at(-1)).toBe('\x1b[38;2;81;173;229m\u{F1A81} 4300\x1b[39m');
     h.setUp(false);
     await h.tick();
     expect(statuses.at(-1)).toBeUndefined();

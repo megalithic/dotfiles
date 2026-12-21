@@ -65,8 +65,6 @@ const lifecycle = () => {
 
 let fixtureId = 0;
 
-const url = 'http://localhost:4000';
-
 const writeLease = (root: string, socket: string | null, port = 4000 + fixtureId) => {
   const dir = path.join(stateDir, 'pidewave', 'ports');
   fs.mkdirSync(dir, { recursive: true });
@@ -295,108 +293,46 @@ const footerHarness = (statuses: Map<string, string>) => {
   return (width = 240) => component.render(width);
 };
 
+const { footerText } = await jiti.import('../agent/extensions/pidewave/index.ts');
+
 const blue = (text: string) => `\x1b[38;2;81;173;229m${text}\x1b[39m`;
 
-const status = (boundHere = true, appUrl = 'https://app.test:4443/path?query=hidden#fragment', connected?: boolean) =>
-  JSON.stringify({ url: appUrl, boundHere, connected });
-
 describe('pidewave footer rendering', () => {
-  test.each([true, false])('icon and port occur once, first among extension statuses, boundHere=%p', (boundHere) => {
-    const render = footerHarness(
-      new Map([
-        ['pidewave', status(boundHere, undefined, true)],
-        ['z-status', 'last'],
-        ['n-status', 'between'],
-        ['a-status', 'first'],
-      ]),
-    );
-
-    const line = render()[1]!;
-    const plain = stripVTControlCharacters(line);
-    expect(plain).toContain('\u{F1A81} 4443 │ first │ between │ last');
-    expect(plain.match(/4443/g)).toHaveLength(1);
-    expect(line).toContain(boundHere ? blue('\u{F1A81} 4443') : theme.fg('dim', '\u{F1A81} 4443'));
-    expect(plain).not.toContain('app.test');
-    expect(plain).not.toContain('query');
-    expect(plain).not.toContain('boundHere');
+  test('pidewave renders icon and port: blue for the holder, dim otherwise, nothing while Tidewave is down', () => {
+    expect(footerText({ connected: true, port: 4000 }, true, theme)).toBe(blue('\u{F1A81} 4000'));
+    expect(footerText({ connected: true, port: 4000 }, false, theme)).toBe(theme.fg('dim', '\u{F1A81} 4000'));
+    expect(footerText({ connected: false, port: 4000 }, true, theme)).toBeUndefined();
+    expect(footerText({ connected: true, port: undefined }, true, theme)).toBeUndefined();
   });
 
-  test.each([true, false])('a binding without a live Tidewave connection shows nothing, boundHere=%p', (boundHere) => {
+  test('custom footer shows pidewave text as given, first among extension statuses', () => {
+    const text = blue('\u{F1A81} 4443');
+
     const line = footerHarness(
       new Map([
-        ['mcp', 'MCP 0/3'],
-        ['pidewave', status(boundHere)],
+        ['pidewave', text],
+        ['z-status', 'last'],
+        ['a-status', 'first'],
       ]),
     )()[1]!;
 
-    const plain = stripVTControlCharacters(line);
-    expect(plain).not.toContain('4443');
-    expect(plain).toContain('0/3');
+    expect(line).toContain(text);
+    expect(stripVTControlCharacters(line)).toContain('\u{F1A81} 4443 │ first │ last');
   });
 
-  test.each([undefined, 'MCP connecting...', 'MCP: 2 servers enabled (1 connected)'])(
-    'shows port even when canonical MCP is absent or unparsed (%p)',
-    (mcp) => {
-      const statuses = new Map([['pidewave', status(false, url, true)]]);
-
-      if (mcp !== undefined) statuses.set('mcp', mcp);
-      const line = footerHarness(statuses)()[1]!;
-      expect(line).toContain(theme.fg('dim', '\u{F1A81} 4000'));
-      expect(stripVTControlCharacters(line)).not.toContain('boundHere');
-    },
-  );
-
-  test('connected is blue when bound here and dim otherwise', () => {
-    expect(footerHarness(new Map([['pidewave', status(true, url, true)]]))()[1]).toContain(blue('\u{F1A81} 4000'));
-    expect(footerHarness(new Map([['pidewave', status(false, url, true)]]))()[1]).toContain(
-      theme.fg('dim', '\u{F1A81} 4000'),
-    );
-  });
-
-  test.each([
-    '{',
-    'null',
-    '[]',
-    '{}',
-    JSON.stringify({ url, boundHere: 'true' }),
-    JSON.stringify({ url: 4000, boundHere: true }),
-    JSON.stringify({ url, boundHere: true, connected: 'yes' }),
-    status(true, 'not a URL'),
-    status(true, 'ftp://app.test'),
-    status(true, 'javascript:alert(1)'),
-    status(true, 'file:///tmp/app'),
-    status(true, 'https://user:secret@app.test'),
-    status(true, 'http://user@app.test'),
-    status(true, 'http://:secret@app.test'),
-  ])('suppresses invalid status %p without leaking raw data', (invalid) => {
-    const statuses = new Map([['mcp', 'MCP 2/3']]);
-    const render = footerHarness(statuses);
-    const withoutStatus = render();
-    statuses.set('pidewave', invalid);
-    expect(render()).toEqual(withoutStatus);
-    statuses.delete('mcp');
-    statuses.delete('pidewave');
-    const standalone = render();
-    statuses.set('pidewave', invalid);
-    expect(render()).toEqual(standalone);
-  });
-
-  test('falls back to the default port and stays within narrow terminal widths', () => {
+  test('stays within narrow terminal widths', () => {
     const render = footerHarness(
       new Map([
         ['other', 'ok'],
-        ['pidewave', status(true, 'http://LOCALHOST:80/path', true)],
+        ['pidewave', blue('\u{F1A81} 80')],
       ]),
     );
-
-    expect(stripVTControlCharacters(render()[1]!)).toContain('\u{F1A81} 80 │ ok');
 
     for (const width of [1, 2, 3, 8, 16, 30, 40, 60, 80]) {
       const lines = render(width);
       expect(lines).toHaveLength(2);
 
       for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(width);
-      expect(stripVTControlCharacters(lines.join('\n'))).not.toContain('boundHere');
     }
   });
 });

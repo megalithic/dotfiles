@@ -6,8 +6,8 @@
  * - lease.ts names the Pi that receives browser prompts for the port. An
  *   interactive Pi claims a free or dead lease at start; `/pidewave claim` takes it.
  *
- * Status for the footer: `ctx.ui.setStatus('pidewave', JSON)` (hidden unless
- * Tidewave answers) and `pi.events` `pidewave:status:v1`.
+ * Status for the footer: `ctx.ui.setStatus('pidewave', <icon> <port>)`, rendered here and
+ * hidden unless Tidewave answers. Programs read `pi.events` `pidewave:status:v1`.
  */
 
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
@@ -70,6 +70,21 @@ const ownSocket = (): string | undefined =>
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Nerd Font md-tsunami, the closest glyph to the Tidewave logo.
+const TIDEWAVE_ICON = '\u{F1A81}';
+
+/** The footer text: blue (Tidewave favicon #51ade5) when this Pi holds the port, dim otherwise. */
+export const footerText = (
+  status: { connected: boolean; port?: number | undefined },
+  holder: boolean,
+  theme: { fg(name: 'dim', text: string): string },
+): string | undefined => {
+  if (!status.connected || !status.port) return undefined;
+  const label = `${TIDEWAVE_ICON} ${status.port}`;
+
+  return holder ? `\x1b[38;2;81;173;229m${label}\x1b[39m` : theme.fg('dim', label);
+};
+
 const portOf = (url: URL): number => Number(url.port || (url.protocol === 'https:' ? 443 : 80));
 
 const gitRoot = (cwd: string): string => {
@@ -129,19 +144,7 @@ export default function (
 
     if (!ctx?.hasUI) return;
 
-    // custom-footer.ts reads url, connected and boundHere; it hides the segment unless connected.
-    const text =
-      current.connected && current.url
-        ? JSON.stringify({
-            url: current.url,
-            boundHere: role === 'holder',
-            connected: true,
-            port: current.port,
-            role,
-            cdp: current.cdp,
-            tabs: current.tabs,
-          })
-        : undefined;
+    const text = footerText(current, role === 'holder', ctx.ui.theme);
 
     if (text !== lastStatus) {
       ctx.ui.setStatus('pidewave', text);

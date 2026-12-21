@@ -129,36 +129,6 @@ function formatPinvimStatus(text: string, theme: { fg(name: string, text: string
   }
 }
 
-// Nerd Font md-tsunami, the closest glyph to the Tidewave logo.
-const TIDEWAVE_ICON = '\u{F1A81}';
-
-const pidewaveStatusSchema = Type.Object({
-  url: Type.String(),
-  boundHere: Type.Boolean(),
-  connected: Type.Optional(Type.Boolean()),
-});
-
-function formatPidewaveStatus(text: string, theme: { fg(name: string, text: string): string }): string | undefined {
-  try {
-    const status = JSON.parse(text);
-
-    if (!Value.Check(pidewaveStatusSchema, status)) return undefined;
-
-    const url = new URL(status.url);
-
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return undefined;
-
-    // Hidden unless Tidewave MCP is live; blue (Tidewave favicon #51ade5) once pidewave is bound to this Pi.
-    if (!status.connected) return undefined;
-
-    const label = `${TIDEWAVE_ICON} ${url.port || (url.protocol === 'https:' ? '443' : '80')}`;
-
-    return status.boundHere ? `\x1b[38;2;81;173;229m${label}\x1b[39m` : theme.fg('dim', label);
-  } catch {
-    return undefined;
-  }
-}
-
 async function fetchStarship(cwd: string): Promise<string> {
   try {
     const { stdout: raw } = await execFile('starship', ['prompt', '--status=0', '--cmd-duration=0', '--jobs=0'], {
@@ -424,9 +394,8 @@ export default function (pi: ExtensionAPI) {
               .sort(([a], [b]) => Number(b === 'pidewave') - Number(a === 'pidewave') || a.localeCompare(b))
               .filter(([key]) => !excludedKeys.has(key))
               .map(([key, text]) => {
-                if (key === 'pidewave') {
-                  return formatPidewaveStatus(text, theme) || '';
-                }
+                // Pidewave renders its own coloured text.
+                if (key === 'pidewave') return text;
 
                 if (key === 'pinvim') {
                   return formatPinvimStatus(text, theme) || '';
