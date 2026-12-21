@@ -42,7 +42,9 @@
     },
     "mise": {
       "command": "mise",
-      "args": ["mcp"],
+      "args": [
+        "mcp"
+      ],
       "env": {
         "MISE_EXPERIMENTAL": "1"
       }
@@ -50,7 +52,9 @@
     "sessions": {
       "type": "stdio",
       "command": "sessions",
-      "args": ["--mcp"]
+      "args": [
+        "--mcp"
+      ]
     },
     "executor": {
       "url": "http://127.0.0.1:4312/mcp?elicitation_mode=browser"
@@ -58,6 +62,12 @@
     "executor-cloud": {
       "url": "https://mcp.executor.sh/mcp",
       "enabled": false
+    },
+    "radius": {
+      "url": "https://radius.pi.dev/mcp",
+      "auth": {
+        "provider": "radius"
+      }
     }
   }
 }
