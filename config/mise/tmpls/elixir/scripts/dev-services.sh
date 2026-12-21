@@ -43,4 +43,8 @@ if [ -n "${TMUX_PANE:-}" ] && command -v tmux >/dev/null 2>&1; then
   fi
 fi
 
+# +B: the first Ctrl+C ends the BEAM instead of opening BREAK:. mise exits on
+# a second Ctrl+C without waiting, so a BEAM still shutting down would reset
+# the tty under the shell that takes over (fish left in cooked mode).
+export ELIXIR_ERL_OPTIONS="${ELIXIR_ERL_OPTIONS:+$ELIXIR_ERL_OPTIONS }+B"
 m s
