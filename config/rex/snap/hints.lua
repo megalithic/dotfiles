@@ -401,7 +401,7 @@ local function act(m, open, meta)
       system_open(value)
     end
   else
-    vim.fn.setreg("+", m.text)
+    vim.fn.setreg("+", common.strip_borders(m.text))
   end
 end
 

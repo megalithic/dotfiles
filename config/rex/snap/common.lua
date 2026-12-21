@@ -49,6 +49,86 @@ function M.sanitize_vt(text)
   return (table.concat(output):gsub("\r\n", "\n"):gsub("\r", "\n"))
 end
 
+-- Vertical box glyphs TUIs (Pi, composer) draw as a box's left or right edge.
+local VERTICAL = { "│", "┃", "║", "╎", "╏", "┆", "┇", "┊", "┋", "▏", "▕" }
+
+local function cut(s, at_end)
+  for _, g in ipairs(VERTICAL) do
+    if at_end and s:sub(-#g) == g then return s:sub(1, -#g - 1) end
+    if not at_end and s:sub(1, #g) == g then return s:sub(#g + 1) end
+  end
+end
+
+-- The line without trailing whitespace and right border glyphs with the
+-- padding before them, and whether it had a right border.
+function M.strip_right(line)
+  local s, boxed = line:gsub("%s+$", ""), false
+  local rest = cut(s, true)
+  while rest do
+    s, boxed = rest:gsub("%s+$", ""), true
+    rest = cut(s, true)
+  end
+  return s, boxed
+end
+
+local OPEN, CLOSE = "╭┌┏╔╰└┗╚", "╮┐┓╗╯┘┛╝"
+
+-- A border row's title, "" when it has none, or nil for any other row. A
+-- border row is box glyphs and spaces with a horizontal piece (a rule), or
+-- runs from an opening corner to a closing one (╭─ title ─╮).
+local function border_row(line)
+  local s = line:match("^%s*(.-)%s*$")
+  local bare = s
+  for _, g in ipairs(VERTICAL) do bare = bare:gsub(g, "") end
+  local rule = bare:find("\226[\148\149]") and not bare:gsub("\226[\148\149][\128-\191]", ""):find("%S")
+  local framed = #s >= 6 and OPEN:find(s:sub(1, 3), 1, true) and CLOSE:find(s:sub(-3), 1, true)
+  if not (rule or framed) then return nil end
+  local n
+  repeat s, n = s:gsub("^%s*\226[\148\149][\128-\191]", "") until n == 0
+  repeat s, n = s:gsub("\226[\148\149][\128-\191]%s*$", "") until n == 0
+  return (s:match("^%s*(.-)%s*$"))
+end
+
+-- A left border: a vertical glyph in column 1, then a space, then anything but
+-- another box glyph, so tree rows (│   └── x) keep theirs.
+local function strip_left(line)
+  local rest = cut(line, false)
+  if rest and (rest == "" or rest:match("^%s")) and not rest:match("^%s*\226[\148\149]") then return rest end
+end
+
+-- Copied text without box borders: border rows become their title or go,
+-- left and right borders go with the padding next to them, then the indent
+-- all other rows share, which is the box's inner padding.
+function M.strip_borders(text)
+  local out, titles, changed = {}, {}, false
+  for line in (text .. "\n"):gmatch("(.-)\n") do
+    local title = border_row(line)
+    if title then
+      changed = true
+      if title ~= "" then
+        out[#out + 1] = title
+        titles[#out] = true
+      end
+    else
+      local s, boxed = M.strip_right(line)
+      local left = strip_left(s)
+      out[#out + 1] = left or s
+      changed = changed or boxed or left ~= nil
+    end
+  end
+  if changed then
+    local indent
+    for i, l in ipairs(out) do
+      local lead = not titles[i] and l:match("^( *)%S")
+      if lead and (not indent or #lead < indent) then indent = #lead end
+    end
+    for i, l in ipairs(out) do
+      if not titles[i] then out[i] = l:sub((indent or 0) + 1) end
+    end
+  end
+  return table.concat(out, "\n")
+end
+
 -- The visible screen of a sanitized capture: its last rows lines.
 function M.screen(snapshot, rows)
   local lines = {}
