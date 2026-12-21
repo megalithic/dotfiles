@@ -11,9 +11,9 @@ Updates pi-managed imperative state:
   - pinned helper binaries under ~/.pi/agent/bin
   - nicknisi/sessions plugin extracted with an isolated home
   - redundant extension deps cleanup
-  - runtime/development Pi version validation (read-only)
-  - local reminder: runtime upgrades require update:pi:candidate
   - pi update --extensions
+  - local extension clones (e.g. ~/code/oss/pi-extensions): git pull, pnpm install
+  - report a newer Pi release (upgrade with mise run update:pi)
 EOF
 }
 
@@ -156,24 +156,37 @@ install_sessions_plugin() {
   say "refreshed sessions plugin -> $HOME/.local/share/sessions/plugin"
 }
 
-# Pi aliases these packages to its own copies at runtime. Report drift, never
-# repair tracked files during recurring maintenance (which can run on dirty main).
-validate_pi_types() {
-  local manifest version typebox pin
-  manifest="$(mise where npm:@earendil-works/pi-coding-agent)/node_modules/@earendil-works/pi-coding-agent/package.json"
-  version="$(jq -er .version "$manifest")"
-  typebox="$(jq -er .dependencies.typebox "$manifest")"
+# Pi is exact-pinned in mise; upgrading is a deliberate `mise run update:pi`.
+report_pi_version() {
+  local pin latest
   pin="$(sed -n 's/^"npm:@earendil-works\/pi-coding-agent" = "\([^"]*\)"$/\1/p' "$dotfiles/config/mise/conf.d/ai/mise.toml")"
-  if [ "$pin" != "$version" ] || ! jq -e --arg version "$version" --arg typebox "$typebox" '
-    .devDependencies as $d |
-    [$d["@earendil-works/pi-agent-core"], $d["@earendil-works/pi-ai"],
-     $d["@earendil-works/pi-coding-agent"], $d["@earendil-works/pi-tui"]] |
-    all(. == $version) and ($d.typebox == $typebox)
-  ' "$dotfiles/package.json" >/dev/null; then
-    echo "Pi version mismatch: runtime=$version, config=$pin, runtime TypeBox=$typebox. Review package.json; use update:pi:candidate in a clean linked worktree, then land and activate deliberately." >&2
-    return 1
+  latest="$(mise latest npm:@earendil-works/pi-coding-agent 2>/dev/null)" || latest=""
+  if [ -z "$latest" ]; then
+    say "Pi $pin pinned; could not check for a newer release"
+  elif [ "$latest" = "$pin" ]; then
+    say "Pi $pin is the latest release"
+  else
+    say "Pi $latest is available (pinned $pin): mise run update:pi"
   fi
-  say "Pi runtime and development pins aligned: $version (typebox $typebox)"
+}
+
+# Local package paths in settings.json are git clones Pi loads from source, so
+# `pi update` never touches them. Pull each repo once, then install its deps,
+# which also rebuilds what its packages import (pi-extensions' shared/dist).
+update_local_extensions() {
+  local repo
+  { jq -r '.packages[]? | if type == "object" then .source else . end | strings | select(test("^[~/]"))' \
+    "$pi_src/agent/settings.json" 2>/dev/null || true; } | sed "s|^~|$HOME|" | while IFS= read -r path; do
+    git -C "$path" rev-parse --show-toplevel 2>/dev/null || echo "local extension is not in a git repo: $path" >&2
+  done | sort -u | while IFS= read -r repo; do
+    say "$repo"
+    git -C "$repo" pull --ff-only
+    if [ -f "$repo/pnpm-lock.yaml" ]; then
+      (cd "$repo" && pnpm install --frozen-lockfile)
+    else
+      say "no pnpm-lock.yaml; dependencies not refreshed"
+    fi
+  done
 }
 
 cleanup_extension_deps() {
@@ -192,9 +205,9 @@ if [ "$dry_run" = 1 ]; then
   report_cleanup_target "$agent/extensions/package.json"
   report_cleanup_target "$agent/extensions/package-lock.json"
   report_cleanup_target "$agent/extensions/node_modules"
-  say "[info] Pi runtime is pinned; use update:pi:candidate in a clean linked worktree to prepare an upgrade."
   say "[would run] $pi_bin update --extensions"
-  say "[would validate] installed Pi runtime, runtime config and development pins (read-only)"
+  say "[would run] git pull --ff-only and pnpm install in each local extension clone"
+  say "[would report] a newer Pi release than the mise pin"
   exit 0
 fi
 
@@ -205,8 +218,8 @@ run_step "Install pinned helpers" "$pi_src/scripts/install-pi-tools"
 run_step "Refresh sessions plugin" install_sessions_plugin
 run_step "Clean redundant extension dependencies" cleanup_extension_deps
 
-run_step "Report pinned Pi runtime" say "Pi runtime is pinned; use update:pi:candidate in a clean linked worktree to prepare an upgrade."
 run_step "Update extension packages" "$pi_bin" update --extensions
-run_step "Validate Pi versions" validate_pi_types
+run_step "Update local extension clones" update_local_extensions
+run_step "Report Pi version" report_pi_version
 
 echo "Pi update done."

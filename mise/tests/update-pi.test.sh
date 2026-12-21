@@ -51,12 +51,8 @@ setup() {
     '  exit "${PI_SELF_STATUS:-0}"' \
     'fi' \
     'exit "${PI_EXTENSIONS_STATUS:-0}"' >"$pi_bin"
-  export PI_INSTALL="$test_dir/pi-install"
-  mkdir -p "$PI_INSTALL/node_modules/@earendil-works/pi-coding-agent"
-  printf '%s\n' '{"version":"9.9.9","dependencies":{"typebox":"1.2.3"}}' \
-    >"$PI_INSTALL/node_modules/@earendil-works/pi-coding-agent/package.json"
   printf '%s\n' '#!/usr/bin/env bash' \
-    'if [ "$1" = where ]; then printf "%s\n" "$PI_INSTALL"; exit 0; fi' \
+    'if [ "$1" = latest ]; then printf "%s\n" "${PI_LATEST:-9.9.9}"; exit 0; fi' \
     'printf "mise %s\n" "$*" >>"$CALLS"' \
     'if [ "${EXPECT_TTY:-0}" = 1 ]; then [ -t 0 ] && [ -t 1 ] && [ -t 2 ] || exit 91; fi' \
     'if [[ " $* " != *" --raw "* ]]; then printf "\033[H\033[2J"; fi' \
@@ -100,25 +96,14 @@ test_newer_release_cannot_self_upgrade() {
   cp "$DOTFILES_DIR/package.json" "$test_dir/package.before"
   cp "$DOTFILES_DIR/bun.lock" "$test_dir/lock.before"
   # The stub would mutate the manifest and fail if bare self-update ran.
-  run env PI_SELF_STATUS=37 bash "$updater"
+  run env PI_SELF_STATUS=37 PI_LATEST=10.0.0 bash "$updater"
   [ "$status" -eq 0 ]
   [ "$(<"$CALLS")" = 'pi update --extensions' ]
-  [[ "$output" == *'Pi runtime is pinned; use update:pi:candidate'* ]]
+  [[ "$output" == *'Pi 10.0.0 is available (pinned 9.9.9): mise run update:pi'* ]]
   [[ "$output" == *'OK: Update extension packages (exit 0)'* ]]
-  [[ "$output" == *'OK: Validate Pi versions (exit 0)'* ]]
+  [[ "$output" == *'OK: Report Pi version (exit 0)'* ]]
   cmp "$DOTFILES_DIR/package.json" "$test_dir/package.before"
   cmp "$DOTFILES_DIR/bun.lock" "$test_dir/lock.before"
-}
-
-test_version_mismatch_reports_without_repair() {
-  printf '%s\n' '{"devDependencies":{}}' >"$DOTFILES_DIR/package.json"
-  cp "$DOTFILES_DIR/package.json" "$test_dir/package.before"
-  run bash "$updater"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'Pi version mismatch:'* ]]
-  [[ "$output" == *'FAILED: Validate Pi versions (exit 1)'* ]]
-  cmp "$DOTFILES_DIR/package.json" "$test_dir/package.before"
-  [ "$(<"$CALLS")" = 'pi update --extensions' ]
 }
 
 test_settings_not_validated() {
@@ -141,10 +126,9 @@ test_dry_run() {
   [[ "$output" != *'npm:current'* ]]
   [ -L "$runtime" ]
   [ "$(readlink "$runtime")" = "$managed" ]
-  [[ "$output" == *'[would validate] installed Pi runtime'* ]]
+  [[ "$output" == *'[would report] a newer Pi release'* ]]
   [[ "$output" != *'bun add'* ]]
   [[ "$output" != *'mise upgrade'* ]]
-  [[ "$output" == *'Pi runtime is pinned; use update:pi:candidate'* ]]
   [[ "$output" != *"[would run] $pi_bin update"$'\n'* ]]
   cmp "$runtime" "$test_dir/before.json"
   mv "$runtime" "$test_dir/old-runtime.json"
@@ -228,13 +212,14 @@ test_progress_and_command_order() {
   local remaining="$output" step marker
   for step in "Remove retired Pi links" "Install pinned helpers" \
     "Refresh sessions plugin" "Clean redundant extension dependencies" \
-    "Report pinned Pi runtime" "Update extension packages" "Validate Pi versions"; do
+    "Update extension packages" "Update local extension clones" "Report Pi version"; do
     for marker in "==> $step" "OK: $step (exit 0)"; do
       [[ "$remaining" == *"$marker"* ]]
       remaining="${remaining#*"$marker"}"
     done
   done
   [[ "$remaining" == *'Pi update done.'* ]]
+  [[ "$output" == *'Pi 9.9.9 is the latest release'* ]]
   [[ "$output" == *'pi stdout: update --extensions'* ]]
   [[ "$output" == *'pi stderr: update --extensions'* ]]
   [[ "$output" != *$'\033[2J'* ]]
@@ -272,6 +257,34 @@ test_internal_failure_keeps_errexit() {
   [ ! -e "$CALLS" ]
 }
 
+test_local_extension_clones_pull_and_install() {
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  local origin="$test_dir/origin" clone="$HOME/code/pi-extensions"
+  git init -q -b main "$origin"
+  mkdir -p "$origin/packages/a" "$origin/packages/b"
+  touch "$origin/packages/a/index.ts" "$origin/packages/b/index.ts" "$origin/pnpm-lock.yaml"
+  git -C "$origin" add -A
+  git -C "$origin" -c user.name=t -c user.email=t@t commit -qm one
+  git clone -q "$origin" "$clone"
+  git -C "$origin" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+  printf '%s\n' '{"packages":["~/code/pi-extensions/packages/a",{"source":"~/code/pi-extensions/packages/b"},"npm:current"]}' >"$managed"
+  printf '%s\n' '#!/usr/bin/env bash' 'printf "pnpm %s in %s\n" "$*" "$PWD" >>"$CALLS"' >"$XDG_DATA_HOME/mise/shims/pnpm"
+  chmod +x "$XDG_DATA_HOME/mise/shims/pnpm"
+  run bash "$updater"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$clone" rev-parse HEAD)" = "$(git -C "$origin" rev-parse HEAD)" ]
+  # Two packages from one repo: pulled and installed once.
+  [ "$(rg -c '^pnpm ' "$CALLS")" = 1 ]
+  rg -Fxq "pnpm install --frozen-lockfile in $(cd "$clone" && pwd -P)" "$CALLS"
+
+  # A diverged clone fails the step instead of merging.
+  git -C "$clone" -c user.name=t -c user.email=t@t commit -q --allow-empty -m local
+  git -C "$origin" -c user.name=t -c user.email=t@t commit -q --allow-empty -m three
+  run bash "$updater"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'FAILED: Update local extension clones'* ]]
+}
+
 test_direct_tty_output() {
   # macOS script allocates a test-only PTY; it never touches a user's pane.
   run env EXPECT_TTY=1 /usr/bin/script -q "$test_dir/tty.log" bash "$updater" </dev/null
@@ -280,11 +293,12 @@ test_direct_tty_output() {
   [[ "$output" != *$'\033[2J'* ]]
 }
 
-for test in test_settings_symlink_and_target_untouched test_version_mismatch_reports_without_repair test_settings_not_validated \
+for test in test_settings_symlink_and_target_untouched test_settings_not_validated \
   test_dry_run test_malformed_runtime test_helper_failure \
   test_missing_runtime_preserves_auth_and_sessions test_retired_links_cleanup \
   test_progress_and_command_order test_newer_release_cannot_self_upgrade \
-  test_step_failures_stop_updates test_internal_failure_keeps_errexit test_direct_tty_output; do
+  test_step_failures_stop_updates test_internal_failure_keeps_errexit test_local_extension_clones_pull_and_install \
+  test_direct_tty_output; do
   test_dir="$test_root/$test"
   (
     set -E
