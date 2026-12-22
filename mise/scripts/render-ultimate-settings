@@ -5,9 +5,11 @@
 # and leaves the current file alone, when Tailscale is missing, logged out or
 # the result is not valid JSON, so `remotes` is never written empty.
 # This Mac's own block in `remotes` is left out (see own_kept below): its hubs
-# are already local projects, and Ultimate hides the own block only while
-# macOS's LocalHostName equals the block's key, which a name set by device
-# management breaks (the sidebar then lists this Mac a second time, as a remote).
+# are already local projects. Ultimate hides the own block itself once it names
+# the Mac by its HostName (the clone's lib/machine.ts, a local patch); before
+# that it went by LocalHostName, which a name set by device management broke
+# (the sidebar listed this Mac a second time, as a remote). Leaving the block
+# out here stays as the safety net for a clone without that patch.
 # Ultimate writes nothing back here worth keeping: edit the template instead.
 set -euo pipefail
 
@@ -18,7 +20,9 @@ die() {
 
 # Entries of this Mac's own `remotes` block that stay, as a JSON array of project
 # names. mega stays: it runs under its own user home (~/.mega), so it is not in
-# this hub's local project list and is reached only through `remotes`.
+# this hub's local project list and is reached only through `remotes`
+# (`tell {project: 'mega'}`, without a machine). A hub that knows its own name
+# does not list the block in its projects rail.
 own_kept='["mega"]'
 
 template="${DOTFILES_DIR:-$HOME/.dotfiles}/mise/templates/ultimate/settings.json"
