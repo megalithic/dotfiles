@@ -4,6 +4,10 @@
 # {{TAILNET}}; this fills it from the running Tailscale (MagicDNSSuffix). Fails,
 # and leaves the current file alone, when Tailscale is missing, logged out or
 # the result is not valid JSON, so `remotes` is never written empty.
+# This Mac's own block in `remotes` is left out (see own_kept below): its hubs
+# are already local projects, and Ultimate hides the own block only while
+# macOS's LocalHostName equals the block's key, which a name set by device
+# management breaks (the sidebar then lists this Mac a second time, as a remote).
 # Ultimate writes nothing back here worth keeping: edit the template instead.
 set -euo pipefail
 
@@ -12,11 +16,16 @@ die() {
   exit 1
 }
 
+# Entries of this Mac's own `remotes` block that stay, as a JSON array of project
+# names. mega stays: it runs under its own user home (~/.mega), so it is not in
+# this hub's local project list and is reached only through `remotes`.
+own_kept='["mega"]'
+
 template="${DOTFILES_DIR:-$HOME/.dotfiles}/mise/templates/ultimate/settings.json"
 target="$HOME/.ultimate/settings.json"
 [[ -f $template ]] || die "template not found: $template"
 # The Tailscale app's CLI; a stale mise shim of the same name can sit earlier on PATH.
-tailscale=/usr/local/bin/tailscale
+tailscale="${RENDER_TAILSCALE:-/usr/local/bin/tailscale}"
 [[ -x $tailscale ]] || tailscale=$(command -v tailscale) || die "tailscale not found"
 
 suffix="$("$tailscale" status --json 2>/dev/null | jq -r '.MagicDNSSuffix // empty')"
@@ -25,7 +34,14 @@ suffix="$("$tailscale" status --json 2>/dev/null | jq -r '.MagicDNSSuffix // emp
 mkdir -p "$(dirname "$target")"
 tmp="$(mktemp "$target.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
-sed "s/{{TAILNET}}/$suffix/g" "$template" >"$tmp"
+# The stable short name, which MISE_ENV and the host overlays use too.
+self="$(hostname -s | tr '[:upper:]' '[:lower:]')"
+[[ -n $self ]] || die "no short hostname"
+sed "s/{{TAILNET}}/$suffix/g" "$template" |
+  jq --arg self "$self" --argjson kept "$own_kept" '
+    .remotes |= (with_entries(
+      if .key == $self then .value |= with_entries(select(.key as $name | $kept | index($name))) else . end
+      | select(.value | length > 0)))' >"$tmp" || die "rendered settings are not valid JSON"
 jq -e '.remotes | length > 0' "$tmp" >/dev/null || die "rendered settings have no remotes"
 ! grep -q '{{' "$tmp" || die "unresolved placeholder in $template"
 

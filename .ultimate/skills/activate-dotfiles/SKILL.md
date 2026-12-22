@@ -33,7 +33,8 @@ usually reload live, but not always: an instance gets restarted only when it sho
   report what you did.
 - **settings:** renders `~/.ultimate/settings.json` from `mise/templates/ultimate/settings.json` with the tailnet's
   DNS suffix from `tailscale status` (`mise/scripts/render-ultimate-settings`). It fails, leaving the file as it was,
-  when Tailscale is missing or logged out. Edit the template, never the rendered file.
+  when Tailscale is missing or logged out. It leaves out this Mac's own `remotes` block (by `hostname -s`), except
+  the entries in the script's `own_kept`. Edit the template, never the rendered file.
 - **observe:** printed when `~/.ultimate` files changed: step 2 is due. Exit status is 1 when any step failed.
 
 ## 2. Observe what each instance loaded
