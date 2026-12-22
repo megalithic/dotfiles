@@ -432,10 +432,10 @@ platforms.macos-arm64.url = "https://github.com/not-in-stock/kanata-bar/releases
 # (beside v1), a path that survives bumps, so the com.megadots.hammerspoon2
 # agent and its Accessibility grant stay put; Sparkle checks are off so this pin
 # owns the version. To reinstall the same pin:
-# `mise install --force http:hammerspoon2@1.0.0-beta.5`.
+# `mise install --force http:hammerspoon2@2.0.0-rc.1`.
 [tools."http:hammerspoon2"]
-version = "1.0.0-beta.5"
-checksum = "sha256:b5e008ad0a26b9ca634e685a362ab383d36a9b17320d7bdf4ade7b1523870854"
+version = "2.0.0-rc.1"
+checksum = "sha256:882bd352825505763eddab652a75942d751eb736c569f52aa6029dd96e786eee"
 os = ["macos"]
 strip_components = 0
 platforms.macos-arm64.url = "https://github.com/Hammerspoon/Hammerspoon2/releases/download/{{version}}/Hammerspoon-2-{{version}}.zip"
@@ -857,17 +857,20 @@ stderr_path = "~/.cache/sup-stderr.log"
 # stdout_path = "/dev/null"
 # stderr_path = "~/Library/Logs/handoffd.log"
 
-# Hammerspoon 2, beside v1 (config/hammerspoon2). Restarted only after a crash,
-# so quitting it from its menu keeps it quit. lib/seams.js calls the shade and
-# sup mise shims by absolute path, not through PATH.
-# Needs a one-time Accessibility grant. This agent is HS2's only launcher: keep
-# the app's own Settings → Launch at login off and Hammerspoon 2 out of System
-# Settings → Open at Login, or a second copy starts beside it.
+# Hammerspoon 2, beside v1 (config/hammerspoon2). Started once at login through
+# `open -a`, so LaunchServices skips it when a copy already runs: loginwindow's
+# "Reopen windows when logging back in" relaunches HS2 too, and running the
+# binary directly started a second copy beside it (2026-12-22, workbookpro).
+# No restart after a crash; `open -a` exits at once, so launchd can't see one.
+# lib/seams.js calls the shade and sup mise shims by absolute path, not through
+# PATH; --env keeps PATH for a copy this agent starts.
+# Needs a one-time Accessibility grant. Keep the app's own Settings → Launch at
+# login off and Hammerspoon 2 out of System Settings → Open at Login.
 [bootstrap.macos.launchd.agents."com.megadots.hammerspoon2"]
-program = "/Applications/Hammerspoon 2.app/Contents/MacOS/Hammerspoon 2"
-environment = { PATH = "{{ env.HOME }}/.local/bin:{{ env.HOME }}/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" }
+program = "/usr/bin/open"
+args = ["-a", "/Applications/Hammerspoon 2.app", "--env", "PATH={{ env.HOME }}/.local/bin:{{ env.HOME }}/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]
 run_at_load = true
-keep_alive_on_failure = true
+keep_alive = false
 stdout_path = "~/.cache/hammerspoon2-stdout.log"
 stderr_path = "~/.cache/hammerspoon2-stderr.log"
 
