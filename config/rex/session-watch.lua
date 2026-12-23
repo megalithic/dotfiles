@@ -32,7 +32,11 @@ rex.on("terminal.title_changed", function(ctx)
   end)
 end)
 
--- Number the tabs that already exist when the watcher starts.
-for _, s in ipairs((rex.call("session.list") or {}).sessions or {}) do
-  tabs.apply(s.session_id)
-end
+-- Number the tabs that already exist when the watcher starts. In a timer:
+-- until the top level returns, --all hasn't attached, and calls into another
+-- session fail with conflict.
+rex.after(0, function()
+  for _, s in ipairs((rex.call("session.list") or {}).sessions or {}) do
+    tabs.apply(s.session_id)
+  end
+end)

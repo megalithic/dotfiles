@@ -19,7 +19,7 @@ local function load()
   if not f then
     return {}
   end
-  local ok, v = pcall(rex.json.decode, f:read("a"))
+  local ok, v = pcall(rex.json.decode, f:read("*a")) -- Lua 5.1 (Rex) needs the *
   f:close()
   return ok and type(v) == "table" and v or {}
 end
