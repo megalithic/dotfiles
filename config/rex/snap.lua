@@ -99,7 +99,8 @@ end
 -- Opens the mode over the focused pane, or with window over every terminal
 -- pane of the window: one layer per pane, the focused pane's last. It leads,
 -- taking the keys; the others follow it through files in the shared dir.
-local function open(ctx, mode, jump, window)
+-- land = { line, query } puts copy mode's cursor on a capture row (snap_land).
+local function open(ctx, mode, jump, window, land)
   if not ctx.session_id or not ctx.block_id then error("snap needs a focused pane", 0) end
   -- Resolved on first use, not at config load, so a missing binary can only
   -- break this action, never the whole config. The layer's launcher has a
@@ -132,6 +133,7 @@ local function open(ctx, mode, jump, window)
       bounds[i] = prepare({ session_id = ctx.session_id, block_id = block }, view, window_id, dir, i, {
         mode = mode, jump = jump, rex = M.rex, session = ctx.session_id, source_window = window_id,
         lead = i == #blocks, panes = #blocks,
+        line = land and land.line, query = land and land.query,
       })
     end
     exec({ "chmod", "-R", "go-rwx", dir })
@@ -156,6 +158,61 @@ local function open(ctx, mode, jump, window)
   end)
   -- Once the lead's layer is up, the viewers own cleanup. Before that, removing
   -- the dir also closes any follower already open.
+  if not ok then
+    pcall(rex.exec, { "rm", "-rf", dir }, { timeout = 2 })
+    error(err, 0)
+  end
+end
+
+-- Captures every terminal pane of the session as text, focused pane first,
+-- and runs fzf over them in a float (snap/search.sh). Its pick runs snap_land.
+local function search(ctx)
+  if not ctx.session_id then error("snap search needs a session", 0) end
+  M.rex = M.rex or which("rex")
+  M.fzf = M.fzf or which("fzf")
+  local view = checked(rex.session.view{ session_id = ctx.session_id })
+  local panes = {}
+  for wi, w in ipairs(view.windows or {}) do
+    for _, layer in ipairs(w.layers or {}) do
+      for _, block in ipairs(layer.kind == "tiled" and layer.blocks or {}) do
+        if block.creator_name == TERMINAL then
+          table.insert(panes, block.block_id == ctx.block_id and 1 or #panes + 1,
+            { id = block.block_id, tab = wi, label = block.label })
+        end
+      end
+    end
+  end
+
+  local tmp = (os.getenv("TMPDIR") or "/tmp"):gsub("/+$", "")
+  local dir = exec({ "mktemp", "-d", tmp .. "/rex-snap-XXXXXXXX" }):gsub("%s+$", "")
+  local ok, err = pcall(function()
+    local index = {}
+    for i, pane in ipairs(panes) do
+      local pctx = { session_id = ctx.session_id, block_id = pane.id }
+      -- Same rows as copy mode's vt capture, so a row number lands there.
+      write_capture(pctx, dir .. "/text." .. i .. ".txt", { format = "text", trim = true })
+      local fg = block_call(pctx, "process").foreground
+      local label = (pane.tab .. ":" .. (fg and fg.name or pane.label or "?")):gsub("%s+", " ")
+      index[#index + 1] = i .. "\t" .. pane.id .. "\t" .. label .. "\n"
+    end
+    local file = assert(io.open(dir .. "/index.tsv", "wb"))
+    assert(file:write(table.concat(index)))
+    file:close()
+    exec({ "chmod", "-R", "go-rwx", dir })
+    checked(rex.session.new_layer{
+      session_id = ctx.session_id, window_id = view.active_window_id,
+      bounds = { 0.04, 0.04, 0.92, 0.92 }, focus = true,
+      layout = rex.layout.block{
+        flavor = "com.superlogical.terminal.shell", label = "snap search",
+        options = {
+          shell = "none",
+          command = { "/bin/sh", root .. "search.sh", dir, M.rex, M.fzf, ctx.session_id },
+          exit = { on_completion = true, quick_exit_threshold_ms = 0 },
+        },
+      },
+    })
+  end)
+  -- Once the picker is up, it removes the dir when it exits.
   if not ok then
     pcall(rex.exec, { "rm", "-rf", dir }, { timeout = 2 })
     error(err, 0)
@@ -194,6 +251,27 @@ function M.setup()
     category = "Pane",
     keywords = "hints fingers thumbs copy open url path window",
     run = function(ctx) open(ctx, "hints", nil, true) end,
+  }
+  rex.action{
+    name = "snap_search",
+    title = "Search Session Scrollback",
+    description = "fzf over every pane's scrollback in this session; Enter opens copy mode at the match",
+    category = "Pane",
+    keywords = "search find grep scrollback history all panes splits tabs fzf",
+    run = search,
+  }
+  rex.action{
+    name = "snap_land",
+    title = "Copy Mode at Line",
+    description = "Focus a pane and open copy mode on a capture row, with the query highlighted",
+    category = "Pane",
+    args = { block_id = "string", line = "integer", query = "string?", session_id = "string?" },
+    run = function(ctx, args)
+      local target = { session_id = args.session_id or ctx.session_id, block_id = args.block_id }
+      -- Switches tab if needed, and ends another pane's zoom.
+      checked(rex.session.focus_block(target))
+      open(target, "copy", nil, nil, { line = args.line, query = args.query })
+    end,
   }
 end
 

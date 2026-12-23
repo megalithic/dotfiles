@@ -12,6 +12,36 @@ local function line_end(op)
   return (op and "v" or "") .. vim.fn.strdisplaywidth(text) .. "|"
 end
 
+-- fzf --exact query (snap_search) as a Vim pattern: its literal terms,
+-- smart-case. Negated (!) and fuzzy (') terms don't highlight.
+local function query_pattern(query)
+  local terms = {}
+  for term in query:gmatch("%S+") do
+    term = term:gsub("^%^", ""):gsub("%$$", "")
+    if term ~= "" and term ~= "|" and not term:find("^[!']") then
+      terms[#terms + 1] = vim.fn.escape(term, "\\")
+    end
+  end
+  if #terms == 0 then return nil end
+  return (query:find("%u") and "\\C" or "\\c") .. "\\V" .. table.concat(terms, "\\|")
+end
+
+-- Capture row N is buffer line N + 1, below the blank line view.lua adds.
+-- shortcut: panes over 100k rows overflow the buffer's scrollback and land
+-- too low; raise view.lua's scrollback if that bites.
+local function land(meta)
+  local line = math.min(meta.line + 1, vim.api.nvim_buf_line_count(0))
+  vim.api.nvim_win_set_cursor(0, { line, 0 })
+  local pattern = query_pattern(meta.query or "")
+  if pattern then
+    local pos = vim.fn.searchpos(pattern, "cnW", line)
+    if pos[1] == line then vim.api.nvim_win_set_cursor(0, { line, pos[2] - 1 }) end
+    vim.fn.setreg("/", pattern)
+    vim.o.hlsearch = true
+  end
+  vim.cmd("normal! zz")
+end
+
 function M.start(buf, meta)
   vim.pack.add({ { src = "https://github.com/folke/flash.nvim", version = "5f0f270fdc7c5b0c21d903ee85b9cb06f2ac636a" } }, { confirm = false })
   require("flash").setup({})
@@ -42,6 +72,7 @@ function M.start(buf, meta)
     end,
   })
 
+  if meta.line then land(meta) end
   if meta.jump then vim.schedule(function() require("flash").jump() end) end
 end
 
