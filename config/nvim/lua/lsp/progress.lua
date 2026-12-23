@@ -108,16 +108,18 @@ function M.setup()
   vim.api.nvim_create_autocmd("LspProgress", {
     group = group,
     desc = "Show LSP progress in floating window",
-    callback = function()
-      -- Get status message, strip leading percentage
-      local msg = vim.lsp.status() or ""
-      msg = msg:gsub("^%s*%d+%%:%s*", "")
+    callback = function(args)
+      -- Read the event payload instead of vim.lsp.status(), which crashes on nightly when a
+      -- server sends report/end progress without a titled begin (title is nil).
+      local value = args.data.params.value
+      if type(value) ~= "table" then return end
 
-      if msg == "" then return end
+      local parts = {}
+      if value.title then parts[#parts + 1] = value.title end
+      if value.message then parts[#parts + 1] = value.message end
+      if #parts == 0 then return end
 
-      -- Split multiple progress items
-      local lines = vim.split(msg, ", ")
-      show(lines, "Comment", 1500)
+      show({ table.concat(parts, ": ") }, "Comment", 1500)
     end,
   })
 
