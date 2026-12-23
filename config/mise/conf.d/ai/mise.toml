@@ -68,14 +68,14 @@ keep_alive = true
 stdout_path = "~/Library/Logs/llama-cpp/stdout.log"
 stderr_path = "~/Library/Logs/llama-cpp/stderr.log"
 
-# Rex golden-ratio pane sizing: resizes splits as focus moves. Toggle with
-# ctrl+space then = (config/rex/golden.lua).
-[bootstrap.macos.launchd.agents."com.megadots.rex-golden"]
-program = "~/.dotfiles/mise/scripts/rex-golden-launchd"
+# Rex session watcher (config/rex/session-watch.lua): golden-ratio pane
+# sizing as focus moves (toggle: ctrl+space then =) and tab numbers.
+[bootstrap.macos.launchd.agents."com.megadots.rex-session-watch"]
+program = "~/.dotfiles/mise/scripts/rex-session-watch-launchd"
 run_at_load = true
 keep_alive = true
 stdout_path = "/dev/null"
-stderr_path = "~/Library/Logs/rex-golden.log"
+stderr_path = "~/Library/Logs/rex-session-watch.log"
 
 # Executor v2 on http://127.0.0.1:4312/mcp (loopback only). Keys come from
 # 1Password: run `mise run setup:ai` once per machine before loading it.

@@ -71,6 +71,7 @@ set -eu
 for test in mise/tests/*.test.sh; do bash "$test"; done
 for test in mise/tests/*.test.py; do python "$test"; done
 (cd config/hammerspoon && lua tests/url-tidewave.test.lua)
+(cd config/rex && lua tests/tab-numbers.test.lua)
 '''
 
 # Keep check:ts scoped to TS; check is the unsurprising all-checks entrypoint.

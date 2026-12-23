@@ -1,7 +1,7 @@
 -- golden.lua: golden-ratio pane sizing. The focused pane gets 61.8% of every
 -- split it sits in, so it grows and its neighbours shrink as focus moves.
--- golden-watch.lua runs apply() on each layout change (launchd agent
--- com.megadots.rex-golden); init.lua binds the toggle.
+-- session-watch.lua runs apply() on each layout change (launchd agent
+-- com.megadots.rex-session-watch); init.lua binds the toggle.
 local M = {}
 
 local RATIO = 0.618
