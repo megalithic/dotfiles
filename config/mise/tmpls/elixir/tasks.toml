@@ -66,33 +66,17 @@ depends = ["start:db"]
 raw = true
 run = "m s"
 
-["dev:services"]
-description = "Run local development services in the foreground"
-# start:db reuses the shared per-repository cluster when healthy and starts or
-# repairs it when absent; only the worktree-specific Phoenix server stays here.
-# dev-services.sh titles the tmux window services-<port>, mirrors pane output
-# to .local/log/services.log (the `logs` task reads it), then execs `m s`.
+["wt:services"]
+description = "Run this checkout's Phoenix server in the foreground on $PORT"
+# rwt runs dev:services in the `services` tab of the worktree's Rex session
+# once setup succeeds, titles the tab services:<port> and passes that port as
+# PORT. Restart with `rwt restart`. start:db reuses the shared per-repository
+# cluster when healthy and starts or repairs it when absent.
+alias = ["dev:services"]
 depends = ["start:db"]
 raw = true
-run = 'bash "$HOME/.dotfiles/config/mise/tmpls/elixir/scripts/dev-services.sh"'
+run = 'bash "$HOME/.dotfiles/config/mise/tmpls/elixir/scripts/wt-services.sh"'
 
 [logs]
-description = "Show the last services-window log output (.local/log/services.log), ANSI stripped"
-shell = "bash -c"
-run = '''
-f=.local/log/services.log
-if [ -f "$f" ]; then
-  tail -n 500 "$f" | perl -pe 's/\e\[[0-9;?]*[ -\/]*[@-~]//g; s/\e\][^\a]*(?:\a|\e\\\\)//g; s/\r//g'
-else
-  echo "no services log yet: $f (open the services window or run mise run start:server)"
-fi
-'''
-
-["logs:follow"]
-description = "Follow the services-window log (.local/log/services.log), ANSI stripped"
-shell = "bash -c"
-run = '''
-f=.local/log/services.log
-mkdir -p "$(dirname "$f")"; touch "$f"
-tail -n 100 -f "$f" | perl -pe 's/\e\[[0-9;?]*[ -\/]*[@-~]//g; s/\e\][^\a]*(?:\a|\e\\\\)//g; s/\r//g'
-'''
+description = "Show the last 500 lines of the services tab, read from Rex scrollback"
+run = '"$HOME/.dotfiles/bin/rwt" logs -n 500'

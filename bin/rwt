@@ -972,7 +972,8 @@ cmd_services_block() { # path
     ) &
     watcher=$!
   fi
-  mise run dev:services
+  # The task gets the port the tab names, so Phoenix binds exactly that one.
+  if [ -n "$port" ]; then PORT="$port" mise run dev:services; else mise run dev:services; fi
   rc=$?
   [ -n "$watcher" ] && kill "$watcher" 2>/dev/null
   # Belt and braces for the case where the user Ctrl+C'd: undo the BEAM's

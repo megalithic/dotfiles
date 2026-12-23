@@ -2,7 +2,7 @@
 # Resolve the Phoenix dev port, mirroring config/dev.exs:
 #   port: String.to_integer(System.get_env("PORT") || "#{4000 + worktree_port_offset}")
 #   worktree_port_offset = :erlang.phash2(GIT_WORKTREE, 1000)
-# The one resolver of a checkout's Phoenix port: Pidewave, rwt, dev-services.sh
+# The one resolver of a checkout's Phoenix port: Pidewave, rwt, wt-services.sh
 # and the jam-demo skill call it and trust no environment variable of their
 # own. PORT is the only name; nothing exports or reads PHX_PORT (an old mise
 # stub may still export it, and nothing reads it). Order: env PORT, the

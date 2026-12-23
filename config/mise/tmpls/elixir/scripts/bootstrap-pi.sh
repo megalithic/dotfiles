@@ -105,6 +105,21 @@ Local tooling is managed by mise (`.config/mise.toml`).
 - Tidewave in `.mcp.json` or `mcpServers` would shadow the pidewave
   registration.
 
+## Services
+
+- The Phoenix server runs in this checkout's Rex session (labeled with
+  `rwt id`, or `<repo>-main` in the main checkout), in the tab
+  `services:<port>` (block label `services`). `rwt` (`~/.dotfiles/bin/rwt`)
+  starts it there with `mise run wt:services` once `wt:setup` succeeds.
+- Never start a second server (`m s`, `mix phx.server`, `mise run wt:services`)
+  from your own shell, and never type into the services tab.
+- `rwt status`: session, services block, running state, port, app and Tidewave
+  HTTP answers.
+- `rwt restart`: stop the server and start `wt:services` in a fresh terminal
+  in the same tab; then `rwt wait-ready` blocks until it answers.
+- `rwt logs -n 200`: server output from the tab's scrollback.
+- `rwt status` shows no session: `rwt open` creates it and starts services.
+
 ## Tasks
 
 - `mise run wt:setup` (alias `dev:setup`, `setup`) — runs `wt:init`, `wt:deps`, `wt:db`;
@@ -112,6 +127,9 @@ Local tooling is managed by mise (`.config/mise.toml`).
 - `mise run wt:init` — install tools, bootstrap Pi, install Hex/rebar when missing
 - `mise run wt:deps` — deps, assets, compile dev and test in parallel
 - `mise run wt:db` — start PostgreSQL; create, migrate and seed this checkout's databases
+- `mise run wt:services` (alias `dev:services`) — Phoenix in the foreground on
+  `$PORT`; rwt runs it in the services tab, so use `rwt restart`
+- `mise run logs` — last 500 lines of the services tab
 - `mise run db:reset` — explicitly reset dev and test databases
 - `mise run start:server` — start Phoenix (`m s`)
 - `mise run bootstrap` — regenerate this block and `.pi/mcp.json`
