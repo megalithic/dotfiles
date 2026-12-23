@@ -152,6 +152,8 @@ resolve() {
     LABEL="$WID"
   fi
   STATE="$WT/.local/state/rwt-session"
+  # role -> the block (or setup tab) rwt made for it: code, services, agent, setup
+  ROLES="$WT/.local/state/rwt-roles.json"
   # Rex actions pass the session they run in; a pane cd'd into another checkout
   # must not make rwt act on that checkout with this session.
   if [ -n "$SESSION_OVERRIDE" ]; then
@@ -226,6 +228,88 @@ ensure_worktree() { # sets CREATED_WT
 
 session_alive() { [ -n "$1" ] && rex session inspect "$1" --json >/dev/null 2>&1; }
 
+# ---- finding sessions, tabs and panes -----------------------------------------
+# People, agents (the Rex skill renames things) and session-watch.lua's tab
+# numbers change labels, so no lookup hangs on one exact string. Each finder
+# tries its stages in order and takes the first that names exactly one match;
+# a stage with several matches is ambiguous and falls through to the next.
+#   1. the ID rwt recorded when it made the thing ($ROLES, $STATE)
+#   2. a label naming the role, compared loosely (role_label below)
+#   3. the role's own fallback, from what the pane runs (fallback_<role>)
+# A find through stage 2 or 3 records the ID, so the next lookup is stage 1.
+
+# Loose label match: case, surrounding space and a leading tab number ("2: ")
+# don't count, and the role may carry a suffix after a separator, so
+# "services" matches "services:4174" and "2: Services" but not "servicesx".
+# shellcheck disable=SC2016 # jq, not shell, variables
+JQ_ROLE='def role_label($r): (. // "") | ascii_downcase | sub("^\\s*([0-9]+\\s*[:.])?\\s*"; "") | sub("\\s+$"; "")
+  | test("^" + $r + "([^a-z0-9].*)?$");
+  def one: if length == 1 then .[0] else empty end;'
+
+recorded() { jq -r --arg r "$1" '.[$r] // empty' "$ROLES" 2>/dev/null; }
+
+remember() { # role id; an empty id forgets the role
+  local cur
+  mkdir -p "$(dirname "$ROLES")" || return 0
+  cur="$(cat "$ROLES" 2>/dev/null)"
+  jq -e 'type == "object"' <<<"$cur" >/dev/null 2>&1 || cur='{}'
+  jq -c --arg r "$1" --arg id "$2" 'if $id == "" then del(.[$r]) else .[$r] = $id end' <<<"$cur" >"$ROLES.tmp" &&
+    mv "$ROLES.tmp" "$ROLES"
+}
+
+one_line() { awk 'NR == 1 { a = $0 } END { if (NR == 1) print a }'; }
+
+terminal_blocks() { jq -r '.blocks[] | select((.flavor // "") | startswith("com.superlogical.terminal")) | .block_id' <<<"$1"; }
+
+# services: the pane whose programs listen on the checkout's port.
+fallback_services() { # sid blocks-json
+  local port b
+  port="$(port_for "$WT")"
+  [ -n "$port" ] || return 0
+  for b in $(terminal_blocks "$2"); do
+    rex block call -s "$1" -b "$b" ports 2>/dev/null |
+      jq -e --argjson p "$port" 'any(.ports[]?; .port == $p)' >/dev/null 2>&1 && echo "$b"
+  done | one_line
+}
+
+# agent: the pane whose foreground program is Pi, running in this checkout.
+fallback_agent() { # sid blocks-json
+  local b
+  for b in $(terminal_blocks "$2"); do
+    rex block call -s "$1" -b "$b" process 2>/dev/null |
+      jq -e --arg wt "$WT" '.foreground // {} | (.argv0 == "pi" or .name == "pi") and .cwd == $wt' >/dev/null 2>&1 && echo "$b"
+  done | one_line
+}
+
+find_block() { # sid role -> block id
+  local sid="$1" role="$2" blocks id
+  blocks="$(rex block ls -s "$sid" --json 2>/dev/null)" || return 1
+  id="$(recorded "$role")"
+  if [ -n "$id" ] && jq -e --arg id "$id" 'any(.blocks[]; .block_id == $id)' <<<"$blocks" >/dev/null 2>&1; then
+    echo "$id"
+    return
+  fi
+  id="$(jq -r --arg r "$role" "$JQ_ROLE"'[.blocks[] | select(.label | role_label($r)) | .block_id] | one' <<<"$blocks")"
+  # A tab named for the role: the pane focused in it.
+  [ -n "$id" ] || id="$(rex window ls -s "$sid" --json 2>/dev/null |
+    jq -r --arg r "$role" "$JQ_ROLE"'[.windows[] | select(.label | role_label($r)) | .focused_block_id // empty] | one')"
+  if [ -z "$id" ] && declare -F "fallback_$role" >/dev/null; then id="$("fallback_$role" "$sid" "$blocks")"; fi
+  [ -n "$id" ] || return 1
+  remember "$role" "$id"
+  echo "$id"
+}
+
+# The tab a failed setup left open, if any. Any match counts: one is enough to
+# rebuild the session.
+find_setup_window() { # sid -> window id
+  local windows id
+  windows="$(rex window ls -s "$1" --json 2>/dev/null)" || return 1
+  id="$(recorded setup)"
+  jq -e --arg id "$id" '$id != "" and any(.windows[]; .window_id == $id)' <<<"$windows" >/dev/null 2>&1 ||
+    id="$(jq -r --arg r setup "$JQ_ROLE"'first(.windows[] | select(.label | role_label($r)) | .window_id) // empty' <<<"$windows")"
+  [ -n "$id" ] && echo "$id"
+}
+
 # The state file is the primary link; the label is a fallback because agents
 # following the Rex skill may rename sessions.
 find_session() {
@@ -239,14 +323,15 @@ find_session() {
     echo "$sid"
     return
   }
-  sid="$(rex ls --json 2>/dev/null | jq -r --arg l "$LABEL" '[.sessions[] | select(.label == $l)] | if length == 1 then .[0].session_id else empty end')"
+  # The label: exact, else loose (case and surrounding space).
+  sid="$(rex ls --json 2>/dev/null | jq -r --arg l "$LABEL" '
+    def n: ascii_downcase | sub("^\\s+"; "") | sub("\\s+$"; "");
+    [.sessions[] | select(.label == $l)] as $exact
+    | (if ($exact | length) == 1 then $exact else [.sessions[] | select((.label // "" | n) == ($l | n))] end)
+    | if length == 1 then .[0].session_id else empty end')"
   [ -n "$sid" ] || return 1
   mkdir -p "$(dirname "$STATE")" && echo "$sid" >"$STATE"
   echo "$sid"
-}
-
-block_by_label() { # sid label
-  rex block ls -s "$1" --json 2>/dev/null | jq -r --arg l "$2" '[.blocks[] | select(.label == $l)] | if length == 1 then .[0].block_id else empty end'
 }
 
 port_for() { # path; a Mix project's Phoenix port from the one resolver, phx-port.sh
@@ -290,15 +375,18 @@ build_layout() { # sid continue(0|1) -> layout JSON on stdout
 }
 
 new_services_window() { # sid
-  rex window new -s "$1" services -c "$WT" --keep-open --focus=false --json -- "$SELF" _services "$WT" |
-    jq -r '.block_ids[0]'
+  local b
+  b="$(rex window new -s "$1" services -c "$WT" --keep-open --focus=false --json -- "$SELF" _services "$WT" |
+    jq -r '.block_ids[0] // empty')"
+  [ -z "$b" ] || remember services "$b"
+  echo "$b"
 }
 
 # ---- commands -------------------------------------------------------------------
 
 cmd_open() {
   resolve
-  local sid created_session=false setup_state=skipped blocks='{}' out block rc t0
+  local sid created_session=false setup_state=skipped blocks='{}' out block rc t0 role
   ensure_worktree
   mkdir -p "$WT/.local/state"
   # One opener per worktree at a time; a second caller waits, then reuses.
@@ -320,10 +408,10 @@ cmd_open() {
 
   # A failed setup leaves its setup tab open (we hold the lock, so no setup is
   # running); rebuild that session so setup runs again.
-  if sid="$(find_session)" && rex window ls -s "$sid" --json 2>/dev/null | jq -e '.windows[] | select(.label == "setup")' >/dev/null; then
+  if sid="$(find_session)" && find_setup_window "$sid" >/dev/null; then
     log "session $sid still has the tab of a failed setup; recreating it"
     rex kill "$sid" >/dev/null 2>&1
-    rm -f "$STATE"
+    rm -f "$STATE" "$ROLES"
     SESSION_OVERRIDE=
   fi
 
@@ -331,7 +419,7 @@ cmd_open() {
     # The agent tab already runs; a dropped prompt must not look delivered.
     [ -z "$PROMPT" ] || die 6 "session $LABEL already exists, so --prompt can't reach its Pi; use tell_pi"
     log "reusing session $sid ($LABEL)"
-    if [ "$SERVICES" = 1 ] && [ -z "$(block_by_label "$sid" services)" ]; then
+    if [ "$SERVICES" = 1 ] && [ -z "$(find_block "$sid" services)" ]; then
       block="$(new_services_window "$sid")"
       blocks="$(jq -cn --arg b "$block" '{services:$b}')"
       log "services block was missing, started $block"
@@ -344,6 +432,8 @@ cmd_open() {
     sid="$(jq -r .session_id <<<"$out")"
     block="$(jq -r '.initial_windows[0].block_ids[0]' <<<"$out")"
     echo "$sid" >"$STATE"
+    rm -f "$ROLES"
+    remember setup "$(jq -r '.initial_windows[0].window_id' <<<"$out")"
     created_session=true
     log "session $sid ($LABEL): running setup"
     rex wait -s "$sid" "$block" --for 30m >/dev/null 2>&1
@@ -360,6 +450,10 @@ cmd_open() {
     [ -z "$PROMPT" ] || printf '%s' "$PROMPT" >"$WT/.local/state/rwt-prompt"
     blocks="$(build_layout "$sid" "$cont")" || die 7 "layout script $(layout_script) failed (see stderr)"
     rex window close -s "$sid" "$(jq -r '.initial_windows[0].window_id' <<<"$out")" >/dev/null 2>&1
+    remember setup ''
+    for role in $(jq -r '.blocks // {} | keys[]' <<<"$blocks"); do
+      remember "$role" "$(jq -r --arg r "$role" '.blocks[$r]' <<<"$blocks")"
+    done
   fi
   [ "$SHOW" = 1 ] && rex 'do' session.select session_id="$sid" >/dev/null 2>&1
 
@@ -378,7 +472,7 @@ cmd_status() {
   resolve
   local sid='' block='' proc='{}' ps='[]' port code=000 tw=000 dirty=false beam='' lease='null' exited=''
   sid="$(find_session)" || sid=
-  [ -n "$sid" ] && block="$(block_by_label "$sid" services)"
+  [ -n "$sid" ] && block="$(find_block "$sid" services)"
   if [ -n "$block" ]; then
     proc="$(rex block call -s "$sid" -b "$block" process 2>/dev/null || echo '{}')"
     ps="$(rex block call -s "$sid" -b "$block" program_status 2>/dev/null || echo '[]')"
@@ -422,7 +516,7 @@ cmd_restart() {
   resolve
   local sid old new pid
   sid="$(find_session)" || die 3 "no Rex session for $WT (run: rwt open)"
-  old="$(block_by_label "$sid" services)"
+  old="$(find_block "$sid" services)"
   if [ -z "$old" ]; then
     new="$(new_services_window "$sid")"
   else
@@ -442,6 +536,7 @@ cmd_restart() {
     # behind (kitty keyboard, bracketed paste, raw termios) survive.
     new="$(rex split -s "$sid" -b "$old" --split=right --label services --focus=false --keep-open -c "$WT" --json -- "$SELF" _services "$WT" | jq -r '.block_ids[0]')"
     [ -n "$new" ] || die 7 "could not start the new services block"
+    remember services "$new"
     rex block close -s "$sid" "$old" >/dev/null 2>&1
   fi
   if [ "$JSON" = 1 ]; then
@@ -651,7 +746,7 @@ cmd_down() {
   rex kill "$sid" >/dev/null 2>&1 || die 7 "could not kill session $sid"
   if [ -n "$STATE" ]; then
     recorded="$(cat "$STATE" 2>/dev/null)"
-    [ "${recorded#session:}" != "${sid#session:}" ] || rm -f "$STATE"
+    [ "${recorded#session:}" != "${sid#session:}" ] || rm -f "$STATE" "$ROLES"
   fi
   log "closed session $sid; stopped ${#groups[@]} group(s), swept $(jq length <<<"$swept") pid(s); worktree kept: ${WT:-none}"
   if [ "$JSON" = 1 ]; then
@@ -671,7 +766,7 @@ cmd_agent() {
   # Checked before stopping Pi, so a refusal leaves it running.
   case "$SELF$WT" in *\'*) die 6 "paths with a single quote can't be typed into the agent shell: $WT" ;; esac
   sid="$(find_session)" || die 3 "no Rex session for $WT (run: rwt open)"
-  block="$(block_by_label "$sid" agent)"
+  block="$(find_block "$sid" agent)"
   if [ -n "$block" ]; then
     proc="$(rex block call -s "$sid" -b "$block" process)" || die 7 "could not read agent process"
     # Pi is a Node process, but sets argv0 to pi; never terminate the shell.
@@ -691,6 +786,7 @@ cmd_agent() {
   else
     block="$(rex window new -s "$sid" agent -c "$WT" --focus=false --json | jq -er '.block_ids[0]')" || die 7 "could not create agent block"
     rex block rename -s "$sid" "$block" agent >/dev/null || die 7 "could not label agent block"
+    remember agent "$block"
   fi
   if [ -n "$PROMPT" ]; then
     mkdir -p "$WT/.local/state" || die 7 "could not create agent state directory"
@@ -709,7 +805,7 @@ cmd_logs() {
   resolve
   local sid block
   sid="$(find_session)" || die 3 "no Rex session for $WT"
-  block="$(block_by_label "$sid" services)"
+  block="$(find_block "$sid" services)"
   [ -n "$block" ] || die 3 "no services block in session $sid"
   rex capture -s "$sid" -b "$block" --trim --unwrap | tail -n "$LINES"
 }

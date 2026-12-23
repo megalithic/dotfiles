@@ -25,7 +25,9 @@ cat >"$tmp/rexbin/rex" <<'EOF'
 #!/usr/bin/env bash
 case "$1 ${2:-}" in
   "ls --json") echo '{"sessions":[]}' ;;
-  "window ls") echo '{"windows":[]}' ;;
+  "window ls")
+    if [ -n "${RWT_TEST_WINDOWS:-}" ]; then echo "$RWT_TEST_WINDOWS"; else echo '{"windows":[]}'; fi
+    ;;
   "session inspect") [ ! -f "${RWT_TEST_KILLED:-/nonexistent}" ] ;;
   "block ls")
     if [ -n "${RWT_TEST_BLOCKS:-}" ]; then echo "$RWT_TEST_BLOCKS"; else echo '{"blocks":[{"block_id":"block:terminal"}]}'; fi
@@ -93,6 +95,31 @@ wr="$(cd "$repo" && PORT=4101 "$RWT" wait-ready "$tmp/lander" --timeout 1 2>&1)"
 grep -q ':4202 after' <<<"$wr" || fail "wait-ready port of another checkout: $wr"
 rm -r "$tmp/lander/mix.exs" "$tmp/lander/.local" "$repo/mix.exs" "$repo/.env"
 ok "status, wait-ready: an env PORT counts only inside its checkout; --port anywhere"
+
+# rwt finds the services pane by recorded ID, then a loosely matched block or
+# tab label, then the pane listening on the port; a found ID is recorded.
+mkdir -p "$tmp/lander/.local/state"
+echo session:stub >"$tmp/lander/.local/state/rwt-session"
+roles="$tmp/lander/.local/state/rwt-roles.json"
+blocks() { # id:label ...
+  printf '%s\n' "$@" | jq -Rsc '{blocks: [split("\n")[] | select(. != "") | capture("(?<block_id>[^:]+:[^:]+):(?<label>.*)")
+    | . + {flavor: "com.superlogical.terminal.shell"}]}'
+}
+svc() { RWT_TEST_BLOCKS="$1" RWT_TEST_WINDOWS="${2:-}" "$RWT" status "$tmp/lander" --port 4999 | jq -r '.services.block // "none"'; }
+[ "$(svc "$(blocks 'b:1:2: Services:4999')")" = b:1 ] || fail "loose block label"
+[ "$(jq -r .services "$roles")" = b:1 ] || fail "found block not recorded: $(cat "$roles")"
+[ "$(svc "$(blocks 'b:1:renamed')")" = b:1 ] || fail "recorded ID after a rename"
+rm "$roles"
+two="$(blocks b:1:services b:2:services)"
+[ "$(svc "$two")" = none ] || fail "two services labels must be ambiguous"
+[ "$(svc "$two" '{"windows":[{"window_id":"w:1","label":"3: services","focused_block_id":"b:2"}]}')" = b:2 ] ||
+  fail "tab label breaks the tie"
+rm "$roles"
+[ "$(RWT_TEST_PROCESS='{"ports":[{"port":4999}]}' svc "$(blocks b:3:x)")" = b:3 ] || fail "port fallback"
+[ "$(RWT_TEST_PROCESS='{"ports":[{"port":4001}]}' svc "$(blocks b:4:servicesx)")" = none ] ||
+  fail "a gone ID, a near-miss label and another port must find nothing"
+rm -r "$tmp/lander/.local"
+ok "services lookup: recorded ID, loose block label, tab label, then the listening port"
 
 out="$("$RWT" new feat/y --json --no-services --no-agent 2>/dev/null)" || fail "new: $out"
 jq -e --arg p "$repo/.worktrees/feat-y" '.ok and .worktree.path == $p and .worktree.branch == "feat/y" and

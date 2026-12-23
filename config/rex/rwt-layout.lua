@@ -5,8 +5,10 @@
 --
 -- To change the layout for one project without touching the repo, copy this
 -- file to <repo>/.config/rex/layout.lua (.config/ is globally git-ignored and
--- listed in .worktreeinclude, so every new worktree gets the copy). Keep the
--- block label "services": rwt restart/logs/status find the server by it.
+-- listed in .worktreeinclude, so every new worktree gets the copy). Return
+-- { blocks = { services = ID, agent = ID, ... } }: rwt records those IDs. A
+-- later rename is fine; rwt also finds a block or tab whose label starts with
+-- its role ("services", "2: Services:4000"), then the pane on the port.
 --
 -- args: cwd, rwt, services (bool), services_cmd (argv), agent_input (text
 -- typed into the agent shell, empty for no agent).
