@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "roam-host.address",
+	"version": "0.1.0",
+	"title": "Host address",
+	"description": "Lets this Pi answer on the one host name its launcher passes in ROAM_HOST_ADDRESS, such as the name a tailnet proxy forwards with.",
+	"icon": "public"
+}

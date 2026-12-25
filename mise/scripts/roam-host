@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# roam-host: one standing Pi Roam on this Mac, reached from other devices over the
+# tailnet (tools/roam-host/README.md). Roam is the npm package pinned in
+# tools/roam-host (package-lock.json), never a global install; everything it keeps
+# is in one folder, ~/.local/share/roam-host (`pi-roam --dir`). Roam's own sign-in
+# stays on: Tailscale Serve only carries the page, tailnet only, never Funnel.
+#
+#   roam-host install       install the pinned Roam, make the data folder, copy the address plugin
+#   roam-host serve         launchd's entry (com.megadots.roam-host): run Roam in the foreground
+#   roam-host route on|off  add or remove the tailnet HTTPS route to it
+#   roam-host status        Roam's state, the route, and what it answers locally and over the tailnet
+#   roam-host link [--open] a one-time owner sign-in link, in your own terminal only
+#   roam-host pi ARGS...    the pinned pi-roam on this Roam (pi plugin list, pi plugin install ...)
+#
+# Under KeepAlive a stopped Roam comes back in about 10 s. To really stop it until
+# the next login:
+#   launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host
+# and to start it again:
+#   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.com.megadots.roam-host.plist
+set -euo pipefail
+
+version="1.11.0"
+app="${ROAM_HOST_APP:-${DOTFILES_DIR:-$HOME/.dotfiles}/tools/roam-host}"
+dir="${ROAM_HOST_DIR:-$HOME/.local/share/roam-host}"
+port="${ROAM_HOST_PORT:-18850}"
+wait="${ROAM_HOST_WAIT:-30}"
+roam="$app/node_modules/.bin/pi-roam"
+
+die() {
+  echo "roam-host: $*" >&2
+  exit 1
+}
+
+[[ $port =~ ^[0-9]{4,5}$ ]] || die "ROAM_HOST_PORT must be a port number"
+
+# mise's environment, the PATH a terminal has: Roam's agents run their commands in it.
+load_env() {
+  local mise
+  mise="$(command -v mise || echo "$HOME/.local/bin/mise")"
+  export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  export MISE_ENV="${MISE_ENV:-$(hostname -s)}"
+  eval "$(cd "$HOME" && "$mise" env -s bash)"
+  # Roam outlives pin bumps, and `mise env` names each pinned tool's versioned
+  # install folder: drop swifties' and resolve them through the shims, last on PATH.
+  PATH="$(tr ':' '\n' <<<"$PATH" | grep -Ev '/mise/installs/(aeroplay|avwatchd|miccheckd|notiwatchd|pidewaved|shade|sup|handoffd)/' | paste -sd: -)"
+  export PATH="$PATH:$HOME/.local/share/mise/shims"
+}
+
+installed() {
+  [[ -x $roam && -f $dir/plugins/roam-host-address/plugin.json ]] ||
+    die "not installed; run: mise/scripts/roam-host install"
+}
+
+# This Mac's tailnet name, read now and never stored; empty when Tailscale does not answer.
+tailnet_host() {
+  local name
+  name="$(tailscale status --json 2>/dev/null | jq -r '.Self.DNSName // empty' 2>/dev/null)" || name=""
+  name="${name%.}"
+  [[ $name =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] && echo "$name"
+  return 0
+}
+
+serve_json() { tailscale serve status --json 2>/dev/null || echo '{}'; }
+
+# What the route on our port proxies to: empty when the port has no route.
+route_target() {
+  serve_json | jq -r --arg hp "$1:$port" '.Web[$hp].Handlers["/"].Proxy // empty'
+}
+
+# True when the port has any Serve entry (also a TCP forward or a path-only handler).
+route_taken() {
+  serve_json | jq -e --arg p "$port" --arg hp "$1:$port" '(.TCP[$p] != null) or (.Web[$hp] != null)' >/dev/null
+}
+
+funnel_on() {
+  serve_json | jq -e --arg hp "$1:$port" '.AllowFunnel[$hp] == true' >/dev/null
+}
+
+cmd_install() {
+  load_env
+  [[ -f $app/package-lock.json ]] || die "no package-lock.json in $app"
+  (cd "$app" && npm ci --ignore-scripts --no-audit --no-fund)
+  [[ "$("$roam" --version)" == "$version" ]] || die "pi-roam is not $version"
+  mkdir -p "$dir/plugins/roam-host-address"
+  chmod 700 "$dir" "$dir/plugins" "$dir/plugins/roam-host-address"
+  cp -f "$app"/plugin/{plugin.json,plugin.ts,server.ts} "$dir/plugins/roam-host-address/"
+  echo "roam-host: Pi Roam $version installed; data in $dir"
+}
+
+cmd_serve() {
+  load_env
+  installed
+  local announced="" host="" tries=0
+  # A Roam someone started by hand holds the data folder: wait instead of looping under KeepAlive.
+  while "$roam" status --dir "$dir" >/dev/null 2>&1; do
+    [[ -n $announced ]] || echo "roam-host: this Roam already runs; waiting for it to stop" >&2
+    announced=1
+    sleep "$wait"
+  done
+  # At login Tailscale may answer later than launchd starts us.
+  until host="$(tailnet_host)" && [[ -n $host ]]; do
+    tries=$((tries + 1))
+    if ((tries > 12)); then
+      echo "roam-host: Tailscale gave no name; answering on this Mac only until the next start" >&2
+      break
+    fi
+    sleep "$wait"
+  done
+  if [[ -n $host ]]; then
+    funnel_on "$host" && die "Funnel is on for port $port; refusing to start (tailscale funnel --https=$port off)"
+    export ROAM_HOST_ADDRESS="$host:$port"
+  fi
+  # Roam prints a one-time owner link at each start: keep it out of the log.
+  exec "$roam" server --dir "$dir" --port "$port" \
+    > >(/usr/bin/sed -l -E 's#(/sign-in/owner/)[^[:space:]]*#\1<hidden: roam-host link>#g' >&2)
+}
+
+cmd_route() {
+  load_env
+  local host target
+  host="$(tailnet_host)"
+  [[ -n $host ]] || die "Tailscale gave no name for this Mac"
+  target="$(route_target "$host")"
+  case "${1-}" in
+    on)
+      funnel_on "$host" && die "Funnel is on for port $port; turn it off first"
+      if [[ $target == "http://127.0.0.1:$port" ]]; then
+        echo "roam-host: route already there"
+      else
+        route_taken "$host" && die "port $port already has a Serve route that is not ours; left alone"
+        tailscale serve --bg --https="$port" "http://127.0.0.1:$port" >/dev/null
+        echo "roam-host: tailnet https on :$port -> 127.0.0.1:$port"
+      fi
+      ;;
+    off)
+      if [[ $target == "http://127.0.0.1:$port" ]]; then
+        tailscale serve --https="$port" off >/dev/null
+        echo "roam-host: route on :$port removed"
+      elif route_taken "$host"; then
+        die "port $port has a Serve route that is not ours; left alone"
+      else
+        echo "roam-host: no route on :$port"
+      fi
+      ;;
+    *) die "usage: roam-host route on|off" ;;
+  esac
+}
+
+http_code() { curl -s -o /dev/null -m 10 -w '%{http_code}' "$@" || true; }
+
+cmd_status() {
+  load_env
+  installed
+  local host
+  host="$(tailnet_host)"
+  "$roam" status --dir "$dir" || true
+  echo "local     $(http_code "http://127.0.0.1:$port/")  http://127.0.0.1:$port/"
+  if [[ -z $host ]]; then
+    echo "tailnet   Tailscale gave no name"
+  elif [[ "$(route_target "$host")" != "http://127.0.0.1:$port" ]]; then
+    echo "tailnet   no route (roam-host route on)"
+  else
+    echo "tailnet   $(http_code "https://$host:$port/")  https://$host:$port/"
+    ! funnel_on "$host" || echo "WARNING   Funnel is on for port $port: this Roam is public"
+  fi
+}
+
+cmd_link() {
+  [[ -t 1 ]] || die "link gives a one-time sign-in link: run it in your own terminal"
+  load_env
+  installed
+  local host link
+  "$roam" status --dir "$dir" >/dev/null 2>&1 || die "this Roam is not running"
+  link="$("$roam" start --dir "$dir" | grep -Eo "http://127\.0\.0\.1:$port/[^[:space:]]*sign-in/owner/[^[:space:]]+" | head -1)" || link=""
+  [[ -n $link ]] || die "Roam gave no owner link"
+  if [[ ${1-} == --open ]]; then
+    open "$link"
+    echo "Opened in this Mac's browser. It works once, within 10 minutes."
+    return
+  fi
+  host="$(tailnet_host)"
+  [[ -n $host ]] || die "Tailscale gave no name for this Mac; use: roam-host link --open"
+  echo "Open on the other device. It works once, within 10 minutes:"
+  echo "https://$host:$port/${link#"http://127.0.0.1:$port/"}"
+}
+
+case "${1-}" in
+  install) cmd_install ;;
+  serve) cmd_serve ;;
+  route) cmd_route "${2-}" ;;
+  status) cmd_status ;;
+  link) cmd_link "${2-}" ;;
+  pi)
+    shift
+    load_env
+    installed
+    exec "$roam" "$@" --dir "$dir"
+    ;;
+  *) die "usage: roam-host install | serve | route on|off | status | link [--open] | pi ARGS..." ;;
+esac
