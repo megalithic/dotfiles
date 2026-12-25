@@ -55,8 +55,11 @@ Then sign in one model: Settings → + New → Model provider.
   prints it and refuses when its output is not a terminal. `serve` replaces it before the log. There is no general
   passthrough to `pi-roam` (bare `pi-roam` and `pi-roam start` print one): `plugin` passes only the plugin
   subcommands and replaces a link in captured output. A new command that runs `pi-roam` keeps this.
-- **Roam never starts without the tailnet name.** The plugin reads the name once, at start. `serve` waits for
-  Tailscale as long as it takes instead of starting a Roam that would answer 403 on the tailnet until restarted.
+- **Roam never starts without the tailnet name.** The plugin reads the name once, at start, so a Roam started
+  without it answers 403 on the tailnet until restarted. Two commands can start one: `serve`, which waits for
+  Tailscale as long as it takes, and `link`, because `pi-roam start` is the only way to ask for an owner link and it
+  starts a Roam when none runs. Both refuse under Funnel and pass the address and the port. A new command that may
+  start Roam does the same.
 
 ## Why a plugin
 

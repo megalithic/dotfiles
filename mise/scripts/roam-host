@@ -190,16 +190,22 @@ cmd_link() {
   load_env
   installed
   local host link
+  # pi-roam has no way to ask for a link alone: `start` gives one from a running Roam
+  # and starts one when none runs, also when it stopped a moment after the check
+  # below. So this call meets everything `serve` does before a start: the tailnet
+  # name, no Funnel, the address and the port. A Roam it starts answers on the tailnet.
+  host="$(tailnet_host)"
+  [[ -n $host ]] || die "Tailscale gave no name for this Mac"
+  funnel_on "$host" && die "Funnel is on for port $port; turn it off first"
+  export ROAM_HOST_ADDRESS="$host:$port"
   "$roam" status --dir "$dir" >/dev/null 2>&1 || die "this Roam is not running"
-  link="$("$roam" start --dir "$dir" | grep -Eo "http://127\.0\.0\.1:$port/[^[:space:]]*sign-in/owner/[^[:space:]]+" | head -1)" || link=""
+  link="$("$roam" start --dir "$dir" --port "$port" | grep -Eo "http://127\.0\.0\.1:$port/[^[:space:]]*sign-in/owner/[^[:space:]]+" | head -1)" || link=""
   [[ -n $link ]] || die "Roam gave no owner link"
   if [[ ${1-} == --open ]]; then
     open "$link"
     echo "Opened in this Mac's browser. It works once, within 10 minutes."
     return
   fi
-  host="$(tailnet_host)"
-  [[ -n $host ]] || die "Tailscale gave no name for this Mac; use: roam-host link --open"
   echo "Open on the other device. It works once, within 10 minutes:"
   echo "https://$host:$port/${link#"http://127.0.0.1:$port/"}"
 }

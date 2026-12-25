@@ -51,11 +51,13 @@ printf '%s\n' '#!/bin/sh' \
   "status) [ -f '$root/running' ] ;;" \
   "server) echo \"\$* address=\${ROAM_HOST_ADDRESS:-} mise=\${FROM_MISE:-} home=\$HOME\" >>'$root/calls'" \
   "  echo 'Pi Roam on x, port 1. Open http://127.0.0.1:1/_pi-roam/sign-in/owner/#$secret' ;;" \
-  "start) echo 'Pi Roam on x, port 18850. Open http://127.0.0.1:18850/_pi-roam/sign-in/owner/#$secret' ;;" \
+  "start) echo \"\$* address=\${ROAM_HOST_ADDRESS:-}\" >>'$root/calls'" \
+  "  echo 'Pi Roam on x, port 18850. Open http://127.0.0.1:18850/_pi-roam/sign-in/owner/#$secret' ;;" \
   "*) echo \"\$*\" >>'$root/calls'" \
   "  [ -f '$root/plugin-leaks' ] && echo 'Open http://127.0.0.1:18850/_pi-roam/sign-in/owner/#$secret'; true ;;" \
   'esac' >"$app/node_modules/.bin/pi-roam"
-chmod +x "$bin/mise" "$bin/tailscale" "$bin/npm" "$bin/curl" "$app/node_modules/.bin/pi-roam"
+printf '%s\n' '#!/bin/sh' "echo opened >>'$root/open-calls'" >"$bin/open"
+chmod +x "$bin/mise" "$bin/tailscale" "$bin/npm" "$bin/curl" "$bin/open" "$app/node_modules/.bin/pi-roam"
 export PATH="$bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 export ROAM_HOST_APP="$app" ROAM_HOST_WAIT=0.2
 unset ROAM_HOST_DIR ROAM_HOST_PORT ROAM_HOST_ADDRESS
@@ -136,6 +138,32 @@ route http://127.0.0.1:9 >"$root/serve.json"
 touch "$root/running"
 out="$("$script" link 2>&1)" && fail "link should refuse without a terminal"
 [[ $out == *"own terminal"* && $out != *"$secret"* ]] || fail "link without a terminal: $out"
+
+[ ! -f "$root/calls" ] || [ "$(grep -c '^start' "$root/calls")" = 0 ] || fail "link without a terminal reached pi-roam start"
+
+# link in a terminal (a pty): `pi-roam start` starts a Roam when none runs, also one
+# that stopped right after link's check, so every call carries what a start needs:
+# the address and the port. Both forms; the link goes to the terminal, at the tailnet name.
+for form in "" "--open"; do
+  rm -f "$root/calls" "$root/tty"
+  # shellcheck disable=SC2086
+  /usr/bin/script -q "$root/tty" "$script" link $form >/dev/null 2>&1 || fail "link $form in a terminal"
+  [ "$(cat "$root/calls")" = "start --dir $data --port 18850 address=$name:18850" ] ||
+    fail "link $form start call: $(cat "$root/calls")"
+done
+[ "$(cat "$root/open-calls")" = opened ] || fail "link --open should open the link once"
+grep -q "$secret" "$root/tty" && fail "link --open printed the link"
+/usr/bin/script -q "$root/tty" "$script" link >/dev/null 2>&1
+grep -q "^https://$name:18850/_pi-roam/sign-in/owner/#$secret" "$root/tty" || fail "link should print the tailnet link"
+# Without the tailnet name, or under Funnel, link refuses before pi-roam start can run.
+rm -f "$root/calls" "$root/tty"
+touch "$root/no-tailscale"
+/usr/bin/script -q "$root/tty" "$script" link --open >/dev/null 2>&1 && fail "link should refuse without Tailscale"
+rm "$root/no-tailscale"
+echo "{\"AllowFunnel\":{\"$name:18850\":true}}" >"$root/serve.json"
+/usr/bin/script -q "$root/tty" "$script" link >/dev/null 2>&1 && fail "link should refuse under Funnel"
+[ ! -f "$root/calls" ] || fail "a refused link reached pi-roam: $(cat "$root/calls")"
+echo '{}' >"$root/serve.json"
 
 # plugin: only pi-roam's plugin commands pass. Nothing else reaches pi-roam (bare
 # pi-roam and `start` print an owner link), and captured output never carries one.
