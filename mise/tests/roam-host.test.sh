@@ -52,7 +52,8 @@ printf '%s\n' '#!/bin/sh' \
   "server) echo \"\$* address=\${ROAM_HOST_ADDRESS:-} mise=\${FROM_MISE:-} home=\$HOME\" >>'$root/calls'" \
   "  echo 'Pi Roam on x, port 1. Open http://127.0.0.1:1/_pi-roam/sign-in/owner/#$secret' ;;" \
   "start) echo 'Pi Roam on x, port 18850. Open http://127.0.0.1:18850/_pi-roam/sign-in/owner/#$secret' ;;" \
-  "*) echo \"\$*\" >>'$root/calls' ;;" \
+  "*) echo \"\$*\" >>'$root/calls'" \
+  "  [ -f '$root/plugin-leaks' ] && echo 'Open http://127.0.0.1:18850/_pi-roam/sign-in/owner/#$secret'; true ;;" \
   'esac' >"$app/node_modules/.bin/pi-roam"
 chmod +x "$bin/mise" "$bin/tailscale" "$bin/npm" "$bin/curl" "$app/node_modules/.bin/pi-roam"
 export PATH="$bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
@@ -136,10 +137,36 @@ touch "$root/running"
 out="$("$script" link 2>&1)" && fail "link should refuse without a terminal"
 [[ $out == *"own terminal"* && $out != *"$secret"* ]] || fail "link without a terminal: $out"
 
-# No Tailscale: Roam still starts, on this Mac only.
+# plugin: only pi-roam's plugin commands pass. Nothing else reaches pi-roam (bare
+# pi-roam and `start` print an owner link), and captured output never carries one.
+rm -f "$root/calls"
+for args in "" "start" "restart" "restore" "server" "new x"; do
+  # shellcheck disable=SC2086
+  out="$("$script" plugin $args 2>&1)" && fail "plugin '$args' should be refused"
+  [[ $out == *usage* && $out != *"$secret"* ]] || fail "plugin '$args': $out"
+done
+out="$("$script" pi start 2>&1)" && fail "there is no pi passthrough"
+out="$("$script" start 2>&1)" && fail "there is no start"
+[ ! -f "$root/calls" ] || fail "a refused command reached pi-roam: $(cat "$root/calls")"
+out="$("$script" plugin list 2>&1)" || fail "plugin list"
+[ "$(cat "$root/calls")" = "plugin list --dir $data" ] || fail "plugin call: $(cat "$root/calls")"
+echo "leak" >"$root/plugin-leaks"
+out="$("$script" plugin sources 2>&1)" || fail "plugin sources"
+[[ $out == *"<hidden"* && $out != *"$secret"* ]] || fail "captured plugin output carried a link: $out"
+rm "$root/plugin-leaks"
+
+# Tailscale answers late (as at login): serve waits, starts nothing, and starts
+# with the address once the name is there. It never starts without one.
 rm -f "$root/calls" "$root/running"
 touch "$root/no-tailscale"
-ROAM_HOST_WAIT=0.01 "$script" serve >"$root/log" 2>&1 || fail "serve without Tailscale"
-grep -q "address= mise=yes" "$root/calls" || fail "no address without Tailscale: $(cat "$root/calls")"
+"$script" serve >"$root/log" 2>&1 &
+pid=$!
+sleep 4 # far past any retry count at 0.2 s a try
+kill -0 "$pid" 2>/dev/null || fail "gave up waiting for Tailscale"
+[ ! -f "$root/calls" ] || fail "started Roam without the tailnet name"
+[ "$(grep -c 'waiting for it' "$root/log")" = 1 ] || fail "should announce the wait once"
+rm "$root/no-tailscale"
+wait "$pid" || fail "serve after Tailscale came up"
+grep -q "address=$name:18850 mise=yes" "$root/calls" || fail "late address: $(cat "$root/calls")"
 
 echo "roam-host: ok"

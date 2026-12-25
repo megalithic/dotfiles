@@ -10,7 +10,12 @@
 #   roam-host route on|off  add or remove the tailnet HTTPS route to it
 #   roam-host status        Roam's state, the route, and what it answers locally and over the tailnet
 #   roam-host link [--open] a one-time owner sign-in link, in your own terminal only
-#   roam-host pi ARGS...    the pinned pi-roam on this Roam (pi plugin list, pi plugin install ...)
+#   roam-host plugin ARGS  the pinned `pi-roam plugin` on this Roam (plugin list, plugin install ...)
+#
+# The owner link signs in as this Mac's owner. Only `link` may print it, and only to
+# a terminal: every other path that runs pi-roam either cannot make one (status,
+# plugin) or replaces it (serve, and plugin when its output is captured). There is
+# no general passthrough to pi-roam, because bare `pi-roam` and `pi-roam start` print one.
 #
 # Under KeepAlive a stopped Roam comes back in about 10 s. To really stop it until
 # the next login:
@@ -76,6 +81,24 @@ funnel_on() {
   serve_json | jq -e --arg hp "$1:$port" '.AllowFunnel[$hp] == true' >/dev/null
 }
 
+# Replaces a one-time owner link in what passes through.
+hide_link() {
+  /usr/bin/sed -l -E 's#(/sign-in/owner/)[^[:space:]]*#\1<hidden: roam-host link>#g'
+}
+
+cmd_plugin() {
+  case "${1-}" in
+    list | install | remove | update | retry | check-updates | sources | on | off) ;;
+    *) die "usage: roam-host plugin list|install|remove|update|retry|check-updates|sources|on|off ..." ;;
+  esac
+  load_env
+  installed
+  if [[ -t 1 ]]; then
+    exec "$roam" plugin "$@" --dir "$dir"
+  fi
+  "$roam" plugin "$@" --dir "$dir" 2>&1 | hide_link
+}
+
 cmd_install() {
   load_env
   [[ -f $app/package-lock.json ]] || die "no package-lock.json in $app"
@@ -90,29 +113,26 @@ cmd_install() {
 cmd_serve() {
   load_env
   installed
-  local announced="" host="" tries=0
+  local announced="" host=""
   # A Roam someone started by hand holds the data folder: wait instead of looping under KeepAlive.
   while "$roam" status --dir "$dir" >/dev/null 2>&1; do
     [[ -n $announced ]] || echo "roam-host: this Roam already runs; waiting for it to stop" >&2
     announced=1
     sleep "$wait"
   done
-  # At login Tailscale may answer later than launchd starts us.
+  # At login Tailscale may answer later than launchd starts us. Roam reads the name
+  # once, at its start, so wait for it however long it takes: a Roam started without
+  # it would answer 403 on the tailnet until someone restarted it.
+  announced=""
   until host="$(tailnet_host)" && [[ -n $host ]]; do
-    tries=$((tries + 1))
-    if ((tries > 12)); then
-      echo "roam-host: Tailscale gave no name; answering on this Mac only until the next start" >&2
-      break
-    fi
+    [[ -n $announced ]] || echo "roam-host: Tailscale gives no name yet; waiting for it" >&2
+    announced=1
     sleep "$wait"
   done
-  if [[ -n $host ]]; then
-    funnel_on "$host" && die "Funnel is on for port $port; refusing to start (tailscale funnel --https=$port off)"
-    export ROAM_HOST_ADDRESS="$host:$port"
-  fi
+  funnel_on "$host" && die "Funnel is on for port $port; refusing to start (tailscale funnel --https=$port off)"
+  export ROAM_HOST_ADDRESS="$host:$port"
   # Roam prints a one-time owner link at each start: keep it out of the log.
-  exec "$roam" server --dir "$dir" --port "$port" \
-    > >(/usr/bin/sed -l -E 's#(/sign-in/owner/)[^[:space:]]*#\1<hidden: roam-host link>#g' >&2)
+  exec "$roam" server --dir "$dir" --port "$port" > >(hide_link >&2)
 }
 
 cmd_route() {
@@ -190,11 +210,9 @@ case "${1-}" in
   route) cmd_route "${2-}" ;;
   status) cmd_status ;;
   link) cmd_link "${2-}" ;;
-  pi)
+  plugin)
     shift
-    load_env
-    installed
-    exec "$roam" "$@" --dir "$dir"
+    cmd_plugin "$@"
     ;;
-  *) die "usage: roam-host install | serve | route on|off | status | link [--open] | pi ARGS..." ;;
+  *) die "usage: roam-host install | serve | route on|off | status | link [--open] | plugin ARGS..." ;;
 esac

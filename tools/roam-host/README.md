@@ -49,6 +49,15 @@ mise/scripts/roam-host link --open   # or: sign in this Mac's browser, then Sett
 
 Then sign in one model: Settings → + New → Model provider.
 
+## Invariants
+
+- **The owner link reaches a terminal or nothing.** It signs in as this Mac's owner. `link` is the only command that
+  prints it and refuses when its output is not a terminal. `serve` replaces it before the log. There is no general
+  passthrough to `pi-roam` (bare `pi-roam` and `pi-roam start` print one): `plugin` passes only the plugin
+  subcommands and replaces a link in captured output. A new command that runs `pi-roam` keeps this.
+- **Roam never starts without the tailnet name.** The plugin reads the name once, at start. `serve` waits for
+  Tailscale as long as it takes instead of starting a Roam that would answer 403 on the tailnet until restarted.
+
 ## Why a plugin
 
 Roam refuses a request whose `Host` it does not know (403), and a name is normally added in Settings → Public address,
@@ -60,8 +69,8 @@ and makes it the Pi's public address. It changes nothing about sign-in. `install
 ## Add a plugin later
 
 ```sh
-mise/scripts/roam-host pi plugin install <folder | npm:name@version | git:host/path@ref> --yes
-mise/scripts/roam-host pi plugin list
+mise/scripts/roam-host plugin install <folder | npm:name@version | git:host/path@ref> --yes
+mise/scripts/roam-host plugin list
 ```
 
 A plugin is code that runs as you. Read it and pin a version or commit first.
