@@ -3,7 +3,9 @@
 # names that would shadow Ultimate paths, and routes every request through the
 # owner gate first. The routing runs in a plain Caddy (no tailscale or DNS
 # plugins): the gate becomes a header check in the same place, the sites plain
-# HTTP on loopback. tailscale is a stub; jq is the real one.
+# HTTP on loopback. tailscale is a stub; jq is the real one. A `port` name
+# (shade: a service that is no hub) renders one proxied site behind that gate
+# and changes no other byte.
 set -euo pipefail
 
 launcher="$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/caddy-launchd"
@@ -44,7 +46,8 @@ printf '%s\n' '#!/usr/bin/env bash' \
 chmod +x "$bin/tailscale"
 
 # map <workbookpro hubs json> [main] [names json] [megabookpro alias]: writes a two-machine map.
-names='{"mega":{"machine":"workbookpro","hub":"swifties"}}'
+hub_names='{"mega":{"machine":"workbookpro","hub":"swifties"}}'
+names='{"mega":{"machine":"workbookpro","hub":"swifties"},"shade":{"machine":"workbookpro","port":18850}}'
 map() {
   local main=${2:-dotfiles} tops=${3:-$names} alias=${4:-mbp}
   cat >"$map_dir/hubs.json" <<EOF
@@ -81,7 +84,7 @@ render
 [[ $output == *"main must name one of its hubs"* ]] || fail "main message"
 # Machine names, machine aliases and top-level names share the first label.
 repeat="repeats a machine, alias or name"
-missing="must point at a hub of a machine in the map"
+missing="must point at a hub of a machine in the map, or instead at one port"
 label="machine aliases and names must be lowercase"
 for case in \
   "{\"work\":{\"machine\":\"workbookpro\",\"hub\":\"swifties\"}}|mbp|$repeat" \
@@ -91,6 +94,14 @@ for case in \
   "{\"mega\":{\"machine\":\"workbookpro\",\"hub\":\"nope\"}}|mbp|$missing" \
   "{\"mega\":{\"machine\":\"nope\",\"hub\":\"swifties\"}}|mbp|$missing" \
   "{\"Mega\":{\"machine\":\"workbookpro\",\"hub\":\"swifties\"}}|mbp|$label" \
+  "{\"shade\":{\"machine\":\"nope\",\"port\":18850}}|mbp|$missing" \
+  "{\"shade\":{\"machine\":\"workbookpro\",\"port\":18850,\"hub\":\"swifties\"}}|mbp|$missing" \
+  "{\"shade\":{\"machine\":\"workbookpro\",\"port\":0}}|mbp|$missing" \
+  "{\"shade\":{\"machine\":\"workbookpro\",\"port\":70000}}|mbp|$missing" \
+  "{\"shade\":{\"machine\":\"workbookpro\",\"port\":1.5}}|mbp|$missing" \
+  "{\"shade\":{\"machine\":\"workbookpro\",\"port\":\"18850 {\"}}|mbp|$missing" \
+  "{\"shade\":{\"machine\":\"workbookpro\"}}|mbp|$missing" \
+  "{\"work\":{\"machine\":\"workbookpro\",\"port\":18850}}|mbp|$repeat" \
   "{}|Mbp|$label"; do
   IFS='|' read -r bad_names bad_alias want <<<"$case"
   map "$good" dotfiles "$bad_names" "$bad_alias"
@@ -99,11 +110,36 @@ for case in \
   [[ $output == *"$want"* ]] || fail "names $bad_names, alias $bad_alias: want \"$want\""
 done
 
+map "$good" dotfiles "$hub_names"
+render
+[ "$status" -eq 0 ] || fail "render without a port name"
+before="$output"
 map "$good"
 render
 [ "$status" -eq 0 ] || fail "render"
 config="$output"
 output=
+# A port name is one site: the owner gate first, then the proxy with the mess.sh
+# Host kept and nothing buffered (server-sent events); Caddy upgrades WebSockets
+# by itself. Every other line renders as it did without the name.
+shade_site='
+shade.mess.sh {
+	import tls
+	route {
+		import gate
+		reverse_proxy https://workbookpro.tail1234.ts.net:18850 {
+			header_up Host {http.request.hostport}
+			flush_interval -1
+			transport http {
+				tls_server_name workbookpro.tail1234.ts.net
+			}
+		}
+	}
+}'
+[[ $config == *"$shade_site"* ]] || fail "the port name's site is not the gated proxy"
+[ "${config/"$shade_site"$'\n'/}" = "$before" ] || fail "the port name changed more than its own site: $(diff <(echo "$before") <(echo "$config"))"
+[[ $config != *"*.shade.mess.sh"* ]] || fail "a port name got a wildcard site"
+[ "$(grep -c 'shade' <<<"$config")" -eq 1 ] || fail "the port name shows outside its own site"
 [[ $config != *"spp_"* && $config != *"provider_portal.workbookpro"* ]] || fail "an underscore alias became a hostname"
 
 if [ ! -x "$caddy" ]; then
@@ -121,7 +157,7 @@ backend=18444
   printf ':%s {\n\trespond "backend {host}{uri}"\n}\n' "$backend"
   sed -n '/^(gate) {/,$p' <<<"$config" | sed '1,/^}/d' |
     sed -E "s#^(\*\.[a-z.]+), ([a-z.]+) \{#http://\1:$port, http://\2:$port {#; s#^([a-z0-9-]+\.mess\.sh) \{#http://\1:$port {#" |
-    sed -E "s#reverse_proxy https://[^ ]+#reverse_proxy http://127.0.0.1:$backend#; /transport http \{/,/^\t\t\t\t\}/d"
+    sed -E "s#reverse_proxy https://[^ ]+#reverse_proxy http://127.0.0.1:$backend#; /transport http \{/,/^\t+\}/d"
 } >"$test_root/Caddyfile"
 "$caddy" run --config "$test_root/Caddyfile" --adapter caddyfile >"$test_root/caddy.log" 2>&1 &
 caddy_pid=$!
@@ -168,10 +204,15 @@ check $o "http://dotfiles.mbp.mess.sh/" 302 "https://dotfiles.megabookpro.mess.s
 check $o "http://mega.mess.sh/" 302 "https://swifties.$w/"
 check $o "http://mega.mess.sh/x?conversation=5" 302 "https://swifties.$w/x?conversation=5"
 [[ $config != *"*.mega.mess.sh"* ]] || fail "a top-level name got a wildcard site"
+# The port name is proxied, not redirected, and the upstream sees the mess.sh Host.
+check $o "http://shade.mess.sh/" 200 "backend shade.mess.sh/"
+check $o "http://shade.mess.sh/x?y=1" 200 "backend shade.mess.sh/x?y=1"
+check $o "http://x.shade.mess.sh/" 200 ""
+[ ! -s "$test_root/body" ] || fail "a name under the port name reached a site: $(cat "$test_root/body")"
 # The gate runs before every proxy, redirect and the index.
 for url in "http://$w/" "http://$w/spp" "http://$w/_hubs" "http://spp.$w/" "http://swifties.$w/" \
   "http://nope.$w/" "http://work.mess.sh/" "http://spp.work.mess.sh/" "http://wbp.mess.sh/" \
-  "http://mbp.mess.sh/" "http://mega.mess.sh/"; do
+  "http://mbp.mess.sh/" "http://mega.mess.sh/" "http://shade.mess.sh/" "http://shade.mess.sh/x"; do
   check "" "$url" 403 ""
   check stranger@example.com "$url" 403 ""
 done

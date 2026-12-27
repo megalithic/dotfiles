@@ -2,7 +2,7 @@ Admits the machine owner's browser requests to this hub's mess.sh name, such as 
 
 `hubs.json` here is the one name map: per machine, its `alias` and optional extra `aliases`, its `main` hub and
 its hubs (project root, Tailscale Serve port, optional `aliases`), plus top-level `names` that each point at one
-hub. `mise/scripts/caddy-launchd` renders the Caddyfile from it on the
+hub or, instead, at one `port` of a machine (a service that is no hub). `mise/scripts/caddy-launchd` renders the Caddyfile from it on the
 mess.sh `server`, and this extension reads it on every hub.
 
 URLs, each behind the owner check (Caddy answers 403 to anyone else before any redirect or proxy):
@@ -15,6 +15,14 @@ URLs, each behind the owner check (Caddy answers 403 to anyone else before any r
 - `https://<machine>.mess.sh/<anything else>`: redirects to the main hub, path and query kept.
 - `<alias>.mess.sh` (`mbp`, `work`, `wbp`) and `<x>.<alias>.mess.sh` redirect to the machine names.
 - `<name>.mess.sh` (`mega`): redirects to its hub's canonical origin, path kept.
+- `<name>.mess.sh` with a `port` (`shade`, Pi Roam on workbookpro): proxied to that port of the machine's Tailscale
+  Serve address, with `Host` kept, WebSockets upgraded and responses never buffered. No wildcard site.
+
+A `port` name is no hub, so only half of the path below applies to it. Caddy's owner check is the same one, and it
+is the only thing this map adds: the service does not read `Tailscale-User-Login`, keeps its own sign-in, must admit
+the mess.sh `Host` itself (Pi Roam: Settings → Public address), and still answers on its own Tailscale Serve address
+to whatever the tailnet's access rules let reach that Mac, without passing Caddy. Never point a `port` name at
+something that has no sign-in of its own.
 
 Machine names, machine aliases and top-level names share mess.sh's first label, so none may repeat another.
 

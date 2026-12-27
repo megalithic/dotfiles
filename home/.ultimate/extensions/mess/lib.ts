@@ -4,8 +4,11 @@ import { join } from 'node:path'
 
 export type HubMap = {
   domain: string
-  /** Top-level `<name>.mess.sh` names; Caddy redirects each to its hub's canonical origin. */
-  names?: Record<string, { machine: string; hub: string }>
+  /**
+   * Top-level `<name>.mess.sh` names. Caddy redirects one with a `hub` to that hub's canonical origin, and proxies
+   * one with a `port` to that port of the machine's Tailscale Serve address (a service that is no hub).
+   */
+  names?: Record<string, { machine: string; hub: string } | { machine: string; port: number }>
   machines: Record<
     string,
     {
