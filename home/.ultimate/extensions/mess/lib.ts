@@ -6,9 +6,10 @@ export type HubMap = {
   domain: string
   /**
    * Top-level `<name>.mess.sh` names. Caddy redirects one with a `hub` to that hub's canonical origin, and proxies
-   * one with a `port` to that port of the machine's Tailscale Serve address (a service that is no hub).
+   * one with a `port` to that port of the machine's Tailscale Serve address (a service that is no hub). One with a
+   * `to` redirects to another top-level name. Only Caddy reads `names`: no hub's origin comes from it.
    */
-  names?: Record<string, { machine: string; hub: string } | { machine: string; port: number }>
+  names?: Record<string, { machine: string; hub: string } | { machine: string; port: number } | { to: string }>
   machines: Record<
     string,
     {

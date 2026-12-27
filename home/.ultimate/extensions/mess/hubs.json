@@ -2,7 +2,7 @@
   "domain": "mess.sh",
   "server": "megabookpro",
   "names": {
-    "mega": { "machine": "workbookpro", "hub": "mega" },
+    "mega": { "to": "shade" },
     "shade": { "machine": "workbookpro", "port": 18850 }
   },
   "machines": {

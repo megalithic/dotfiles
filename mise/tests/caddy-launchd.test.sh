@@ -5,7 +5,8 @@
 # plugins): the gate becomes a header check in the same place, the sites plain
 # HTTP on loopback. tailscale is a stub; jq is the real one. A `port` name
 # (shade: a service that is no hub) renders one proxied site behind that gate
-# and changes no other byte.
+# and changes no other byte; so does a `to` name (roam: a second address for
+# shade), which renders one gated redirect to the other top-level name.
 set -euo pipefail
 
 launcher="$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/caddy-launchd"
@@ -48,6 +49,7 @@ chmod +x "$bin/tailscale"
 # map <workbookpro hubs json> [main] [names json] [megabookpro alias]: writes a two-machine map.
 hub_names='{"mega":{"machine":"workbookpro","hub":"swifties"}}'
 names='{"mega":{"machine":"workbookpro","hub":"swifties"},"shade":{"machine":"workbookpro","port":18850}}'
+to_names="${names%\}},\"roam\":{\"to\":\"shade\"}}"
 map() {
   local main=${2:-dotfiles} tops=${3:-$names} alias=${4:-mbp}
   cat >"$map_dir/hubs.json" <<EOF
@@ -86,6 +88,11 @@ render
 repeat="repeats a machine, alias or name"
 missing="must point at a hub of a machine in the map, or instead at one port"
 label="machine aliases and names must be lowercase"
+mixed="a name with \`to\` takes no machine, hub or port"
+self="a name cannot redirect to itself"
+target="\`to\` must be another top-level name in the map"
+chain="\`to\` must not point at a name that is itself a \`to\` name"
+shade='"shade":{"machine":"workbookpro","port":18850}'
 for case in \
   "{\"work\":{\"machine\":\"workbookpro\",\"hub\":\"swifties\"}}|mbp|$repeat" \
   "{\"megabookpro\":{\"machine\":\"workbookpro\",\"hub\":\"swifties\"}}|mbp|$repeat" \
@@ -102,6 +109,21 @@ for case in \
   "{\"shade\":{\"machine\":\"workbookpro\",\"port\":\"18850 {\"}}|mbp|$missing" \
   "{\"shade\":{\"machine\":\"workbookpro\"}}|mbp|$missing" \
   "{\"work\":{\"machine\":\"workbookpro\",\"port\":18850}}|mbp|$repeat" \
+  "{$shade,\"roam\":{\"to\":\"shade\",\"hub\":\"swifties\"}}|mbp|$mixed" \
+  "{$shade,\"roam\":{\"to\":\"shade\",\"port\":18850}}|mbp|$mixed" \
+  "{$shade,\"roam\":{\"to\":\"shade\",\"machine\":\"workbookpro\"}}|mbp|$mixed" \
+  "{$shade,\"roam\":{\"to\":\"shade\",\"note\":\"x\"}}|mbp|$mixed" \
+  "{$shade,\"roam\":{\"to\":\"roam\"}}|mbp|$self" \
+  "{$shade,\"roam\":{\"to\":\"nope\"}}|mbp|$target" \
+  "{$shade,\"roam\":{\"to\":\"work\"}}|mbp|$target" \
+  "{$shade,\"roam\":{\"to\":\"workbookpro\"}}|mbp|$target" \
+  "{$shade,\"roam\":{\"to\":\"shade.mess.sh\"}}|mbp|$target" \
+  "{$shade,\"roam\":{\"to\":7}}|mbp|$target" \
+  "{$shade,\"roam\":{\"to\":null}}|mbp|$target" \
+  "{$shade,\"roam\":{\"to\":\"also\"},\"also\":{\"to\":\"shade\"}}|mbp|$chain" \
+  "{\"roam\":{\"to\":\"also\"},\"also\":{\"to\":\"roam\"}}|mbp|$chain" \
+  "{$shade,\"Roam\":{\"to\":\"shade\"}}|mbp|$label" \
+  "{$shade,\"wbp\":{\"to\":\"shade\"}}|mbp|$repeat" \
   "{}|Mbp|$label"; do
   IFS='|' read -r bad_names bad_alias want <<<"$case"
   map "$good" dotfiles "$bad_names" "$bad_alias"
@@ -140,6 +162,26 @@ shade.mess.sh {
 [ "${config/"$shade_site"$'\n'/}" = "$before" ] || fail "the port name changed more than its own site: $(diff <(echo "$before") <(echo "$config"))"
 [[ $config != *"*.shade.mess.sh"* ]] || fail "a port name got a wildcard site"
 [ "$(grep -c 'shade' <<<"$config")" -eq 1 ] || fail "the port name shows outside its own site"
+# A `to` name is one site too: the owner gate first, then a redirect to the other
+# top-level name with the path and query kept. Every other line renders as it did.
+without="$config"
+map "$good" dotfiles "$to_names"
+render
+[ "$status" -eq 0 ] || fail "render with a to name"
+config="$output"
+output=
+roam_site='
+roam.mess.sh {
+	import tls
+	route {
+		import gate
+		redir https://shade.mess.sh{uri}
+	}
+}'
+[[ $config == *"$roam_site"* ]] || fail "the to name's site is not the gated redirect"
+[ "${config/"$roam_site"$'\n'/}" = "$without" ] || fail "the to name changed more than its own site: $(diff <(echo "$without") <(echo "$config"))"
+[[ $config != *"*.roam.mess.sh"* ]] || fail "a to name got a wildcard site"
+[ "$(grep -c 'roam' <<<"$config")" -eq 1 ] || fail "the to name shows outside its own site"
 [[ $config != *"spp_"* && $config != *"provider_portal.workbookpro"* ]] || fail "an underscore alias became a hostname"
 
 if [ ! -x "$caddy" ]; then
@@ -209,10 +251,16 @@ check $o "http://shade.mess.sh/" 200 "backend shade.mess.sh/"
 check $o "http://shade.mess.sh/x?y=1" 200 "backend shade.mess.sh/x?y=1"
 check $o "http://x.shade.mess.sh/" 200 ""
 [ ! -s "$test_root/body" ] || fail "a name under the port name reached a site: $(cat "$test_root/body")"
+# The to name redirects to the other name's own address and is never proxied.
+check $o "http://roam.mess.sh/" 302 "https://shade.mess.sh/"
+check $o "http://roam.mess.sh/x/y?conversation=5&z=1" 302 "https://shade.mess.sh/x/y?conversation=5&z=1"
+check $o "http://x.roam.mess.sh/" 200 ""
+[ ! -s "$test_root/body" ] || fail "a name under the to name reached a site: $(cat "$test_root/body")"
 # The gate runs before every proxy, redirect and the index.
 for url in "http://$w/" "http://$w/spp" "http://$w/_hubs" "http://spp.$w/" "http://swifties.$w/" \
   "http://nope.$w/" "http://work.mess.sh/" "http://spp.work.mess.sh/" "http://wbp.mess.sh/" \
-  "http://mbp.mess.sh/" "http://mega.mess.sh/" "http://shade.mess.sh/" "http://shade.mess.sh/x"; do
+  "http://mbp.mess.sh/" "http://mega.mess.sh/" "http://shade.mess.sh/" "http://shade.mess.sh/x" \
+  "http://roam.mess.sh/" "http://roam.mess.sh/x?y=1"; do
   check "" "$url" 403 ""
   check stranger@example.com "$url" 403 ""
 done

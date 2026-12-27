@@ -2,7 +2,7 @@ Admits the machine owner's browser requests to this hub's mess.sh name, such as 
 
 `hubs.json` here is the one name map: per machine, its `alias` and optional extra `aliases`, its `main` hub and
 its hubs (project root, Tailscale Serve port, optional `aliases`), plus top-level `names` that each point at one
-hub or, instead, at one `port` of a machine (a service that is no hub). `mise/scripts/caddy-launchd` renders the Caddyfile from it on the
+hub or, instead, at one `port` of a machine (a service that is no hub) or, with `to`, at another top-level name. `mise/scripts/caddy-launchd` renders the Caddyfile from it on the
 mess.sh `server`, and this extension reads it on every hub.
 
 URLs, each behind the owner check (Caddy answers 403 to anyone else before any redirect or proxy):
@@ -14,9 +14,12 @@ URLs, each behind the owner check (Caddy answers 403 to anyone else before any r
 - `https://<machine>.mess.sh/_hubs`: the index of the machine's hubs and Rex.
 - `https://<machine>.mess.sh/<anything else>`: redirects to the main hub, path and query kept.
 - `<alias>.mess.sh` (`mbp`, `work`, `wbp`) and `<x>.<alias>.mess.sh` redirect to the machine names.
-- `<name>.mess.sh` (`mega`): redirects to its hub's canonical origin, path kept.
+- `<name>.mess.sh` with a `hub`: redirects to its hub's canonical origin, path kept.
 - `<name>.mess.sh` with a `port` (`shade`, Pi Roam on workbookpro): proxied to that port of the machine's Tailscale
   Serve address, with `Host` kept, WebSockets upgraded and responses never buffered. No wildcard site.
+- `<name>.mess.sh` with a `to` (`mega`, to `shade`): redirects to `<to>.mess.sh`, path and query kept. It is a second
+  address, not a second proxy, so the service keeps one origin and one sign-in, and moving the service changes only
+  the name it points at. The entry is `to` alone, and `to` is another top-level name that is not itself a `to` name.
 
 A `port` name is no hub, so only half of the path below applies to it. Caddy's owner check is the same one, and it
 is the only thing this map adds: the service does not read `Tailscale-User-Login`, keeps its own sign-in, must admit
@@ -25,6 +28,10 @@ to whatever the tailnet's access rules let reach that Mac, without passing Caddy
 something that has no sign-in of its own.
 
 Machine names, machine aliases and top-level names share mess.sh's first label, so none may repeat another.
+
+Only Caddy reads `names`. A hub's origin is always `https://<hub>.<machine>.<domain>` from `machines`, so adding,
+changing or removing a name never changes which origin a hub admits: the `mega` hub on workbookpro stays at
+`https://mega.workbookpro.mess.sh` whatever `mega.mess.sh` opens.
 
 Hub names and aliases are lowercase letters, digits, `-` and `_`, unique per machine, and never `api`,
 `assets`, `icons`, `src` or `node_modules`, so the main-hub redirect still reaches those Ultimate paths;

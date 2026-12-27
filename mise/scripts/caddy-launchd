@@ -16,13 +16,17 @@
 #   https://<name>.mess.sh[/...]      -> https://<machine>.<tailnet>:<port>, proxied
 #                                        (top-level `names` with a `port`: a service
 #                                        that is no hub, such as Pi Roam)
+#   https://<name>.mess.sh[/...]      -> https://<other name>.mess.sh, path and query kept
+#                                        (top-level `names` with a `to`: a second
+#                                        address for another top-level name)
 #
 # Hub names and aliases are plain lowercase names that never shadow an
 # Ultimate path (api, assets, icons, src, node_modules); rendering refuses
 # anything else, a duplicate, or a main that names no hub. Machine names,
 # machine aliases and top-level names share mess.sh's first label, so none may
 # repeat another, and a name must point at a hub in the map or, instead, at one
-# port of a machine in the map.
+# port of a machine in the map. A `to` name carries nothing but `to`, which must
+# be another top-level name that is not itself a `to` name (no loops, no chains).
 #
 # Upstreams are each hub's Tailscale Serve address, reached through this Mac's
 # tailscaled. Serve picks the hub by TLS server name, passes Host through and
@@ -111,7 +115,12 @@ EOF
     ([$map.machines | keys[]] + [$map.machines[] | (.alias // empty), (.aliases // [])[]] + ($tops | keys)) as $labels |
     check(all($labels[]; test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")); "machine aliases and names must be lowercase letters, digits or -") |
     check(($labels | unique | length) == ($labels | length); "a machine alias or name repeats a machine, alias or name") |
-    check(all($tops[]; $map.machines[.machine // ""] as $at | $at != null and
+    ($tops | with_entries(select(.value | has("to")))) as $tos |
+    check(all($tos[]; keys == ["to"]); "a name with `to` takes no machine, hub or port") |
+    check(all($tos | to_entries[]; .value.to != .key); "a name cannot redirect to itself") |
+    check(all($tos[]; (.to | type == "string") and $tops[.to] != null); "`to` must be another top-level name in the map") |
+    check(all($tos[]; $tos[.to] == null); "`to` must not point at a name that is itself a `to` name") |
+    check(all($tops[] | select(has("to") | not); $map.machines[.machine // ""] as $at | $at != null and
         if has("port") then (has("hub") | not) and (.port | type == "number" and . == floor and . >= 1 and . <= 65535)
         else $at.hubs[.hub // ""] != null end);
       "each name must point at a hub of a machine in the map, or instead at one port (1-65535) of one") |
@@ -121,6 +130,8 @@ EOF
         # upgrades WebSockets by itself; flush_interval -1 sends each write on at
         # once, so server-sent events and other streams are never buffered.
         "\n\(.key).\($domain) {\n\timport tls\n\troute {\n\t\timport gate\n\t\treverse_proxy https://\(.value.machine).\($tailnet):\(.value.port) {\n\t\t\theader_up Host {http.request.hostport}\n\t\t\tflush_interval -1\n\t\t\ttransport http {\n\t\t\t\ttls_server_name \(.value.machine).\($tailnet)\n\t\t\t}\n\t\t}\n\t}\n}"
+      elif .value | has("to") then
+        "\n\(.key).\($domain) {\n\timport tls\n\troute {\n\t\timport gate\n\t\tredir https://\(.value.to).\($domain){uri}\n\t}\n}"
       else
         "\n\(.key).\($domain) {\n\timport tls\n\troute {\n\t\timport gate\n\t\tredir https://\(.value.hub).\(.value.machine).\($domain){uri}\n\t}\n}"
       end),
