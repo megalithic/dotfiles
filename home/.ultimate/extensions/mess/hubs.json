@@ -3,6 +3,7 @@
   "server": "megabookpro",
   "names": {
     "mega": { "to": "shade" },
+    "work": { "to": "shade" },
     "shade": { "machine": "workbookpro", "port": 18850 }
   },
   "machines": {
@@ -14,8 +15,7 @@
       }
     },
     "workbookpro": {
-      "alias": "work",
-      "aliases": ["wbp"],
+      "alias": "wbp",
       "main": "dotfiles",
       "hubs": {
         "dotfiles": { "root": "~/.dotfiles", "serve": 4749 },

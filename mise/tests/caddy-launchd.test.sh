@@ -184,6 +184,22 @@ roam.mess.sh {
 [ "$(grep -c 'roam' <<<"$config")" -eq 1 ] || fail "the to name shows outside its own site"
 [[ $config != *"spp_"* && $config != *"provider_portal.workbookpro"* ]] || fail "an underscore alias became a hostname"
 
+# The committed map renders: mega and work are one gated redirect to shade each,
+# and work, a top-level name and no machine alias, has no wildcard site.
+committed="$(DOTFILES_DIR="$(dirname "$launcher")/../.." "$launcher" --print 2>&1)" || fail "the committed map does not render: $committed"
+for name in mega work; do
+  [[ $committed == *"
+$name.mess.sh {
+	import tls
+	route {
+		import gate
+		redir https://shade.mess.sh{uri}
+	}
+}"* ]] || fail "committed map: $name.mess.sh is not the gated redirect to shade"
+  [[ $committed != *"*.$name.mess.sh"* ]] || fail "committed map: $name.mess.sh has a wildcard site"
+done
+[[ $committed == *"*.wbp.mess.sh, wbp.mess.sh {"* ]] || fail "committed map: the wbp machine alias is gone"
+
 if [ ! -x "$caddy" ]; then
   echo "caddy-launchd: render ok; routing skipped (no plain caddy: mise install aqua:caddyserver/caddy@2.11.9)"
   exit 0

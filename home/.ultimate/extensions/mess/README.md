@@ -13,11 +13,11 @@ URLs, each behind the owner check (Caddy answers 403 to anyone else before any r
   path-only, since `_` is not valid in a hostname.
 - `https://<machine>.mess.sh/_hubs`: the index of the machine's hubs and Rex.
 - `https://<machine>.mess.sh/<anything else>`: redirects to the main hub, path and query kept.
-- `<alias>.mess.sh` (`mbp`, `work`, `wbp`) and `<x>.<alias>.mess.sh` redirect to the machine names.
+- `<alias>.mess.sh` (`mbp`, `wbp`) and `<x>.<alias>.mess.sh` redirect to the machine names.
 - `<name>.mess.sh` with a `hub`: redirects to its hub's canonical origin, path kept.
 - `<name>.mess.sh` with a `port` (`shade`, Pi Roam on workbookpro): proxied to that port of the machine's Tailscale
   Serve address, with `Host` kept, WebSockets upgraded and responses never buffered. No wildcard site.
-- `<name>.mess.sh` with a `to` (`mega`, to `shade`): redirects to `<to>.mess.sh`, path and query kept. It is a second
+- `<name>.mess.sh` with a `to` (`mega` and `work`, to `shade`): redirects to `<to>.mess.sh`, path and query kept. It is a second
   address, not a second proxy, so the service keeps one origin and one sign-in, and moving the service changes only
   the name it points at. The entry is `to` alone, and `to` is another top-level name that is not itself a `to` name.
 
@@ -32,6 +32,11 @@ Machine names, machine aliases and top-level names share mess.sh's first label, 
 Only Caddy reads `names`. A hub's origin is always `https://<hub>.<machine>.<domain>` from `machines`, so adding,
 changing or removing a name never changes which origin a hub admits: the `mega` hub on workbookpro stays at
 `https://mega.workbookpro.mess.sh` whatever `mega.mess.sh` opens.
+
+A machine needs no alias; `alias` and `aliases` are one list to Caddy and nothing else reads them. `work` was
+workbookpro's alias until it became a top-level name, and a top-level name has no wildcard site: `work.mess.sh/<path>`
+now goes to `shade.mess.sh/<path>`, and `<hub>.work.mess.sh` no longer answers. Use `<hub>.wbp.mess.sh` or
+`<hub>.workbookpro.mess.sh`.
 
 Hub names and aliases are lowercase letters, digits, `-` and `_`, unique per machine, and never `api`,
 `assets`, `icons`, `src` or `node_modules`, so the main-hub redirect still reaches those Ultimate paths;
