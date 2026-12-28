@@ -97,7 +97,6 @@
     "npm:@nicknisi/pi-stash",
     "npm:@nicknisi/pi-subagents",
     "npm:@nicknisi/pi-turn-timer",
-    "npm:@nicknisi/pi-workflows",
     "npm:@nicknisi/secondlook",
     "git:github.com/nicknisi/karen",
     "git:github.com/nicknisi/skills",

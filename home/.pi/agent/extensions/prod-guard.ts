@@ -20,13 +20,13 @@ import { Value } from 'typebox/value';
 // - The tool reads, writes or searches files, and its input is never run as a command or as code (`grep` and `find`
 //   pass theirs to `rg` and `fd` as arguments).
 //
-// Child agents: `dispatch`, `workflow` and the council tools start agents inside this process that load none of the
+// Child agents: `dispatch` and the council tools start agents inside this process that load none of the
 // user's extensions, so neither Warden nor a `tool_call` handler registered here sees their calls. Their shared runtime
 // loads every factory in a process-wide map into each child; this guard registers itself there. A child has no
 // Warden, so nothing is left to Warden there, and no UI, so a matching command in a child is blocked.
 //
-// What this cannot see: a command a tool builds itself, and what code does once it runs (a `workflow` script, an
-// `elixir_eval`); only their text is matched.
+// What this cannot see: a command a tool builds itself, and what code does once it runs (an `elixir_eval`,
+// a script a tool loads by name); only their text is matched.
 const WARDEN_EXTRACTS = ['bash', 'powershell'];
 
 const FILE_TOOLS = ['read', 'write', 'edit', 'ls', 'grep', 'find'];
