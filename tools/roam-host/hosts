@@ -3,7 +3,11 @@
 #
 #   <hostname -s>  <Roam version>  on|off
 #
-# At most one line is on. Moving the hub is this one edit, made after the old
-# Mac's Roam is stopped: its line off, the new Mac's on.
+# At most one line is on. Moving the hub: `roam-host handover` on the old Mac,
+# then this edit: its line off, the new Mac's on.
+#
+# legacy-owner: a data folder with Roam's data in it and no roam-host-owner file
+# is from before those files existed, when Roam ran on this Mac only.
+legacy-owner workbookpro
 workbookpro  1.11.0  on
 megabookpro  1.12.0  off

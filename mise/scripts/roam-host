@@ -8,13 +8,17 @@
 # tools/roam-host/hosts names each Mac's Roam version and the one Mac whose standing
 # Roam may run. Anywhere else `serve` idles and `link` and `route on` refuse; where it
 # may run, it still waits while a listed Mac answers on the port. Two Roams on copies
-# of one data folder would each take up the same unfinished work.
+# of one data folder would each take up the same unfinished work, so the folder itself
+# names the one Mac that may run it (roam-host-owner, in the folder and in every copy):
+# `handover` renames it, and from then on this Mac's Roam stays down whatever its
+# checkout says and whether or not the other Mac can be reached.
 #
 #   roam-host install       install the pinned Roam, make the data folder, copy the address plugin
 #   roam-host serve         launchd's entry (com.megadots.roam-host): run Roam in the foreground
 #   roam-host route on|off  add or remove the tailnet HTTPS route to it
 #   roam-host status        Roam's state, the route, and what it answers locally and over the tailnet
 #   roam-host link [--open] a one-time owner sign-in link, in your own terminal only
+#   roam-host handover MAC  give the data folder to another listed Mac, before it is copied there
 #   roam-host plugin ARGS  the pinned `pi-roam plugin` on this Roam (plugin list, plugin install ...)
 #
 # The owner link signs in as this Mac's owner. Only `link` may print it, and only to
@@ -65,6 +69,7 @@ me="$(hostname -s | tr '[:upper:]' '[:lower:]')"
 [[ -f $hosts ]] || die "no $hosts"
 bad="$(awk '
   /^[[:space:]]*(#|$)/ { next }
+  $1 == "legacy-owner" && NF == 2 && $2 ~ /^[a-z0-9][a-z0-9-]*$/ && !legacy++ { next }
   NF != 3 || $1 !~ /^[a-z0-9][a-z0-9-]*$/ || $2 !~ /^[0-9]+[.][0-9]+[.][0-9]+$/ || ($3 != "on" && $3 != "off") {
     print "line " NR " is not \"<hostname> <version> on|off\""; exit
   }
@@ -72,9 +77,10 @@ bad="$(awk '
   $3 == "on" && ++on > 1 { print "more than one Mac is on"; exit }
 ' "$hosts")"
 [[ -z $bad ]] || die "$hosts: $bad"
-version="$(awk -v h="$me" '!/^[[:space:]]*#/ && $1 == h { print $2 }' "$hosts")"
-standing="$(awk -v h="$me" '!/^[[:space:]]*#/ && $1 == h { print $3 }' "$hosts")"
-peers="$(awk -v h="$me" '!/^[[:space:]]*(#|$)/ && $1 != h { print $1 }' "$hosts")"
+legacy="$(awk '$1 == "legacy-owner" { print $2 }' "$hosts")"
+version="$(awk -v h="$me" '!/^[[:space:]]*#/ && NF == 3 && $1 == h { print $2 }' "$hosts")"
+standing="$(awk -v h="$me" '!/^[[:space:]]*#/ && NF == 3 && $1 == h { print $3 }' "$hosts")"
+peers="$(awk -v h="$me" '!/^[[:space:]]*(#|$)/ && NF == 3 && $1 != h { print $1 }' "$hosts")"
 [[ -n $version ]] || die "$me is not in $hosts: no Roam is pinned for this Mac"
 
 # Each version's pin is its own folder; 1.11.0's is tools/roam-host itself, where
@@ -101,12 +107,52 @@ installed() {
     die "not installed; run: mise/scripts/roam-host install"
 }
 
+# The data folder's owner: the one Mac that may run a Roam on it. The file travels
+# with every copy of the folder, so a copy runs only where the original no longer can.
+# A folder that holds Roam's data and no owner file is from before there were owner
+# files: it is the Mac's that hosts names as legacy-owner, on every Mac alike, so an
+# unmarked copy of it runs nowhere else. Prints nothing for a folder nobody owns yet.
+owner_file="$dir/roam-host-owner"
+owner() {
+  local name=""
+  if [[ -e $owner_file || -L $owner_file ]]; then
+    [[ -f $owner_file && ! -L $owner_file ]] || die "$owner_file is not a plain file"
+    read -r name <"$owner_file" || true
+    [[ $name =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "$owner_file does not name a Mac; it must hold one hostname"
+    echo "$name"
+  elif [[ -d $dir && -n "$(find "$dir" -mindepth 1 -maxdepth 1 ! -name plugins ! -name roam-host-owner.new -print -quit)" ]]; then
+    [[ -n $legacy ]] || die "$dir holds data and no roam-host-owner, and $hosts names no legacy-owner"
+    echo "$legacy"
+  fi
+}
+
+# Empty when this Mac may run the folder; else why not. Writes the owner file where
+# it is missing: call only where a Roam is about to be allowed to start. Two Macs (or
+# two starts) on one new folder: the first to create the file has it.
+claim() {
+  local name
+  name="$(owner)" || exit 1
+  if [[ ! -e $owner_file && -d $dir && (-z $name || $name == "$me") ]]; then
+    (set -o noclobber && echo "$me" >"$owner_file") 2>/dev/null || true
+    name="$(owner)" || exit 1
+  fi
+  [[ $name == "$me" ]] ||
+    echo "the data folder $dir belongs to ${name:-nobody} (roam-host handover, run on the Mac that owns it, gives it away)"
+}
+
+# Stay down without looping under KeepAlive. What made us idle is read again only at
+# the next start (a login, or launchctl kickstart -k), never by itself.
+idle() {
+  echo "roam-host: $1; not starting" >&2
+  while :; do sleep "$wait"; done
+}
+
 # True when this Roam may run here: a trial anywhere, the standing one only where hosts says on.
 may_run() { [[ -z $is_standing || $standing == on ]]; }
 
 not_here() {
   local on
-  on="$(awk '!/^[[:space:]]*#/ && $3 == "on" { print $1 }' "$hosts")"
+  on="$(awk '!/^[[:space:]]*#/ && NF == 3 && $3 == "on" { print $1 }' "$hosts")"
   echo "$me is not the Mac that runs the standing Roam ($hosts: ${on:-no Mac} is on)"
 }
 
@@ -214,14 +260,12 @@ cmd_install() {
 
 cmd_serve() {
   local announced="" host="" peer=""
-  # Not this Mac's to run: stay down without looping under KeepAlive. A change to
-  # hosts is read at the next start (a login, or launchctl kickstart -k), never by itself.
-  if ! may_run; then
-    echo "roam-host: $(not_here); not starting" >&2
-    while :; do sleep "$wait"; done
-  fi
+  local why
+  may_run || idle "$(not_here)"
   load_env
   installed
+  why="$(claim)" || exit 1
+  [[ -z $why ]] || idle "$why"
   node_floor
   # A Roam someone started by hand holds the data folder: wait instead of looping under KeepAlive.
   while "$roam" status --dir "$dir" >/dev/null 2>&1; do
@@ -254,7 +298,7 @@ cmd_serve() {
 
 cmd_route() {
   load_env
-  local host target
+  local host target target_owner
   host="$(tailnet_host)"
   [[ -n $host ]] || die "Tailscale gave no name for this Mac"
   target="$(route_target "$host")"
@@ -262,6 +306,8 @@ cmd_route() {
     on)
       # A route here would answer the other Mac's question "does a Roam run there?".
       may_run || die "$(not_here); no route"
+      target_owner="$(owner)" || exit 1
+      [[ -z $target_owner || $target_owner == "$me" ]] || die "the data folder $dir belongs to $target_owner; no route"
       funnel_on "$host" && die "Funnel is on for port $port; turn it off first"
       if [[ $target == "http://127.0.0.1:$port" ]]; then
         echo "roam-host: route already there"
@@ -290,7 +336,7 @@ cmd_status() {
   installed
   local host
   host="$(tailnet_host)"
-  echo "host      $me: Pi Roam $version, standing Roam $standing"
+  echo "host      $me: Pi Roam $version, standing Roam $standing, data folder owner $(owner 2>/dev/null || echo unreadable)"
   "$roam" status --dir "$dir" || true
   echo "local     $(http_code "http://127.0.0.1:$port/")  http://127.0.0.1:$port/"
   if [[ -z $host ]]; then
@@ -309,7 +355,9 @@ cmd_link() {
   may_run || die "$(not_here)"
   installed
   node_floor
-  local host link peer
+  local host link peer why
+  why="$(claim)" || exit 1
+  [[ -z $why ]] || die "$why"
   # pi-roam has no way to ask for a link alone: `start` gives one from a running Roam
   # and starts one when none runs, also when it stopped a moment after the check
   # below. So this call meets everything `serve` does before a start: the tailnet
@@ -333,7 +381,31 @@ cmd_link() {
   echo "https://$host:$port/${link#"http://127.0.0.1:$port/"}"
 }
 
+# Give the data folder to another listed Mac, then stop the Roam that runs on it
+# here. From the first step on, no Roam starts on it here again (under KeepAlive
+# `serve` comes back and idles), and a copy made afterwards runs only there.
+cmd_handover() {
+  local to="${1-}" name
+  [[ -n $to ]] || die "usage: roam-host handover <hostname>"
+  grep -qx "$to" <<<"$peers" || die "$to is not another Mac in $hosts"
+  [[ -d $dir ]] || die "no data folder $dir"
+  name="$(owner)" || exit 1
+  [[ -z $name || $name == "$me" ]] || die "the data folder $dir belongs to $name, not to this Mac"
+  echo "$to" >"$owner_file.new"
+  mv -f "$owner_file.new" "$owner_file"
+  echo "roam-host: $dir now belongs to $to; no Roam starts on it here"
+  load_env
+  [[ -x $roam ]] || return 0
+  if "$roam" status --dir "$dir" >/dev/null 2>&1; then
+    "$roam" stop --dir "$dir" >/dev/null 2>&1 || true
+    ! "$roam" status --dir "$dir" >/dev/null 2>&1 ||
+      die "the Roam on it here still runs: stop it before copying the folder (launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host)"
+    echo "roam-host: stopped the Roam that ran on it here"
+  fi
+}
+
 case "${1-}" in
+  handover) cmd_handover "${2-}" ;;
   install) cmd_install ;;
   serve) cmd_serve ;;
   route) cmd_route "${2-}" ;;
@@ -343,5 +415,5 @@ case "${1-}" in
     shift
     cmd_plugin "$@"
     ;;
-  *) die "usage: roam-host install | serve | route on|off | status | link [--open] | plugin ARGS..." ;;
+  *) die "usage: roam-host install | serve | route on|off | status | link [--open] | handover MAC | plugin ARGS..." ;;
 esac

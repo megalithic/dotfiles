@@ -37,7 +37,7 @@ lock() {
 }
 lock 1.11.0 '>=26.15.1' >"$app/package-lock.json"
 # This Mac is "mac"; "other" is the second Mac. $root/hostname and $root/node-version change them.
-hosts() { printf '%s\n' "# comment" "" "mac $1 $2" "other $3 $4" >"$app/hosts"; }
+hosts() { printf '%s\n' "# comment" "" "mac $1 $2" "other $3 $4" "legacy-owner mac" >"$app/hosts"; }
 hosts 1.11.0 on 1.12.0 off
 echo mac >"$root/hostname"
 echo v26.15.1 >"$root/node-version"
@@ -71,6 +71,7 @@ printf '%s\n' '#!/bin/sh' \
   'case "$1" in' \
   "--version) cat '$root/roam-version' ;;" \
   "status) [ -f '$root/running' ] ;;" \
+  "stop) echo \"\$*\" >>'$root/calls'; [ -f '$root/unstoppable' ] || rm -f '$root/running' ;;" \
   "server) echo \"\$* address=\${ROAM_HOST_ADDRESS:-} mise=\${FROM_MISE:-} home=\$HOME\" >>'$root/calls'" \
   "  echo 'Pi Roam on x, port 1. Open http://127.0.0.1:1/_pi-roam/sign-in/owner/#$secret' ;;" \
   "start) echo \"\$* address=\${ROAM_HOST_ADDRESS:-}\" >>'$root/calls'" \
@@ -228,6 +229,7 @@ real="$plugin_src/hosts"
 [ "$(awk '!/^[[:space:]]*(#|$)/ && $3 == "on" { print $1, $2 }' "$real")" = "workbookpro 1.11.0" ] ||
   fail "hosts: workbookpro on 1.11.0 must be the only Mac that is on"
 [ "$(awk '$1 == "megabookpro" { print $2, $3 }' "$real")" = "1.12.0 off" ] || fail "hosts: megabookpro is 1.12.0, off"
+[ "$(awk '$1 == "legacy-owner" { print $2 }' "$real")" = workbookpro ] || fail "hosts: today's unmarked data folder is workbookpro's"
 while read -r host want _; do
   lockfile="$plugin_src/package-lock.json"
   [ ! -f "$plugin_src/$want/package-lock.json" ] || lockfile="$plugin_src/$want/package-lock.json"
@@ -236,7 +238,7 @@ while read -r host want _; do
   [ "$(jq -r "$entry.engines.node" "$lockfile")" = ">=26.15.1" ] || fail "$lockfile: Node floor changed; read it again"
   [ "$(jq -r '.dependencies["@earendil-works/pi-roam"]' "$(dirname "$lockfile")/package.json")" = "$want" ] ||
     fail "$(dirname "$lockfile")/package.json does not pin $want"
-done < <(grep -Ev '^[[:space:]]*(#|$)' "$real")
+done < <(grep -Ev '^[[:space:]]*(#|$)|^legacy-owner ' "$real")
 # Both overlays declare the same agent: what decides is hosts, not which overlay has it.
 for overlay in workbookpro megabookpro; do
   grep -A2 -F '[bootstrap.macos.launchd.agents."com.megadots.roam-host"]' \
@@ -319,7 +321,7 @@ rm "$root/running"
 "$script" route on >"$root/log" 2>&1 && fail "route on should refuse on a Mac that is off"
 [ ! -s "$root/calls" ] && [ ! -f "$root/tailscale-calls" ] || fail "a Mac that is off reached pi-roam or Serve"
 "$script" status >"$root/log" 2>&1 || fail "status on a Mac that is off"
-grep -q '^host      mac: Pi Roam 1.12.0, standing Roam off$' "$root/log" || fail "status should say off"
+grep -q '^host      mac: Pi Roam 1.12.0, standing Roam off, data folder owner mac$' "$root/log" || fail "status should say off"
 
 # Every Mac off (between stopping one and starting the other): nothing starts.
 hosts 1.12.0 off 1.11.0 off
@@ -378,6 +380,116 @@ tailnet stranger >"$root/tailscale.json"
 "$script" serve >"$root/log" 2>&1 || fail "serve with an unknown other Mac"
 grep -q 'the tailnet does not know other' "$root/log" || fail "should say the other Mac could not be asked"
 tailnet Other >"$root/tailscale.json"
+
+# The data folder names the one Mac that may run it. The first start claimed it.
+[ "$(cat "$data/roam-host-owner")" = mac ] || fail "the first start should claim the data folder"
+# handover: only to another listed Mac. It gives the folder away first, then stops
+# the Roam running on it here; one that will not stop is reported, the folder stays given.
+"$script" handover mac >"$root/log" 2>&1 && fail "handover to this Mac should be refused"
+"$script" handover stranger >"$root/log" 2>&1 && fail "handover to an unlisted Mac should be refused"
+[ "$(cat "$data/roam-host-owner")" = mac ] || fail "a refused handover changed the owner"
+touch "$root/running" "$root/unstoppable"
+"$script" handover other >"$root/log" 2>&1 && fail "handover should fail while Roam will not stop"
+grep -q 'still runs' "$root/log" || fail "should say Roam still runs"
+[ "$(cat "$data/roam-host-owner")" = other ] || fail "handover should give the folder away first"
+rm "$root/running" "$root/unstoppable"
+"$script" handover other >"$root/log" 2>&1 && fail "a folder given away cannot be given again from here"
+echo mac >"$data/roam-host-owner"
+touch "$root/running"
+: >"$root/calls"
+"$script" handover other >"$root/log" 2>&1 || fail "handover: $(cat "$root/log")"
+[ "$(cat "$root/calls")" = "stop --dir $data" ] || fail "handover should stop this Roam: $(cat "$root/calls")"
+[ ! -f "$root/running" ] && [ "$(cat "$data/roam-host-owner")" = other ] || fail "handover should leave Roam stopped and the folder given"
+# From now on this Mac starts nothing on that folder, although its own hosts file
+# still says on (a checkout older than the move) and the other Mac cannot be reached
+# (asleep, off the tailnet, no route): the two-Mac case no probe can settle.
+: >"$root/calls"
+"$script" serve >"$root/log" 2>&1 &
+pid=$!
+sleep 2
+kill -0 "$pid" 2>/dev/null || fail "serve on a folder given away should stay up, not exit: $(cat "$root/log")"
+[ ! -s "$root/calls" ] || fail "started Roam on a folder given away: $(cat "$root/calls")"
+[ "$(grep -c 'belongs to other' "$root/log")" = 1 ] || fail "should say whose folder it is, once"
+pkill -P "$pid" 2>/dev/null || true
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+touch "$root/running"
+rm -f "$root/tty"
+/usr/bin/script -q "$root/tty" "$script" link >/dev/null 2>&1 && fail "link should refuse on a folder given away"
+grep -q 'belongs to other' "$root/tty" || fail "link on a folder given away: $(cat "$root/tty")"
+rm "$root/running"
+"$script" route on >"$root/log" 2>&1 && fail "route on should refuse on a folder given away"
+[ ! -s "$root/calls" ] && [ ! -f "$root/tailscale-calls" ] || fail "a folder given away reached pi-roam or Serve"
+# The copy, on the other Mac: the same folder, the same file. Both Macs run this
+# script at once, each with its own hosts file saying it is on, neither able to
+# reach the other. Only the Mac the folder names starts; here, twenty rounds of both.
+for _ in 1 2 3 4 5; do
+  : >"$root/calls"
+  # The second Mac: its own hostname stub ahead on PATH, its own hosts (it is on).
+  mkdir -p "$root/b/bin" "$root/b/app"
+  printf '%s\n' '#!/bin/sh' "echo other" >"$root/b/bin/hostname"
+  chmod +x "$root/b/bin/hostname"
+  [ -e "$root/b/app/plugin" ] || cp -R "$app/plugin" "$app/1.12.0" "$root/b/app/"
+  printf '%s\n' "mac 1.12.0 off" "other 1.12.0 on" "legacy-owner mac" >"$root/b/app/hosts"
+  "$script" serve >"$root/log.a" 2>&1 &
+  a=$!
+  PATH="$root/b/bin:$PATH" ROAM_HOST_APP="$root/b/app" "$script" serve >"$root/log.b" 2>&1 &
+  b=$!
+  wait "$b" || fail "the Mac the folder names should start: $(cat "$root/log.b")"
+  sleep 0.3
+  kill -0 "$a" 2>/dev/null || fail "the Mac that gave the folder away should idle"
+  [ "$(grep -c '^server ' "$root/calls")" = 1 ] || fail "two Macs, one folder: $(grep -c '^server ' "$root/calls") Roams started"
+  pkill -P "$a" 2>/dev/null || true
+  kill "$a" 2>/dev/null || true
+  wait "$a" 2>/dev/null || true
+done
+# A folder nobody owns yet, two Macs that both think they are on, started together:
+# exactly one claims it.
+for _ in 1 2 3 4 5; do
+  rm "$data/roam-host-owner"
+  : >"$root/calls"
+  "$script" serve >"$root/log.a" 2>&1 &
+  a=$!
+  PATH="$root/b/bin:$PATH" ROAM_HOST_APP="$root/b/app" "$script" serve >"$root/log.b" 2>&1 &
+  b=$!
+  sleep 1.5
+  [ "$(grep -c '^server ' "$root/calls")" = 1 ] || fail "unowned folder, two Macs: $(grep -c '^server ' "$root/calls") Roams started"
+  for p in "$a" "$b"; do
+    pkill -P "$p" 2>/dev/null || true
+    kill "$p" 2>/dev/null || true
+    wait "$p" 2>/dev/null || true
+  done
+done
+# A folder with Roam's data and no owner file (the one that exists today, or a copy
+# of it made without handover) is the legacy owner's on every Mac: the other Mac,
+# on although it is, starts nothing on it; the legacy owner starts and marks it.
+rm "$data/roam-host-owner"
+mkdir "$data/server"
+: >"$root/calls"
+PATH="$root/b/bin:$PATH" ROAM_HOST_APP="$root/b/app" "$script" serve >"$root/log" 2>&1 &
+pid=$!
+sleep 2
+kill -0 "$pid" 2>/dev/null || fail "the other Mac should idle on an unmarked folder with data: $(cat "$root/log")"
+[ ! -s "$root/calls" ] && [ ! -e "$data/roam-host-owner" ] || fail "the other Mac took an unmarked folder with data"
+grep -q 'belongs to mac' "$root/log" || fail "should say the unmarked folder is the legacy owner's"
+pkill -P "$pid" 2>/dev/null || true
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+"$script" serve >"$root/log" 2>&1 || fail "the legacy owner should start on its unmarked folder"
+[ "$(cat "$data/roam-host-owner")" = mac ] || fail "the legacy owner should mark its folder"
+# Without a legacy-owner line such a folder runs nowhere.
+rm "$data/roam-host-owner"
+printf '%s\n' "mac 1.12.0 on" "other 1.11.0 off" >"$app/hosts"
+"$script" serve >"$root/log" 2>&1 && fail "an unmarked folder with data and no legacy owner should be refused"
+hosts 1.12.0 on 1.11.0 off
+rmdir "$data/server"
+
+# An owner file that names no Mac stops every start; it is never overwritten.
+echo 'not a host!' >"$data/roam-host-owner"
+"$script" serve >"$root/log" 2>&1 && fail "an unreadable owner file should be refused"
+grep -q 'does not name a Mac' "$root/log" || fail "should say the owner file is unreadable"
+echo mac >"$data/roam-host-owner"
+: >"$root/calls"
 
 # The standing Roam cannot be moved off the port the other Mac asks, and a trial
 # (its own data folder) cannot sit on it. A trial is outside hosts' on/off and asks no other Mac.

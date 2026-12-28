@@ -42,29 +42,41 @@ line per Mac:
 - **On or off.** Both host overlays declare the same LaunchAgent, so `mise run up` loads it on both. On a Mac that is
   off, `serve` starts nothing and stays up (KeepAlive has nothing to restart); the log says once which Mac is on.
   `link` and `route on` refuse there. More than one `on`, a Mac listed twice or a malformed line stops every command.
-- **The other Mac is asked too.** Where the Roam may run, `serve` first asks each other listed Mac on port 18850 at
-  the name Tailscale has for it, and waits while one answers; `link` refuses. This covers a Mac whose checkout is
-  older than the edit, or whose Roam nobody stopped. It cannot see a Mac that is asleep or off the tailnet: stop the
-  old Roam before turning the new one on.
+- **The data folder names its Mac.** `roam-host-owner` in the data folder holds one hostname: the only Mac where a
+  Roam may start on that folder or on any copy of it. `serve` idles and `link` and `route on` refuse anywhere else,
+  whatever that Mac's `hosts` says and whether or not the Macs can reach each other. A new folder becomes the Mac's
+  that first starts on it. A folder that holds Roam's data and no such file is from before the file existed and
+  belongs to `legacy-owner` in `hosts` on every Mac alike, so an unmarked copy of it starts nowhere else.
+  `roam-host handover <Mac>`, run on the owner, renames the owner and then stops the Roam running there; under
+  KeepAlive `serve` comes back and idles. This is what keeps two Roams off one set of data: an old checkout, a
+  sleeping Mac or a missing route cannot undo it.
+- **The other Mac is asked too.** Where the Roam may run, `serve` also asks each other listed Mac on port 18850 at
+  the name Tailscale has for it, and waits while one answers; `link` refuses. This is a second check, not the
+  guarantee: it catches a Roam left running by hand, and cannot see a Mac that is asleep or off the tailnet.
 - **The port is part of it.** The standing Roam (the default data folder) always uses 18850, the port the other Mac
   asks. A trial Roam is one with its own `ROAM_HOST_DIR` and its own `ROAM_HOST_PORT`; it is outside `hosts`' on/off
-  and may run anywhere, on made-up data.
+  and may run anywhere, on made-up data. It has an owner file like any other folder.
 
-`serve` reads `hosts` once, at its start. Moving the hub, in order:
+What the owner file cannot stop: someone editing or deleting it by hand, or running `pi-roam` on a copy without
+this wrapper.
+
+`serve` reads `hosts` and the owner once, at its start. Moving the hub, in order:
 
 ```sh
-# old Mac: stop Roam and keep it stopped
-launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host
+# old Mac: give the folder away; this also stops its Roam, which then stays down
+mise/scripts/roam-host handover <new Mac>
 mise/scripts/roam-host route off
-# in the repository: the old Mac's line off, the new Mac's on; land it, and pull on both Macs
-# new Mac, after the data folder is copied:
+# copy the data folder to the new Mac (the owner file goes with it)
+# in the repository: the old Mac's line off, the new Mac's on; land it, and pull on the new Mac
+# new Mac:
 mise/scripts/roam-host install
 launchctl kickstart -k gui/$(id -u)/dev.mise.com.megadots.roam-host
 mise/scripts/roam-host route on
 ```
 
-Going back is the same with the Macs swapped; 1.12.0 changes stored formats, so the old Mac goes back to its own
-untouched data folder, never to a copy 1.12.0 has opened.
+Going back: stop the new Mac's Roam, write the old Mac's hostname into the **old** Mac's own `roam-host-owner`, turn
+its line on again and kickstart it. 1.12.0 changes stored formats, so the old Mac goes back to its own untouched
+folder, never to a copy 1.12.0 has opened; what was said on the new Mac meanwhile stays there.
 
 ## Node
 
@@ -111,9 +123,10 @@ Then sign in one model: Settings → + New → Model provider.
   Tailscale as long as it takes, and `link`, because `pi-roam start` is the only way to ask for an owner link and it
   starts a Roam when none runs. Both refuse under Funnel and pass the address and the port. A new command that may
   start Roam does the same.
-- **The standing Roam runs on one Mac.** Only where `hosts` says on, only on port 18850, and not while another listed
-  Mac answers there ("Two Macs"). `serve` and `link` are the two commands that can start one and both check all
-  three; `route on` checks the first, because a route is what the other Mac sees. A new command that may start Roam
+- **A data folder runs on one Mac.** Only on the Mac its `roam-host-owner` names; the standing Roam also only where
+  `hosts` says on, only on port 18850, and not while another listed Mac answers there ("Two Macs"). `serve` and
+  `link` are the two commands that can start one and both check all four; `route on` checks the owner and `hosts`,
+  because a route is what the other Mac sees. Nothing but `handover` and a first start writes the owner file. A new command that may start Roam
   or add a route does the same.
 - **Roam's Node floor is met before npm or Roam runs** ("Node").
 
