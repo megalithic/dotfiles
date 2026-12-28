@@ -1154,17 +1154,12 @@ run = "${DOTFILES_DIR:-$HOME/.dotfiles}/bin/helium-1password-trust"
 # from the dotfiles template's scripts/ dir, so template edits apply to
 # every consuming repo immediately. Generation also syncs the project's
 # .worktreeinclude copy-ignored allowlist that `rwt new` seeds from. Run from a
-# project root: `mise run gen:shopify`, `mise run gen:elixir -- /path`.
+# project root: `mise run gen:elixir` or `mise run gen:elixir -- /path`.
 # Template helper lives in repo bin/ (linked onto PATH).
 [tasks."gen:elixir"]
 description = "Generate the elixir mise stub at [target-dir]/.config/mise.toml (default: cwd); scripts run from dotfiles"
 dir = "{{cwd}}"
 run = "mise-tmpl-gen elixir"
-
-[tasks."gen:shopify"]
-description = "Generate the shopify mise stub at [target-dir]/.config/mise.toml (default: cwd); scripts run from dotfiles"
-dir = "{{cwd}}"
-run = "mise-tmpl-gen shopify"
 
 # Global task: apply per-worktree DB/port isolation to a Phoenix project.
 # Run from a project root: `mise run elixir-worktree-isolation` (dry-run)
