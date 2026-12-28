@@ -728,6 +728,13 @@ held=$!
 cd - >/dev/null
 sleep 0.3
 refused "under a relative path from the folder above"
+# A program of its own (no interpreter before it): the path is the line's first word.
+# (A copy of a system program is killed at start here, so one is run under that name.)
+(exec -a "$pin/node_modules/.bin/native" /bin/sleep 300) &
+held=$!
+sleep 0.3
+[[ "$(ps -p "$held" -o command=)" == "$pin/node_modules/.bin/native "* ]] || fail "the fixture should be listed with its path first"
+refused "as a program of its own"
 # As Roam's workers are named: a file below the package, after an interpreter's flags.
 mkdir -p "$pin/node_modules/@earendil-works/pi-roam/dist"
 cp "$pin/node_modules/.bin/held" "$pin/node_modules/@earendil-works/pi-roam/dist/worker.js"

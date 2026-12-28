@@ -272,8 +272,9 @@ in_pin() {
       [[ "$(physical "$cand")" != "$3" ]] || return 0
       elsewhere=1
     fi
-    [[ $head == *" "* ]] || break
-    head="${head% *}"
+    # Word by word, down to the whole line: the path may be the command's first word.
+    [[ -n $head ]] || break
+    if [[ $head == *" "* ]]; then head="${head% *}"; else head=""; fi
   done
   # A relative path and no working folder to read it against (the process is gone
   # since the list was read, or is not ours to ask): ours while it lives.
