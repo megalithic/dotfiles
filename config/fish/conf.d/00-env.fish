@@ -10,12 +10,17 @@ set -gx MISE_ENV (hostname -s)
 # Clickable stacktraces (Phoenix dev / browser devtools); Hammerspoon picks the nvim.
 set -gx PLUG_EDITOR "hammerspoon://nvim-open?file=__FILE__&line=__LINE__"
 
-command -sq mise; or return
-
-if status is-interactive
-    mise activate fish | source
-else if status is-login
-    # One-shot env, no prompt hooks. Not `mise activate --shims`: shims/pi
-    # would shadow the ~/.local/bin/pi wrapper.
-    mise env -s fish | source
+if command -sq mise
+    if status is-interactive
+        mise activate fish | source
+    else if status is-login
+        # One-shot env, no prompt hooks. Not `mise activate --shims`: shims/pi
+        # would shadow the ~/.local/bin/pi wrapper.
+        mise env -s fish | source
+    end
 end
+
+# Tools mise doesn't manage go last, each only when installed: appended, so
+# they never shadow a mise tool or anything above. Without mise too, like the
+# fish_add_path line at the top.
+test -d ~/.blood/bin; and fish_add_path -gaP ~/.blood/bin

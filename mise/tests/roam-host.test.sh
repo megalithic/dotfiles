@@ -50,6 +50,7 @@ printf '%s\n' '#!/bin/sh' \
   '--version) echo 1.11.0 ;;' \
   "status) [ -f '$root/running' ] ;;" \
   "server) echo \"\$* address=\${ROAM_HOST_ADDRESS:-} mise=\${FROM_MISE:-} home=\$HOME\" >>'$root/calls'" \
+  "  echo \"\$PATH\" >'$root/server-path'" \
   "  echo 'Pi Roam on x, port 1. Open http://127.0.0.1:1/_pi-roam/sign-in/owner/#$secret' ;;" \
   "start) echo \"\$* address=\${ROAM_HOST_ADDRESS:-}\" >>'$root/calls'" \
   "  echo 'Pi Roam on x, port 18850. Open http://127.0.0.1:18850/_pi-roam/sign-in/owner/#$secret' ;;" \
@@ -88,6 +89,18 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 grep -q 'sign-in/owner/<hidden' "$root/log" || fail "the start line should be logged without its link"
 grep -q "$secret" "$root/log" && fail "the owner link reached the log"
+
+# The PATH Roam's agents get: mise's, then the mise shims, then ~/.blood/bin (a tool
+# mise does not manage) only when it is installed, last, so it shadows nothing.
+shims="$HOME/.local/share/mise/shims"
+[[ $(cat "$root/server-path") == "$bin:"*":$shims" ]] || fail "PATH without ~/.blood/bin: $(cat "$root/server-path")"
+mkdir -p "$HOME/.blood/bin"
+"$script" serve >"$root/log" 2>&1 || fail "serve with ~/.blood/bin"
+[[ $(cat "$root/server-path") == "$bin:"*":$shims:$HOME/.blood/bin" ]] ||
+  fail "~/.blood/bin should come last, after the shims: $(cat "$root/server-path")"
+rmdir "$HOME/.blood/bin"
+"$script" serve >"$root/log" 2>&1 || fail "serve after ~/.blood/bin went away"
+[[ $(cat "$root/server-path") != *.blood* ]] || fail "~/.blood/bin on PATH while absent: $(cat "$root/server-path")"
 
 # Another Roam holds the data folder: wait, start nothing.
 rm "$root/calls"
