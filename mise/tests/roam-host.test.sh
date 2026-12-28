@@ -13,7 +13,9 @@ plugin_src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../tools/roam-host" && pwd)"
 real_home="$HOME"
 root="$(mktemp -d)"
 [[ -n $root && -d $root ]] || exit 1
+held=""
 cleanup() {
+  [[ -z $held ]] || kill "$held" 2>/dev/null || true
   if [ -x /usr/bin/trash ]; then /usr/bin/trash "$root"; else trash "$root"; fi
 }
 trap cleanup EXIT
@@ -657,5 +659,161 @@ ROAM_HOST_DIR="$HOME/trial" ROAM_HOST_PORT=18851 "$script" serve >"$root/log" 2>
 grep -q "^server --dir $HOME/trial --port 18851 address=$name:18851 " "$root/calls" || fail "trial: $(cat "$root/calls")"
 [ ! -s "$root/curl-calls" ] || fail "a trial asked the other Mac"
 rm "$root/peer-up"
+
+# --- install under a running Roam -------------------------------------------
+
+# npm ci deletes the pin's node_modules and fills it again. While anything runs
+# from that folder (here a real process started from it, as Roam and its workers
+# are), install runs no npm: the standing install refuses and names the pid, a
+# trial install uses what is there and only makes its data folder.
+pin="$app/1.12.0"
+printf '%s\n' '#!/bin/sh' 'while :; do sleep 0.2; done' >"$pin/node_modules/.bin/held"
+chmod +x "$pin/node_modules/.bin/held"
+hold() {
+  "$1/node_modules/.bin/held" server --dir "$HOME/elsewhere" &
+  held=$!
+  sleep 0.3
+}
+release() {
+  kill "$held" 2>/dev/null || true
+  wait "$held" 2>/dev/null || true
+}
+hold "$pin"
+: >"$root/calls"
+echo changed >"$data/plugins/roam-host-address/plugin.ts"
+"$script" install >"$root/log" 2>&1 && fail "install should refuse while a Roam runs from its pin folder"
+grep -q "a Roam runs or is starting from $pin (pid $held)" "$root/log" || fail "should name the pin and the pid: $(cat "$root/log")"
+grep -q 'launchctl bootout' "$root/log" || fail "should say how to stop it"
+[ ! -s "$root/calls" ] || fail "npm ran under a running Roam: $(cat "$root/calls")"
+[ "$(cat "$data/plugins/roam-host-address/plugin.ts")" = changed ] || fail "a refused install changed the data folder"
+rm -rf "$HOME/trial2"
+ROAM_HOST_DIR="$HOME/trial2" ROAM_HOST_PORT=18852 "$script" install >"$root/log" 2>&1 ||
+  fail "a trial install under a running Roam should use the install that is there: $(cat "$root/log")"
+grep -q 'its install is used as it is, no npm ci' "$root/log" || fail "trial under a running Roam: $(cat "$root/log")"
+[ ! -s "$root/calls" ] || fail "npm ran for a trial under a running Roam: $(cat "$root/calls")"
+cmp -s "$plugin_src/plugin/server.ts" "$HOME/trial2/plugins/roam-host-address/server.ts" || fail "the trial's data folder was not made"
+# The same pin folder reached through a link is the same folder.
+ln -s "$app" "$root/app-link"
+ROAM_HOST_APP="$root/app-link" "$script" install >"$root/log" 2>&1 && fail "install should refuse through a link to the pin folder"
+[ ! -s "$root/calls" ] || fail "npm ran through a link: $(cat "$root/calls")"
+release
+# However the running Roam's own path spells the folder: through a link, through a
+# link with a space in its name, or relative to the folder it was started in.
+refused() {
+  "$script" install >"$root/log" 2>&1 && fail "install should refuse under a Roam started $1"
+  grep -q "(pid $held)" "$root/log" || fail "a Roam started $1 should be named: $(cat "$root/log")"
+  [ ! -s "$root/calls" ] || fail "npm ran under a Roam started $1: $(cat "$root/calls")"
+  release
+}
+hold "$root/app-link/1.12.0"
+refused "through a link"
+mkdir "$root/with space"
+ln -s "$pin" "$root/with space/the pin"
+hold "$root/with space/the pin"
+refused "through a link with spaces"
+# (Started as a plain background job: an exec'd one is listed under its absolute path.)
+cd "$root"
+"./with space/the pin/node_modules/.bin/held" server &
+held=$!
+cd - >/dev/null
+sleep 0.3
+ps -p "$held" -o command= | grep -q ' \./with space/' || fail "the fixture should be listed under its relative path"
+refused "through a relative link with spaces"
+cd "$pin"
+node_modules/.bin/held server &
+held=$!
+cd - >/dev/null
+sleep 0.3
+refused "under a relative path"
+cd "$app"
+./1.12.0/node_modules/.bin/held server &
+held=$!
+cd - >/dev/null
+sleep 0.3
+refused "under a relative path from the folder above"
+# A program of its own (no interpreter before it): the path is the line's first word.
+# (A copy of a system program is killed at start here, so one is run under that name.)
+(exec -a "$pin/node_modules/.bin/native" /bin/sleep 300) &
+held=$!
+sleep 0.3
+[[ "$(ps -p "$held" -o command=)" == "$pin/node_modules/.bin/native "* ]] || fail "the fixture should be listed with its path first"
+refused "as a program of its own"
+# As Roam's workers are named: a file below the package, after an interpreter's flags.
+mkdir -p "$pin/node_modules/@earendil-works/pi-roam/dist"
+cp "$pin/node_modules/.bin/held" "$pin/node_modules/@earendil-works/pi-roam/dist/worker.js"
+/bin/sh "$pin/node_modules/@earendil-works/pi-roam/dist/worker.js" &
+held=$!
+sleep 0.3
+refused "as a worker"
+# A start that is still waiting has no Roam yet (here serve waits for Tailscale):
+# install sees its marker and runs no npm. An install that runs holds a start back:
+# serve waits for it, and starts once it is done.
+hosts 1.12.0 on 1.11.0 off
+touch "$root/no-tailscale"
+"$script" serve >"$root/log.s" 2>&1 &
+pid=$!
+sleep 1.5
+"$script" install >"$root/log" 2>&1 && fail "install should refuse while a start is pending"
+grep -q "starting from $pin (pid $pid)" "$root/log" || fail "should name the pending start: $(cat "$root/log")"
+[ ! -s "$root/calls" ] || fail "npm ran under a pending start: $(cat "$root/calls")"
+rm "$root/no-tailscale"
+wait "$pid" || fail "the waiting serve should start: $(cat "$root/log.s")"
+# serve's marker stays for the Roam it became; that one is gone, so the next install clears it.
+[ -z "$(find "$pin" -maxdepth 1 -name '.roam-host-install.*')" ] || fail "a refused install left its marker: $(ls -A "$pin")"
+: >"$root/calls"
+printf '%s\n' '#!/bin/sh' "echo \"npm \$* in \$PWD\" >>'$root/calls'" "while [ -f '$root/npm-slow' ]; do sleep 0.1; done" >"$bin/npm"
+touch "$root/npm-slow"
+"$script" install >"$root/log" 2>&1 &
+ipid=$!
+sleep 1.5
+"$script" install >"$root/log.2" 2>&1 && fail "a second install should refuse while one runs"
+grep -q "another roam-host install runs in $pin (pid $ipid)" "$root/log.2" || fail "second install: $(cat "$root/log.2")"
+"$script" serve >"$root/log.s" 2>&1 &
+pid=$!
+sleep 1.5
+kill -0 "$pid" 2>/dev/null || fail "serve should wait for a running install: $(cat "$root/log.s")"
+grep -q '^server ' "$root/calls" && fail "Roam started while npm filled its folder: $(cat "$root/calls")"
+[ "$(grep -c 'an install runs' "$root/log.s")" = 1 ] || fail "serve should say once that it waits for the install"
+rm -f "$root/tty"
+touch "$root/running"
+/usr/bin/script -q "$root/tty" "$script" link >/dev/null 2>&1 && fail "link should refuse while an install runs"
+grep -q 'an install runs' "$root/tty" || fail "link under an install: $(cat "$root/tty")"
+rm "$root/running" "$root/npm-slow"
+wait "$ipid" || fail "the slow install: $(cat "$root/log")"
+wait "$pid" || fail "serve after the install: $(cat "$root/log.s")"
+[ "$(grep -c '^npm ci' "$root/calls")" = 1 ] && [ "$(grep -c '^server ' "$root/calls")" = 1 ] && ! grep -q '^start' "$root/calls" ||
+  fail "one npm ci, then one start: $(cat "$root/calls")"
+"$script" install >"$root/log" 2>&1 || fail "install after the Roam is gone: $(cat "$root/log")"
+[ -z "$(find "$pin" -maxdepth 1 -name '.roam-host-*')" ] || fail "pin markers left behind: $(ls -A "$pin")"
+: >"$root/calls"
+hold "$pin"
+# A trial with nothing installed cannot borrow what is not there.
+mv "$pin/node_modules/.bin/pi-roam" "$pin/node_modules/.bin/pi-roam.away"
+ROAM_HOST_DIR="$HOME/trial2" ROAM_HOST_PORT=18852 "$script" install >"$root/log" 2>&1 && fail "a trial should not pass without pi-roam"
+mv "$pin/node_modules/.bin/pi-roam.away" "$pin/node_modules/.bin/pi-roam"
+[ ! -s "$root/calls" ] || fail "npm ran: $(cat "$root/calls")"
+release
+# Not running: both install, npm ci in the pin folder, and the plugin is put right.
+"$script" install >"$root/log" 2>&1 || fail "install once nothing runs from the pin folder: $(cat "$root/log")"
+ROAM_HOST_DIR="$HOME/trial2" ROAM_HOST_PORT=18852 "$script" install >"$root/log" 2>&1 || fail "trial install once nothing runs"
+[ "$(grep -c "^npm ci --ignore-scripts --no-audit --no-fund in $pin\$" "$root/calls")" = 2 ] || fail "npm ci: $(cat "$root/calls")"
+cmp -s "$plugin_src/plugin/plugin.ts" "$data/plugins/roam-host-address/plugin.ts" || fail "install should put the plugin right"
+[ -z "$(find "$data/plugins" -name '*.new*')" ] || fail "install left a half-written plugin file"
+# Another version's Roam runs from its own folder (the upgrade: the old one keeps
+# running while the new one is installed beside it): that does not stop this install.
+cp "$pin/node_modules/.bin/held" "$app/node_modules/.bin/held"
+hold "$app"
+: >"$root/calls"
+"$script" install >"$root/log" 2>&1 || fail "another pin folder's Roam should not stop this install: $(cat "$root/log")"
+[ "$(cat "$root/calls")" = "npm ci --ignore-scripts --no-audit --no-fund in $pin" ] || fail "npm ci beside another pin: $(cat "$root/calls")"
+release
+# A process list that cannot be read is no answer.
+printf '%s\n' '#!/bin/sh' 'exit 1' >"$bin/ps"
+chmod +x "$bin/ps"
+: >"$root/calls"
+"$script" install >"$root/log" 2>&1 && fail "install should refuse when it cannot list processes"
+grep -q 'cannot list processes' "$root/log" || fail "should say it cannot list processes: $(cat "$root/log")"
+[ ! -s "$root/calls" ] || fail "npm ran without a process list"
+rm "$bin/ps"
 
 echo "roam-host: ok"

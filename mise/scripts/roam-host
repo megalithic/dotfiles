@@ -13,7 +13,9 @@
 # `handover` renames it, and from then on this Mac's Roam stays down whatever its
 # checkout says and whether or not the other Mac can be reached.
 #
-#   roam-host install       install the pinned Roam, make the data folder, copy the address plugin
+#   roam-host install       install the pinned Roam, make the data folder, copy the address plugin;
+#                           refused while a Roam runs or is starting from that pin (a trial then
+#                           only gets its folder)
 #   roam-host serve         launchd's entry (com.megadots.roam-host): run Roam in the foreground
 #   roam-host route on|off  add or remove the tailnet HTTPS route to it
 #   roam-host status        Roam's state, the route, and what it answers locally and over the tailnet
@@ -162,19 +164,23 @@ pending_pids() {
     if alive "${f##*.}"; then echo "${f##*.}"; else rm -f "$f"; fi
   done
 }
-# $1 = keep: the marker outlives this shell (serve, which execs Roam).
+# $1 = keep: the marker outlives this shell (serve, which execs Roam and lifts the trap).
 pending() {
   pending_pids >/dev/null
   marker="$dir/roam-host-pending.$$"
   : >"$marker"
-  [[ ${1-} == keep ]] || trap 'rm -f "$marker"' EXIT
+  [[ ${1-} == keep ]] || trap drop_marks EXIT
+}
+drop_marks() {
+  [[ -z $marker ]] || rm -f "$marker"
+  [[ -z ${pin_marker-} ]] || rm -f "$pin_marker"
 }
 
 # Stay down without looping under KeepAlive. What made us idle is read again only at
 # the next start (a login, or launchctl kickstart -k), never by itself.
 idle() {
   echo "roam-host: $1; not starting" >&2
-  [[ -z $marker ]] || rm -f "$marker"
+  drop_marks
   while :; do sleep "$wait"; done
 }
 
@@ -203,6 +209,97 @@ node_floor() {
     return 0
   fi
   die "Node ${have#v} is older than $n1.$n2.$n3, which Pi Roam $version needs. Run: mise upgrade node (mise run up does it too), then: mise/scripts/roam-host install"
+}
+
+# What `npm ci` must never run under: it deletes the pin's node_modules before it
+# fills it again. Two things say the folder is in use, and install asks both.
+#
+# 1. The process list (command lines only, never an environment): whatever names a
+#    path under the pin's node_modules, which is Roam itself
+#    (node <pin>/node_modules/.bin/pi-roam server ...) and its workers
+#    (<pin>/node_modules/@earendil-works/pi-roam/dist/worker.js), whatever data folder
+#    they serve; `pi-roam status` cannot answer this, it knows one data folder. Each
+#    such path's folder is resolved to the folder itself: a link, a path with
+#    spaces, a relative path (against the process's working folder; when that
+#    cannot be read it counts as this pin's: an install too many is refused, never
+#    one too few). A process list that cannot be read is no answer: stop.
+# 2. Markers in the pin folder, named for a pid, as in the data folder: a command
+#    that may start Roam (serve, link) leaves .roam-host-start.<pid> and then looks
+#    for an install; install leaves .roam-host-install.<pid> and then looks for
+#    starts. Whoever comes second sees the other, so a serve that waits (for
+#    Tailscale, for the other Mac) is seen before its Roam exists, and no Roam
+#    starts from a folder npm is filling. `serve` execs Roam, which keeps the pid.
+pin_marker=""
+pin_pids() {
+  local f p
+  for f in "$pin"/.roam-host-"$1".*; do
+    [[ -e $f ]] || continue
+    p="${f##*.}"
+    [[ $p != "$$" ]] || continue
+    if alive "$p"; then echo "$p"; else rm -f "$f"; fi
+  done
+}
+# $1 = start|install. Removed when this shell exits; serve lifts that just before
+# it execs Roam, so its marker stands for the running Roam.
+pin_mark() {
+  pin_marker="$pin/.roam-host-$1.$$"
+  : >"$pin_marker"
+  trap drop_marks EXIT
+}
+
+# Whether the Roam path on a command line is in this pin: $1 pid, $2 the line up to
+# "node_modules/", $3 the pin folder itself. The path may hold spaces and may be
+# relative, so every ending of the line that starts a word is asked, as it stands
+# when absolute and against the process's working folder when not. A relative path
+# whose working folder cannot be read counts as ours, unless an ending named
+# another folder.
+in_pin() {
+  local head="$2" cand cwd="" elsewhere="" last="${2##* }"
+  # Only a path whose last word is not absolute can be relative.
+  if [[ $last != /* ]]; then
+    cwd="$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | /usr/bin/sed -n 's/^n//p' | head -1)" || cwd=""
+  fi
+  while :; do
+    cand="${2:${#head}}"
+    cand="${cand# }"
+    if [[ -z $cand ]]; then
+      # Nothing before node_modules/ in its word: the working folder itself.
+      [[ -n $head && $head != *" " ]] || cand="$cwd"
+    elif [[ $cand != /* ]]; then
+      [[ -z $cwd ]] || cand="$cwd/$cand"
+    fi
+    if [[ $cand == /* && -d $cand ]]; then
+      [[ "$(physical "$cand")" != "$3" ]] || return 0
+      elsewhere=1
+    fi
+    # Word by word, down to the whole line: the path may be the command's first word.
+    [[ -n $head ]] || break
+    if [[ $head == *" "* ]]; then head="${head% *}"; else head=""; fi
+  done
+  # A relative path and no working folder to read it against (the process is gone
+  # since the list was read, or is not ours to ask): ours while it lives.
+  [[ $last != /* && -z $cwd && -z $elsewhere ]] && ps -p "$1" >/dev/null 2>&1
+}
+
+pin_running() {
+  local list line pid before rest here pids=""
+  list="$(ps -axww -o pid=,command=)" || die "cannot list processes, so cannot tell whether a Roam runs from $pin"
+  here="$(physical "$pin")"
+  while read -r pid line; do
+    [[ $pid != "$$" ]] || continue
+    # Every node_modules/ the line names, not only the first.
+    before="" rest="$line"
+    while [[ $rest == *node_modules/* ]]; do
+      before+="${rest%%node_modules/*}"
+      if in_pin "$pid" "$before" "$here"; then
+        pids="${pids:+$pids }$pid"
+        break
+      fi
+      before+="node_modules/"
+      rest="${line:${#before}}"
+    done
+  done <<<"$list"
+  echo "$pids"
 }
 
 http_code() { curl -s -o /dev/null -m 10 -w '%{http_code}' "$@" || true; }
@@ -275,17 +372,46 @@ cmd_plugin() {
 
 cmd_install() {
   load_env
-  local pinned
+  local pinned running starting f to tmp
   [[ -f $pin/package-lock.json ]] || die "no package-lock.json in $pin"
   pinned="$(jq -r '.packages["node_modules/@earendil-works/pi-roam"].version // empty' "$pin/package-lock.json" 2>/dev/null)" || pinned=""
   [[ $pinned == "$version" ]] ||
     die "$hosts gives $me Pi Roam $version, but $pin/package-lock.json pins '${pinned}'"
   node_floor
-  (cd "$pin" && npm ci --ignore-scripts --no-audit --no-fund)
+  # npm ci deletes node_modules and fills it again: never under a Roam that runs
+  # from it or is about to, and never two at once. Mark first, then ask.
+  pin_mark install
+  running="$(pin_pids install)"
+  [[ -z $running ]] || die "another roam-host install runs in $pin (pid ${running//$'\n'/ }); try again when it is done"
+  # Starts are asked at once: one that marks itself from here on sees this install
+  # and waits, so it is not asked again after the slower look at the process list.
+  starting="$(pin_pids start)"
+  running="$(pin_running)" || exit 1
+  running="$(tr ' ' '\n' <<<"$starting $running" | awk 'NF && !seen[$0]++' | paste -sd' ' -)"
+  if [[ -z $running ]]; then
+    (cd "$pin" && npm ci --ignore-scripts --no-audit --no-fund)
+  elif [[ -n $is_standing ]]; then
+    die "a Roam runs or is starting from $pin (pid $running): npm ci would delete its node_modules under it. Stop every Roam that runs from it first (the standing one: launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host; only stopped, KeepAlive starts it again within seconds), then install, then start it again (launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.com.megadots.roam-host.plist)"
+  else
+    # A trial runs the same pinned Roam: the install is there and in use.
+    [[ -x $roam ]] || die "a Roam runs or is starting from $pin (pid $running), but $roam is missing; stop that Roam, then install"
+    echo "roam-host: a Roam runs or is starting from $pin (pid $running): its install is used as it is, no npm ci; only the trial's data folder is made"
+  fi
   [[ "$("$roam" --version)" == "$version" ]] || die "pi-roam is not $version"
   mkdir -p "$dir/plugins/roam-host-address"
   chmod 700 "$dir" "$dir/plugins" "$dir/plugins/roam-host-address"
-  cp -f "$app"/plugin/{plugin.json,plugin.ts,server.ts} "$dir/plugins/roam-host-address/"
+  # A Roam may run on this folder (an upgrade installs the next version beside it):
+  # a file that is already right is left alone, another is replaced in one step,
+  # through a file of this install's own.
+  for f in plugin.json plugin.ts server.ts; do
+    to="$dir/plugins/roam-host-address/$f"
+    cmp -s "$app/plugin/$f" "$to" && continue
+    tmp="$to.new.$$"
+    if ! { cp -f "$app/plugin/$f" "$tmp" && mv -f "$tmp" "$to"; }; then
+      rm -f "$tmp"
+      die "could not write $to"
+    fi
+  done
   echo "roam-host: Pi Roam $version installed; data in $dir"
 }
 
@@ -294,6 +420,14 @@ cmd_serve() {
   local why
   may_run || idle "$(not_here)"
   load_env
+  # An install may be filling the pin folder: mark this start, then wait for it.
+  pin_mark start
+  while [[ -n "$(pin_pids install)" ]]; do
+    [[ -n $announced ]] || echo "roam-host: an install runs in $pin; waiting for it" >&2
+    announced=1
+    sleep "$wait"
+  done
+  announced=""
   installed
   why="$(claim)" || exit 1
   [[ -z $why ]] || idle "$why"
@@ -327,6 +461,8 @@ cmd_serve() {
   [[ -z $why ]] || idle "$why"
   funnel_on "$host" && die "Funnel is on for port $port; refusing to start (tailscale funnel --https=$port off)"
   export ROAM_HOST_ADDRESS="$host:$port"
+  # Both markers now stand for the Roam this shell becomes.
+  trap - EXIT
   # Roam prints a one-time owner link at each start: keep it out of the log, whichever
   # stream it comes on. Nothing behind serve hides it again: what starts serve (launchd,
   # or an app in its place) hands Roam's output to the log as it is.
@@ -396,9 +532,12 @@ cmd_link() {
   [[ -t 1 ]] || die "link gives a one-time sign-in link: run it in your own terminal"
   load_env
   may_run || die "$(not_here)"
+  local host link peer why
+  pin_mark start
+  why="$(pin_pids install)"
+  [[ -z $why ]] || die "an install runs in $pin (pid ${why//$'\n'/ }); try again when it is done"
   installed
   node_floor
-  local host link peer why
   pending
   why="$(claim)" || exit 1
   [[ -z $why ]] || die "$why"

@@ -61,6 +61,33 @@ line per Mac:
   asks. A trial Roam is one with its own `ROAM_HOST_DIR` and its own `ROAM_HOST_PORT`; it is outside `hosts`' on/off
   and may run anywhere, on made-up data. It has an owner file like any other folder.
 
+## A trial beside the standing Roam
+
+A trial runs the same pinned Roam from the same `node_modules/` as the standing one; only its data folder and port
+are its own. `install` does two things: `npm ci` in the pin folder, which deletes `node_modules/` and fills it again,
+and the data folder with the address plugin. So while any Roam runs from this Mac's pin folder, `install` runs no
+`npm ci`: for the standing Roam it refuses and names the process, for a trial it uses the install that is there and
+only makes the trial's folder.
+
+```sh
+ROAM_HOST_DIR=~/roam-trial ROAM_HOST_PORT=18851 mise/scripts/roam-host install   # the folder; npm ci only when no Roam runs from the pin
+ROAM_HOST_DIR=~/roam-trial ROAM_HOST_PORT=18851 mise/scripts/roam-host serve     # in the foreground; Ctrl-C stops it
+```
+
+`install` asks two things before `npm ci`, and runs it only when both say the folder is free:
+
+- **The process list.** Any process whose command names a path under this pin's `node_modules/` (Roam itself and its
+  workers), whatever data folder it serves and however the path is spelled: through a link, with spaces, or relative
+  to the folder it was started in. When the list cannot be read, `install` stops.
+- **Markers in the pin folder.** A `serve` that is still waiting (for Tailscale, for the other Mac) has no Roam yet.
+  So `serve` and `link` leave `.roam-host-start.<pid>` in the pin folder and then look for an install; `install`
+  leaves `.roam-host-install.<pid>` and then looks for starts. Whoever comes second sees the other: under a pending
+  start `install` runs no `npm ci` (it refuses, or for a trial uses the install that is there), `serve` waits for a
+  running install, `link` refuses, and a second `install` refuses.
+
+Never run `npm ci` or `npm install` in a pin folder by hand, and never delete its `node_modules/`, while a Roam runs
+from it: nothing checks that.
+
 What the owner file cannot stop: someone editing or deleting it by hand, or running `pi-roam` on a copy without
 this wrapper.
 
@@ -87,7 +114,7 @@ folder, never to a copy 1.12.0 has opened; what was said on the new Mac meanwhil
 Roam names its own minimum Node (`engines.node` in its package, `>=26.15.1` for both pinned versions). `install`,
 `serve` and `link` read it from the pinned lockfile and compare it with the Node mise gives them, before npm or Roam
 runs. Below it they stop and say what to run: `mise upgrade node`, which `mise run up` also does, then
-`roam-host install`. The floor is not a mise pin: `node = "latest"` stays shared by everything else on both Macs, and
+`roam-host install` (with this Mac's Roam stopped, when one runs: "Upgrade"). The floor is not a mise pin: `node = "latest"` stays shared by everything else on both Macs, and
 a Mac's installed "latest" only moves when it is upgraded.
 
 ## Activate
@@ -140,6 +167,14 @@ Then sign in one model: Settings → + New → Model provider.
   handover. A new command that may start Roam or add a route marks itself the same way. A new command that may start Roam
   or add a route does the same.
 - **Roam's Node floor is met before npm or Roam runs** ("Node").
+- **Nothing rewrites what a running Roam runs from.** `npm ci` deletes the pin folder's `node_modules/` first, so
+  `install` runs it only when no process runs from that folder and no start is pending there, and a start waits for
+  an install ("A trial beside the standing Roam"). What `install` writes into a data folder (the address plugin) it
+  writes only when it differs, each file through a temporary file of its own, replaced in one step. Everything else
+  that changes a running Roam's data goes through the pinned `pi-roam` itself (`plugin`, `handover`'s stop); the
+  wrapper's own files there are `roam-host-owner` and `roam-host-pending.*`, which Roam does not read. A new command
+  that writes into a pin folder or a data folder keeps this, and a new command that may start Roam marks its start in
+  the pin folder as `serve` and `link` do.
 
 ## Why a plugin
 
@@ -188,8 +223,11 @@ trash ~/.dotfiles/tools/roam-host/node_modules
 ## Upgrade
 
 Add a folder named for the new version with a `package.json` that pins it, run `npm install --package-lock-only
---ignore-scripts` there, and change this Mac's line in `hosts`; then `roam-host install` and restart the agent. Remove
-a version's folder once no line names it. (1.11.0's pin is this folder itself, where it was installed before there
+--ignore-scripts` there, and change this Mac's line in `hosts`; then `roam-host install` and restart the agent. The
+Roam that runs meanwhile is the old version's, from its own folder, so this install does not touch it. Installing
+again into the folder a Roam runs from (the same version once more) is refused: stop it first with `launchctl
+bootout` ("Stop, start, remove"; merely stopped, KeepAlive starts it again within seconds), install, then `launchctl
+bootstrap`. Remove a version's folder once no line names it and no Roam runs from it. (1.11.0's pin is this folder itself, where it was installed before there
 were two.) Roam's stored format may change between
 releases; nothing here migrates or backs up the data folder.
 
@@ -216,7 +254,7 @@ mise run setup:pi-mega        # builds and signs ~/Applications/PiMega.app
 ## Test
 
 `mise run test:mise` runs `mise/tests/roam-host.test.sh`: a temp `HOME`, stubs for hostname, mise, Tailscale, npm,
-node, curl and pi-roam. It also reads the real `hosts` and pins: one Mac on, each version pinned with its Node floor.
+node, curl and pi-roam, and a real process started from the temp pin folder for `install`'s check. It also reads the real `hosts` and pins: one Mac on, each version pinned with its Node floor.
 `mise/tests/setup-pi-mega.test.sh` builds PiMega from a temp repository with stubs for blood, codesign, security and ps.
 
 What megabookpro still lacks to be the hub: `megabookpro.md`.
