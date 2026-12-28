@@ -78,6 +78,7 @@ printf '%s\n' '#!/bin/sh' \
   "server) echo \"\$* address=\${ROAM_HOST_ADDRESS:-} mise=\${FROM_MISE:-} home=\$HOME\" >>'$root/calls'" \
   "  echo \"\$PATH\" >'$root/server-path'" \
   "  echo 'Pi Roam on x, port 1. Open http://127.0.0.1:1/_pi-roam/sign-in/owner/#$secret'" \
+  "  echo 'warning: open http://127.0.0.1:1/_pi-roam/sign-in/owner/#$secret' >&2" \
   "  if [ -f '$root/server-stays' ]; then touch '$root/running'; while [ -f '$root/running' ]; do sleep 0.1; done; fi ;;" \
   "start) echo \"\$* address=\${ROAM_HOST_ADDRESS:-}\" >>'$root/calls'" \
   "  echo 'Pi Roam on x, port 18850. Open http://127.0.0.1:18850/_pi-roam/sign-in/owner/#$secret' ;;" \
@@ -112,10 +113,12 @@ rm "$root/calls"
 [ "$(cat "$root/calls")" = "server --dir $data --port 18850 address=$name:18850 mise=yes home=$HOME" ] ||
   fail "server call: $(cat "$root/calls")"
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  grep -q hidden "$root/log" && break
+  [ "$(grep -c hidden "$root/log")" = 2 ] && break
   sleep 0.2
 done
-grep -q 'sign-in/owner/<hidden' "$root/log" || fail "the start line should be logged without its link"
+grep -q 'Pi Roam on x.*sign-in/owner/<hidden' "$root/log" || fail "the start line should be logged without its link"
+# Roam's stderr goes to the same log: a link there is hidden too.
+grep -q 'warning: .*sign-in/owner/<hidden' "$root/log" || fail "a link on stderr should be logged without its secret"
 grep -q "$secret" "$root/log" && fail "the owner link reached the log"
 
 # The PATH Roam's agents get: mise's, then the mise shims, then ~/.blood/bin (a tool

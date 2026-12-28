@@ -327,8 +327,10 @@ cmd_serve() {
   [[ -z $why ]] || idle "$why"
   funnel_on "$host" && die "Funnel is on for port $port; refusing to start (tailscale funnel --https=$port off)"
   export ROAM_HOST_ADDRESS="$host:$port"
-  # Roam prints a one-time owner link at each start: keep it out of the log.
-  exec "$roam" server --dir "$dir" --port "$port" > >(hide_link >&2)
+  # Roam prints a one-time owner link at each start: keep it out of the log, whichever
+  # stream it comes on. Nothing behind serve hides it again: what starts serve (launchd,
+  # or an app in its place) hands Roam's output to the log as it is.
+  exec "$roam" server --dir "$dir" --port "$port" > >(hide_link >&2) 2>&1
 }
 
 cmd_route() {

@@ -119,7 +119,8 @@ Then sign in one model: Settings → + New → Model provider.
 ## Invariants
 
 - **The owner link reaches a terminal or nothing.** It signs in as this Mac's owner. `link` is the only command that
-  prints it and refuses when its output is not a terminal. `serve` replaces it before the log. There is no general
+  prints it and refuses when its output is not a terminal. `serve` replaces it before the log, on both of Roam's
+  output streams, and nothing after `serve` hides it again. There is no general
   passthrough to `pi-roam` (bare `pi-roam` and `pi-roam start` print one): `plugin` passes only the plugin
   subcommands and replaces a link in captured output. A new command that runs `pi-roam` keeps this.
 - **Roam never starts without the tailnet name.** The plugin reads the name once, at start, so a Roam started
