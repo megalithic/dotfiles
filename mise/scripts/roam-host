@@ -120,7 +120,7 @@ owner() {
     read -r name <"$owner_file" || true
     [[ $name =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "$owner_file does not name a Mac; it must hold one hostname"
     echo "$name"
-  elif [[ -d $dir && -n "$(find "$dir" -mindepth 1 -maxdepth 1 ! -name plugins ! -name roam-host-owner.new -print -quit)" ]]; then
+  elif [[ -d $dir && -n "$(find "$dir" -mindepth 1 -maxdepth 1 ! -name plugins ! -name 'roam-host-owner*' -print -quit)" ]]; then
     [[ -n $legacy ]] || die "$dir holds data and no roam-host-owner, and $hosts names no legacy-owner"
     echo "$legacy"
   fi
@@ -134,8 +134,10 @@ claim() {
   name="$(owner)" || exit 1
   if [[ ! -e $owner_file && -d $dir && (-z $name || $name == "$me") ]]; then
     (set -o noclobber && echo "$me" >"$owner_file") 2>/dev/null || true
-    name="$(owner)" || exit 1
   fi
+  # Whatever was concluded above, the file decides once it exists: another start
+  # may have created it meanwhile.
+  [[ ! -e $owner_file ]] || name="$(owner)" || exit 1
   [[ $name == "$me" ]] ||
     echo "the data folder $dir belongs to ${name:-nobody} (roam-host handover, run on the Mac that owns it, gives it away)"
 }

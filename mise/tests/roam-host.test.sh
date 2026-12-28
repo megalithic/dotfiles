@@ -444,8 +444,9 @@ for _ in 1 2 3 4 5; do
   wait "$a" 2>/dev/null || true
 done
 # A folder nobody owns yet, two Macs that both think they are on, started together:
-# exactly one claims it.
-for _ in 1 2 3 4 5; do
+# exactly one claims it. (A start that read the folder as its own just before the
+# other created the file once started too: the file decides after the claim.)
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
   rm "$data/roam-host-owner"
   : >"$root/calls"
   "$script" serve >"$root/log.a" 2>&1 &
@@ -453,7 +454,8 @@ for _ in 1 2 3 4 5; do
   PATH="$root/b/bin:$PATH" ROAM_HOST_APP="$root/b/app" "$script" serve >"$root/log.b" 2>&1 &
   b=$!
   sleep 1.5
-  [ "$(grep -c '^server ' "$root/calls")" = 1 ] || fail "unowned folder, two Macs: $(grep -c '^server ' "$root/calls") Roams started"
+  [ "$(grep -c '^server ' "$root/calls")" = 1 ] ||
+    fail "unowned folder, two Macs: $(cat "$root/calls") / owner $(cat "$data/roam-host-owner") / $(cat "$root/log.a" "$root/log.b")"
   for p in "$a" "$b"; do
     pkill -P "$p" 2>/dev/null || true
     kill "$p" 2>/dev/null || true
