@@ -15,7 +15,7 @@ URLs, each behind the owner check (Caddy answers 403 to anyone else before any r
 - `https://<machine>.mess.sh/<anything else>`: redirects to the main hub, path and query kept.
 - `<alias>.mess.sh` (`mbp`, `wbp`) and `<x>.<alias>.mess.sh` redirect to the machine names.
 - `<name>.mess.sh` with a `hub`: redirects to its hub's canonical origin, path kept.
-- `<name>.mess.sh` with a `port` (`shade`, Pi Roam on workbookpro): proxied to that port of the machine's Tailscale
+- `<name>.mess.sh` with a `port` (`shade`, Pi Roam on megabookpro): proxied to that port of the machine's Tailscale
   Serve address, with `Host` kept, WebSockets upgraded and responses never buffered. No wildcard site.
 - `<name>.mess.sh` with a `to` (`mega` and `work`, to `shade`): redirects to `<to>.mess.sh`, path and query kept. It is a second
   address, not a second proxy, so the service keeps one origin and one sign-in, and moving the service changes only

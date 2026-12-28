@@ -304,6 +304,60 @@ Day to day under PiMega:
 - A crashed app (or `kill -9`) leaves Roam running; launchd starts the app again, and it takes that Roam (or a
   `roam-host serve` still waiting) over by its recorded pid instead of starting a second one.
 
+## Moving the standing Roam to megabookpro
+
+The move commit turns megabookpro on and workbookpro off in `hosts` and points `shade` in
+`home/.ultimate/extensions/mess/hubs.json` at megabookpro. Landing it starts and stops nothing: `serve` reads `hosts`
+only when it starts, and Caddy reads `hubs.json` only when it starts. PiMega is in place on megabookpro first
+("PiMega on megabookpro"), and Roam 1.12.0 is installed there (`roam-host install`).
+
+```sh
+# 1. workbookpro: give the folder away. This stops its Roam; its agent comes back and idles, whatever its checkout says.
+mise/scripts/roam-host handover megabookpro
+mise/scripts/roam-host route off          # megabookpro's serve waits for as long as anything answers on this Mac's :18850
+
+# 2. workbookpro: copy the data folder and the vault key folder beside it (one `.roam-host.secrets-key-*`; the trials'
+#    are `.roam-host-trial.*`). -a keeps the modes (0700, 0600); nothing is printed. megabookpro still idles:
+#    it must not start before this is done.
+rsync -a --exclude server.sock ~/.local/share/roam-host ~/.local/share/.roam-host.secrets-key-* megabookpro:.local/share/
+
+# 3. megabookpro: pull the move commit, only now. With megabookpro on and the folder still empty, a `serve` that
+#    started (a login, a crash) would begin a new, empty Roam. On workbookpro the commit may be on main at any time,
+#    before step 1 too: its running Roam keeps running, and a restarted one idles.
+git -C ~/.dotfiles pull --ff-only
+
+# 4. megabookpro: start. `serve` idles until it is started again, so PiMega's agent is restarted;
+#    then the tailnet route, then Caddy, which renders hubs.json at its start.
+launchctl kickstart -k gui/$(id -u)/dev.mise.com.megadots.pi-mega
+mise/scripts/roam-host route on
+launchctl kickstart -k gui/$(id -u)/dev.mise.com.megadots.caddy
+
+# 5. check
+mise/scripts/roam-host status             # megabookpro: running; local 200; tailnet 200
+for n in shade mega work; do curl -sL -o /dev/null -m 10 -w "$n %{http_code}\n" "https://$n.mess.sh/"; done   # 200 each
+```
+
+Nothing in the copy needs rewriting: `roam-host-owner` already says megabookpro (step 1 wrote it before the copy),
+the address plugin gets this Mac's tailnet name from `serve` at each start, and `shade.mess.sh` is in Roam's own
+Public address settings, which travel in the store. The vault key folder's name is a hash of the vault, not of the Mac.
+
+**The way back.** workbookpro's folder was only ever opened by 1.11.0; the one thing the move changed in it is
+`roam-host-owner`. What was said on megabookpro meanwhile stays there.
+
+```sh
+# megabookpro: stop PiMega and Roam with it, and take the route away (workbookpro's serve waits while it answers)
+launchctl bootout gui/$(id -u)/dev.mise.com.megadots.pi-mega
+mise/scripts/roam-host route off
+# revert the move commit, land it, pull on both Macs
+# workbookpro: take its own folder back and start
+echo workbookpro >~/.local/share/roam-host/roam-host-owner
+launchctl kickstart -k gui/$(id -u)/dev.mise.com.megadots.roam-host
+mise/scripts/roam-host route on
+# megabookpro: Caddy again, and PiMega, which idles
+launchctl kickstart -k gui/$(id -u)/dev.mise.com.megadots.caddy
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.com.megadots.pi-mega.plist
+```
+
 ## Test
 
 `mise run test:mise` runs `mise/tests/roam-host.test.sh`: a temp `HOME`, stubs for hostname, mise, Tailscale, npm,

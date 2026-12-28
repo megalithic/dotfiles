@@ -249,12 +249,12 @@ grep -q "address=$name:18850 mise=yes" "$root/calls" || fail "late address: $(ca
 
 # --- Two Macs: tools/roam-host/hosts ---------------------------------------
 
-# The real hosts file: the Mac that runs Roam today stays on its version and is the
-# only one on; each listed version has a pin that names it and its Node floor.
+# The real hosts file: megabookpro, the hub since the move, is the only Mac that is
+# on; each listed version has a pin that names it and its Node floor.
 real="$plugin_src/hosts"
-[ "$(awk '!/^[[:space:]]*(#|$)/ && $3 == "on" { print $1, $2 }' "$real")" = "workbookpro 1.11.0" ] ||
-  fail "hosts: workbookpro on 1.11.0 must be the only Mac that is on"
-[ "$(awk '$1 == "megabookpro" { print $2, $3 }' "$real")" = "1.12.0 off" ] || fail "hosts: megabookpro is 1.12.0, off"
+[ "$(awk '!/^[[:space:]]*(#|$)/ && $3 == "on" { print $1, $2 }' "$real")" = "megabookpro 1.12.0" ] ||
+  fail "hosts: megabookpro on 1.12.0 must be the only Mac that is on"
+[ "$(awk '$1 == "workbookpro" { print $2, $3 }' "$real")" = "1.11.0 off" ] || fail "hosts: workbookpro is 1.11.0, off"
 [ "$(awk '$1 == "legacy-owner" { print $2 }' "$real")" = workbookpro ] || fail "hosts: today's unmarked data folder is workbookpro's"
 while read -r host want _; do
   lockfile="$plugin_src/package-lock.json"
@@ -336,7 +336,7 @@ lock 1.12.0 '^26' >"$app/1.12.0/package-lock.json"
 grep -q "cannot read Pi Roam's Node floor" "$root/log" || fail "should say the floor is unreadable"
 lock 1.12.0 '>=26.15.1' >"$app/1.12.0/package-lock.json"
 
-# A Mac that is off (megabookpro before the move): serve starts nothing and stays
+# A Mac that is off (workbookpro since the move): serve starts nothing and stays
 # up, so KeepAlive has nothing to restart; it says why once. It does so before
 # anything is installed. link, in a terminal, and route on refuse.
 : >"$root/calls"

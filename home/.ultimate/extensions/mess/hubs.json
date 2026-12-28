@@ -4,7 +4,7 @@
   "names": {
     "mega": { "to": "shade" },
     "work": { "to": "shade" },
-    "shade": { "machine": "workbookpro", "port": 18850 }
+    "shade": { "machine": "megabookpro", "port": 18850 }
   },
   "machines": {
     "megabookpro": {

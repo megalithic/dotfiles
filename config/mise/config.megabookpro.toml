@@ -52,7 +52,7 @@ stdout_path = "~/Library/Logs/voxl/stdout.log"
 stderr_path = "~/Library/Logs/voxl/stderr.log"
 
 # Caddy: mess.sh names for every Mac's Ultimate hubs (https://<hub>.<host>.mess.sh,
-# machine aliases mbp/wbp, shade.mess.sh proxied to Pi Roam on workbookpro, and mega.mess.sh and
+# machine aliases mbp/wbp, shade.mess.sh proxied to Pi Roam on this Mac, and mega.mess.sh and
 # work.mess.sh redirecting to shade.mess.sh), tailnet only, as its own tailnet device megabookpro-mess.
 # Hubs come from home/.ultimate/extensions/mess/hubs.json. Needs `mise run
 # caddy:build`, the Cloudflare token env file from `mise run update:fnox`, and a

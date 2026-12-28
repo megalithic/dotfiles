@@ -9,5 +9,5 @@
 # legacy-owner: a data folder with Roam's data in it and no roam-host-owner file
 # is from before those files existed, when Roam ran on this Mac only.
 legacy-owner workbookpro
-workbookpro  1.11.0  on
-megabookpro  1.12.0  off
+workbookpro  1.11.0  off
+megabookpro  1.12.0  on
