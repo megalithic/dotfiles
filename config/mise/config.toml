@@ -1144,6 +1144,11 @@ run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/caddy-build"
 description = "Point macshot's S3 uploads at the DO Spaces caps bucket (1Password via fnox)"
 run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-macshot"
 
+# Run at the Mac, not over ssh (codesign). Starts nothing; no agent declares PiMega yet.
+[tasks."setup:pi-mega"]
+description = "Build and sign ~/Applications/PiMega.app from the pinned ~/code/pi-mega commit (quit PiMega first)"
+run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-pi-mega"
+
 [tasks."helium:1password-trust"]
 description = "Check 1Password trusts /Applications/Helium.app; prints GUI Add Browser steps if not (setting is tamper-protected, not writable)"
 run = "${DOTFILES_DIR:-$HOME/.dotfiles}/bin/helium-1password-trust"

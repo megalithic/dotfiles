@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Build ~/Applications/PiMega.app, the menu bar app that will start Pi Roam at login, from
+# one pinned commit of ~/code/pi-mega (app/) and the Blood version it was built with. Blood
+# is pre-alpha with no compatibility promise, so the commit and the Blood version move
+# together. It builds from `git archive` of the pin, never from the working tree, and
+# signs with Seth's Developer ID so the bundle keeps one designated requirement.
+# macOS kills every later start of an executable copied over while it ran, so this never
+# touches the installed bundle while PiMega runs: quit it from its menu first.
+# Run it at the Mac, not over ssh: codesign reaches the Developer ID key only from the
+# logged-in GUI session; over ssh it fails with errSecInternalComponent.
+# It installs only; nothing here starts the app.
+set -euo pipefail
+
+commit="${PI_MEGA_COMMIT:-67e1dc536737a606aa2aae7d342150e28f445b53}"
+blood_version="${PI_MEGA_BLOOD_VERSION:-0.0.25}"
+repo="${PI_MEGA_REPO:-$HOME/code/pi-mega}"
+app="${PI_MEGA_APP:-$HOME/Applications/PiMega.app}"
+blood="$HOME/.blood/bin/blood"
+exe="$app/Contents/MacOS/pimega"
+
+installed="$app/Contents/Resources/commit"
+if [[ -f "$installed" && "$(cat "$installed")" == "$commit" ]] && codesign --verify --strict "$app" 2>/dev/null; then
+  echo "setup-pi-mega: $app is current ($commit)"
+  exit 0
+fi
+
+# ps prints each process's executable path; the app runs when one is the installed binary.
+# pgrep matches patterns, not one exact path. grep reads all of ps (no -q): an early exit
+# would SIGPIPE ps, and pipefail would then report "not running".
+# shellcheck disable=SC2009
+running() { ps -axo comm= | grep -Fx "$exe" >/dev/null; }
+refuse_running() {
+  if running; then
+    echo "setup-pi-mega: PiMega is running from $app; quit PiMega from its menu first" >&2
+    exit 1
+  fi
+}
+refuse_running
+
+if [[ ! -d $repo ]]; then
+  echo "setup-pi-mega: no repository at $repo; copy ~/code/pi-mega to this Mac first" >&2
+  exit 1
+fi
+if ! git -C "$repo" cat-file -e "$commit^{commit}" 2>/dev/null; then
+  echo "setup-pi-mega: $repo has no commit $commit; copy the repository with that commit here first" >&2
+  exit 1
+fi
+
+have="$("$blood" --version 2>/dev/null | awk '{print $2}')" || have=""
+if [[ $have != "$blood_version" ]]; then
+  echo "setup-pi-mega: Blood ${have:-is missing at $blood}${have:+ is installed}, but $blood_version is pinned" >&2
+  echo "  the pinned commit and the Blood version change together: move both pins in mise/scripts/setup-pi-mega" >&2
+  exit 1
+fi
+
+# Same lookup as bin/signcode: SIGNCODE_IDENTITY, else the keychain's Developer ID.
+identity="${SIGNCODE_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null |
+  sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}"
+if [[ -z $identity ]]; then
+  echo "setup-pi-mega: no Developer ID Application identity in the keychain" >&2
+  echo "  import it (1Password Crypt > Apple Developer ID Application p12) or set SIGNCODE_IDENTITY" >&2
+  exit 1
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+git -C "$repo" archive "$commit" app | tar -x -C "$work"
+# Unsigned: the stamp goes in first, then the bundle is signed once, here.
+env -u SIGN "$work/app/scripts/bundle"
+bundle="$work/app/build/PiMega.app"
+mkdir -p "$bundle/Contents/Resources"
+printf '%s\n' "$commit" >"$bundle/Contents/Resources/commit"
+if ! codesign --force --options runtime --timestamp --identifier io.megadots.pi-mega \
+  --sign "$identity" "$bundle"; then
+  [[ -z ${SSH_CONNECTION:-} ]] ||
+    echo "setup-pi-mega: signing fails over ssh (errSecInternalComponent); run it at the Mac" >&2
+  exit 1
+fi
+codesign --verify --strict "$bundle"
+
+refuse_running
+mkdir -p "$(dirname "$app")"
+rm -rf "$app"
+mv "$bundle" "$app"
+echo "setup-pi-mega: built and signed $app from $commit (Blood $blood_version)"

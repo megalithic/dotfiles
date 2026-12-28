@@ -192,9 +192,27 @@ a version's folder once no line names it. (1.11.0's pin is this folder itself, w
 were two.) Roam's stored format may change between
 releases; nothing here migrates or backs up the data folder.
 
+## PiMega.app
+
+PiMega is a small menu bar app that will start this Mac's Roam at login and show whether it runs. Its source is
+`app/` in the local repository `~/code/pi-mega`, written in Blood.
+
+```sh
+mise run setup:pi-mega        # builds and signs ~/Applications/PiMega.app
+```
+
+- **Pinned.** It builds one commit of `~/code/pi-mega` (from `git archive`, never the working tree) with one Blood
+  version, both pinned at the top of `mise/scripts/setup-pi-mega`. Blood has no compatibility promise, so the sha and
+  the Blood version move together. A Mac without the repository or the commit gets told to copy it there first.
+- **Run it at the Mac,** not over ssh: codesign reaches the Developer ID key only from the logged-in session.
+- **Quit PiMega from its menu first.** macOS kills every later start of a binary copied over while it ran, so the
+  script refuses while it runs. A rerun at the same pin does nothing, running or not.
+- **It starts nothing.** No LaunchAgent declares PiMega yet; the install only puts the app in place.
+
 ## Test
 
 `mise run test:mise` runs `mise/tests/roam-host.test.sh`: a temp `HOME`, stubs for hostname, mise, Tailscale, npm,
 node, curl and pi-roam. It also reads the real `hosts` and pins: one Mac on, each version pinned with its Node floor.
+`mise/tests/setup-pi-mega.test.sh` builds PiMega from a temp repository with stubs for blood, codesign, security and ps.
 
 What megabookpro still lacks to be the hub: `megabookpro.md`.
