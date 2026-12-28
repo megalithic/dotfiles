@@ -49,8 +49,9 @@ line per Mac:
   belongs to `legacy-owner` in `hosts` on every Mac alike, so an unmarked copy of it starts nowhere else.
   `roam-host handover <Mac>`, run on the owner, renames the owner, then stops the Roam running there and waits out
   every command that was already allowed to start one; under KeepAlive `serve` comes back and idles. When it
-  exits 0, no Roam runs on the folder there and none starts again. When it fails (a Roam that will not stop, no
-  pinned `pi-roam` to ask), the folder is already given away and the copy must wait: fix what it names and run it
+  exits 0, no Roam runs on the folder there and none starts again. Only `pi-roam status` answering "not running" counts as stopped: it
+  exits 1 for "starting" and "not answering" too, and for a Node it cannot run on. When it fails (a Roam that will
+  not stop, no pinned `pi-roam` to ask, any other answer), the folder is already given away and the copy must wait: fix what it names and run it
   again. This is what keeps two Roams off one set of data: an old checkout, a
   sleeping Mac or a missing route cannot undo it.
 - **The other Mac is asked too.** Where the Roam may run, `serve` also asks each other listed Mac on port 18850 at

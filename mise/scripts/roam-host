@@ -440,19 +440,26 @@ cmd_handover() {
   load_env
   # Whatever was allowed to start before that line was written is marked: stop the
   # Roam here until none runs and no marked command is left that could start one.
-  local tries=0 stopped="" busy
-  # Without the pinned pi-roam nothing here can say whether a Roam still runs (one
-  # can outlive its install folder): the folder is given away, the handover is not done.
+  local tries=0 stopped="" busy state
+  # Only pi-roam's own word counts: "running" or "not running". No pinned pi-roam, a
+  # Node it cannot run on, or any other answer says nothing about a Roam that may
+  # still run (one outlives its install folder): the folder is given away, the
+  # handover is not done.
   [[ -x $roam ]] ||
     die "cannot tell whether a Roam still runs on it here: $roam is missing. Run: mise/scripts/roam-host install, then this handover again"
   while :; do
     busy="$(pending_pids)"
-    if "$roam" status --dir "$dir" >/dev/null 2>&1; then
-      "$roam" stop --dir "$dir" >/dev/null 2>&1 || true
-      stopped=1
-    elif [[ -z $busy ]]; then
-      break
-    fi
+    # It exits 1 with "not running": the first line is the answer, not the status.
+    state="$("$roam" status --dir "$dir" 2>&1 || true)"
+    state="${state%%$'\n'*}"
+    case "$state" in
+      running)
+        "$roam" stop --dir "$dir" >/dev/null 2>&1 || true
+        stopped=1
+        ;;
+      "not running") [[ -n $busy ]] || break ;;
+      *) die "cannot tell whether a Roam still runs on it here: pi-roam status answered '${state}', not 'not running'. Stop that Roam (launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host) or make pi-roam work (mise/scripts/roam-host install), then this handover again" ;;
+    esac
     ((++tries < ${ROAM_HOST_HANDOVER_TRIES:-60})) ||
       die "a Roam on it here still runs or is still starting: stop it before copying the folder (launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host)"
     sleep 1

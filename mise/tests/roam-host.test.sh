@@ -71,7 +71,9 @@ tailnet Other >"$root/tailscale.json"
 printf '%s\n' '#!/bin/sh' \
   'case "$1" in' \
   "--version) cat '$root/roam-version' ;;" \
-  "status) [ -f '$root/running' ] ;;" \
+  "status) if [ -f '$root/status-broken' ]; then echo 'pi-roam needs Node 26.15.1 or newer' >&2; exit 1; fi" \
+  "  if [ -f '$root/status-says' ]; then cat '$root/status-says'; exit 1; fi" \
+  "  if [ -f '$root/running' ]; then echo running; else echo 'not running'; exit 1; fi ;;" \
   "stop) echo \"\$*\" >>'$root/calls'; [ -f '$root/unstoppable' ] || rm -f '$root/running' ;;" \
   "server) echo \"\$* address=\${ROAM_HOST_ADDRESS:-} mise=\${FROM_MISE:-} home=\$HOME\" >>'$root/calls'" \
   "  echo 'Pi Roam on x, port 1. Open http://127.0.0.1:1/_pi-roam/sign-in/owner/#$secret'" \
@@ -410,7 +412,26 @@ mv "$app/1.12.0/node_modules" "$app/1.12.0/node_modules.away"
 grep -q 'cannot tell whether a Roam still runs' "$root/log" || fail "should say it cannot tell: $(cat "$root/log")"
 [ "$(cat "$data/roam-host-owner")" = other ] || fail "handover without pi-roam should still give the folder away"
 mv "$app/1.12.0/node_modules.away" "$app/1.12.0/node_modules"
-rm "$root/running"
+# The same when pi-roam is there but cannot answer (a Node below its floor, any
+# error): "not running" must be pi-roam's own word, never a failed question. This
+# is the Roam that runs today: started before there were markers.
+echo mac >"$data/roam-host-owner"
+touch "$root/status-broken"
+"$script" handover other >"$root/log" 2>&1 && fail "handover should fail when pi-roam status cannot answer"
+grep -q "pi-roam status answered 'pi-roam needs Node" "$root/log" || fail "should say what status answered: $(cat "$root/log")"
+grep -q 'stopped the Roam' "$root/log" && fail "should not claim to have stopped anything"
+[ "$(cat "$data/roam-host-owner")" = other ] || fail "the folder should still be given away"
+rm "$root/status-broken"
+# pi-roam exits 1 for every state but "running": a Roam that is starting or not
+# answering is alive, and only the words "not running" let a handover finish.
+for state in "starting" "not answering" "supervisor not answering" ""; do
+  echo mac >"$data/roam-host-owner"
+  echo "$state" >"$root/status-says"
+  "$script" handover other >"$root/log" 2>&1 && fail "handover should fail while pi-roam status says '$state'"
+  grep -q "pi-roam status answered '$state'" "$root/log" || fail "status '$state': $(cat "$root/log")"
+  [ -f "$root/running" ] || fail "the fixture's Roam should still be alive"
+done
+rm "$root/status-says" "$root/running"
 echo mac >"$data/roam-host-owner"
 touch "$root/running"
 : >"$root/calls"
