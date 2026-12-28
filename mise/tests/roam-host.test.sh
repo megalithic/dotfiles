@@ -265,12 +265,26 @@ while read -r host want _; do
   [ "$(jq -r '.dependencies["@earendil-works/pi-roam"]' "$(dirname "$lockfile")/package.json")" = "$want" ] ||
     fail "$(dirname "$lockfile")/package.json does not pin $want"
 done < <(grep -Ev '^[[:space:]]*(#|$)|^legacy-owner ' "$real")
-# Both overlays declare the same agent: what decides is hosts, not which overlay has it.
-for overlay in workbookpro megabookpro; do
-  grep -A2 -F '[bootstrap.macos.launchd.agents."com.megadots.roam-host"]' \
-    "$plugin_src/../../config/mise/config.$overlay.toml" | grep -q 'args = \["serve"\]' ||
-    fail "config.$overlay.toml should declare roam-host serve"
-done
+# Both overlays run `roam-host serve`: what decides is hosts, not which overlay has it.
+# workbookpro's agent runs it directly; megabookpro's runs PiMega, which runs it.
+overlays="$plugin_src/../../config/mise"
+grep -A2 -F '[bootstrap.macos.launchd.agents."com.megadots.roam-host"]' "$overlays/config.workbookpro.toml" |
+  grep -q 'args = \["serve"\]' || fail "config.workbookpro.toml should declare roam-host serve"
+# The whole entry, comments aside: each line is something the app relies on.
+pimega="$(awk '$0 == "[bootstrap.macos.launchd.agents.\"com.megadots.pi-mega\"]" {on=1; next} on && /^(\[|$)/ {exit} on && !/^#/' \
+  "$overlays/config.megabookpro.toml")"
+want='program = "~/Applications/PiMega.app/Contents/MacOS/pimega"
+args = ["run"]
+run_at_load = true
+keep_alive_on_failure = true
+throttle_interval = 10
+stdout_path = "~/Library/Logs/roam-host.log"
+stderr_path = "~/Library/Logs/roam-host.log"'
+[ "$pimega" = "$want" ] ||
+  fail "config.megabookpro.toml should declare com.megadots.pi-mega as: $want
+it declares: $pimega"
+! grep -q -F 'agents."com.megadots.roam-host"' "$overlays/config.megabookpro.toml" ||
+  fail "config.megabookpro.toml should no longer declare com.megadots.roam-host"
 
 rm -f "$root/calls" "$root/running" "$root/tailscale-calls" "$root/open-calls"
 echo '{}' >"$root/serve.json"
@@ -415,9 +429,16 @@ tailnet Other >"$root/tailscale.json"
 "$script" handover stranger >"$root/log" 2>&1 && fail "handover to an unlisted Mac should be refused"
 [ "$(cat "$data/roam-host-owner")" = mac ] || fail "a refused handover changed the owner"
 touch "$root/running" "$root/unstoppable"
+# The hint names the agent that runs Roam here: PiMega's where its plist is installed.
+mkdir -p "$HOME/Library/LaunchAgents"
+touch "$HOME/Library/LaunchAgents/dev.mise.com.megadots.pi-mega.plist"
 ROAM_HOST_HANDOVER_TRIES=2 "$script" handover other >"$root/log" 2>&1 && fail "handover should fail while Roam will not stop"
 grep -q 'still runs' "$root/log" || fail "should say Roam still runs"
+grep -q -F "launchctl bootout gui/$(id -u)/dev.mise.com.megadots.pi-mega)" "$root/log" || fail "should name PiMega's agent: $(cat "$root/log")"
 [ "$(cat "$data/roam-host-owner")" = other ] || fail "handover should give the folder away first"
+rm "$HOME/Library/LaunchAgents/dev.mise.com.megadots.pi-mega.plist"
+ROAM_HOST_HANDOVER_TRIES=2 "$script" handover other >"$root/log" 2>&1 && fail "handover should fail while Roam will not stop"
+grep -q -F "launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host)" "$root/log" || fail "should name roam-host's agent: $(cat "$root/log")"
 # Run again, the same handover finishes; to a third Mac it is refused.
 rm "$root/unstoppable"
 "$script" handover other >"$root/log" 2>&1 || fail "the same handover, run again, should finish: $(cat "$root/log")"
@@ -710,6 +731,15 @@ refused() {
   release
 }
 hold "$root/app-link/1.12.0"
+# The refusal names the agent that runs Roam here, to stop and to start again.
+touch "$HOME/Library/LaunchAgents/dev.mise.com.megadots.pi-mega.plist"
+"$script" install >"$root/log" 2>&1 && fail "install should refuse under a Roam started through a link"
+grep -q -F "launchctl bootout gui/$(id -u)/dev.mise.com.megadots.pi-mega;" "$root/log" &&
+  grep -q -F "LaunchAgents/dev.mise.com.megadots.pi-mega.plist)" "$root/log" || fail "install should name PiMega's agent: $(cat "$root/log")"
+rm "$HOME/Library/LaunchAgents/dev.mise.com.megadots.pi-mega.plist"
+"$script" install >"$root/log" 2>&1 && fail "install should refuse under a Roam started through a link"
+grep -q -F "launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host;" "$root/log" &&
+  grep -q -F "LaunchAgents/dev.mise.com.megadots.roam-host.plist)" "$root/log" || fail "install should name roam-host's agent: $(cat "$root/log")"
 refused "through a link"
 mkdir "$root/with space"
 ln -s "$pin" "$root/with space/the pin"

@@ -16,7 +16,7 @@
 #   roam-host install       install the pinned Roam, make the data folder, copy the address plugin;
 #                           refused while a Roam runs or is starting from that pin (a trial then
 #                           only gets its folder)
-#   roam-host serve         launchd's entry (com.megadots.roam-host): run Roam in the foreground
+#   roam-host serve         run Roam in the foreground (launchd's com.megadots.roam-host, or PiMega's)
 #   roam-host route on|off  add or remove the tailnet HTTPS route to it
 #   roam-host status        Roam's state, the route, and what it answers locally and over the tailnet
 #   roam-host link [--open] a one-time owner sign-in link, in your own terminal only
@@ -29,10 +29,11 @@
 # no general passthrough to pi-roam, because bare `pi-roam` and `pi-roam start` print one.
 #
 # Under KeepAlive a stopped Roam comes back in about 10 s. To really stop it until
-# the next login:
-#   launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host
-# and to start it again:
-#   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.com.megadots.roam-host.plist
+# the next login, boot out the agent that runs it (`stop_agent` names it):
+#   launchctl bootout gui/$(id -u)/dev.mise.com.megadots.pi-mega     where PiMega runs it
+#   launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host   elsewhere
+# and to start it again, `launchctl bootstrap gui/$(id -u)` with that agent's plist in
+# ~/Library/LaunchAgents.
 set -euo pipefail
 
 app="${ROAM_HOST_APP:-${DOTFILES_DIR:-$HOME/.dotfiles}/tools/roam-host}"
@@ -391,7 +392,7 @@ cmd_install() {
   if [[ -z $running ]]; then
     (cd "$pin" && npm ci --ignore-scripts --no-audit --no-fund)
   elif [[ -n $is_standing ]]; then
-    die "a Roam runs or is starting from $pin (pid $running): npm ci would delete its node_modules under it. Stop every Roam that runs from it first (the standing one: launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host; only stopped, KeepAlive starts it again within seconds), then install, then start it again (launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.com.megadots.roam-host.plist)"
+    die "a Roam runs or is starting from $pin (pid $running): npm ci would delete its node_modules under it. Stop every Roam that runs from it first (the standing one: launchctl bootout gui/$(id -u)/$(stop_agent); only stopped, KeepAlive starts it again within seconds), then install, then start it again (launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/$(stop_agent).plist)"
   else
     # A trial runs the same pinned Roam: the install is there and in use.
     [[ -x $roam ]] || die "a Roam runs or is starting from $pin (pid $running), but $roam is missing; stop that Roam, then install"
@@ -570,6 +571,15 @@ cmd_link() {
 # here and wait out every command that was allowed to start one. When it returns 0,
 # no Roam runs on the folder here and none starts again (under KeepAlive `serve`
 # comes back and idles); a copy made afterwards runs only there.
+# The agent to boot out to stop this Mac's Roam: PiMega's where its plist is installed.
+stop_agent() {
+  if [[ -f $HOME/Library/LaunchAgents/dev.mise.com.megadots.pi-mega.plist ]]; then
+    echo dev.mise.com.megadots.pi-mega
+  else
+    echo dev.mise.com.megadots.roam-host
+  fi
+}
+
 cmd_handover() {
   local to="${1-}" name
   [[ -n $to ]] || die "usage: roam-host handover <hostname>"
@@ -602,10 +612,10 @@ cmd_handover() {
         stopped=1
         ;;
       "not running") [[ -n $busy ]] || break ;;
-      *) die "cannot tell whether a Roam still runs on it here: pi-roam status answered '${state}', not 'not running'. Stop that Roam (launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host) or make pi-roam work (mise/scripts/roam-host install), then this handover again" ;;
+      *) die "cannot tell whether a Roam still runs on it here: pi-roam status answered '${state}', not 'not running'. Stop that Roam (launchctl bootout gui/$(id -u)/$(stop_agent)) or make pi-roam work (mise/scripts/roam-host install), then this handover again" ;;
     esac
     ((++tries < ${ROAM_HOST_HANDOVER_TRIES:-60})) ||
-      die "a Roam on it here still runs or is still starting: stop it before copying the folder (launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host)"
+      die "a Roam on it here still runs or is still starting: stop it before copying the folder (launchctl bootout gui/$(id -u)/$(stop_agent))"
     sleep 1
   done
   [[ -z $stopped ]] || echo "roam-host: stopped the Roam that ran on it here"

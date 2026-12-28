@@ -10,7 +10,7 @@ the one small plugin the install needs.
 | Which Mac gets which version, and which one runs | `hosts` ("Two Macs" below) |
 | Everything Roam keeps (stores, sign-ins, plugins, sockets) | `~/.local/share/roam-host`, mode 0700 (`pi-roam --dir`) |
 | Port | `127.0.0.1:18850`, and the same port on the tailnet name |
-| LaunchAgent | `dev.mise.com.megadots.roam-host` (host overlay in `config/mise/`), log `~/Library/Logs/roam-host.log` |
+| LaunchAgent | host overlays in `config/mise/`: workbookpro `dev.mise.com.megadots.roam-host` (runs `roam-host serve`), megabookpro `dev.mise.com.megadots.pi-mega` (runs PiMega, which runs `roam-host serve`); log `~/Library/Logs/roam-host.log` on both |
 
 The data folder is under `~/.local/share` because that is where this Mac's other long-lived app data lives; it is
 outside the repository, outside `/tmp`, and outside `~/.pi` and `~/.config/pi`, which belong to pi. `--dir` keeps the
@@ -39,8 +39,8 @@ line per Mac:
 - **Version.** `install` installs the version on this Mac's line, from that version's own pin folder, and refuses
   when the lockfile there pins another. A Mac never installs the other Mac's version, whatever lands in the
   repository. An unlisted Mac has no Roam.
-- **On or off.** Both host overlays declare the same LaunchAgent, so `mise run up` loads it on both. On a Mac that is
-  off, `serve` starts nothing and stays up (KeepAlive has nothing to restart); the log says once which Mac is on.
+- **On or off.** Both host overlays declare a LaunchAgent that runs `roam-host serve` (workbookpro directly,
+  megabookpro through PiMega), so `mise run up` loads one on both. On a Mac that is off, `serve` starts nothing and stays up (KeepAlive has nothing to restart); the log says once which Mac is on.
   `link` and `route on` refuse there. More than one `on`, a Mac listed twice or a malformed line stops every command.
 - **The data folder names its Mac.** `roam-host-owner` in the data folder holds one hostname: the only Mac where a
   Roam may start on that folder or on any copy of it. `serve` idles and `link` and `route on` refuse anywhere else,
@@ -101,7 +101,7 @@ mise/scripts/roam-host route off
 # in the repository: the old Mac's line off, the new Mac's on; land it, and pull on the new Mac
 # new Mac:
 mise/scripts/roam-host install
-launchctl kickstart -k gui/$(id -u)/dev.mise.com.megadots.roam-host
+launchctl kickstart -k gui/$(id -u)/dev.mise.com.megadots.roam-host   # on megabookpro: ….pi-mega
 mise/scripts/roam-host route on
 ```
 
@@ -191,7 +191,8 @@ shell's: a fixed base (`/opt/homebrew/bin`, `/usr/local/bin`, the system folders
 of it, without the versioned install folders of the swifties tools, then the mise shims, then `~/.blood/bin` when that
 folder exists. Blood is not installed by mise; it goes last so it shadows nothing. Fish adds the same folder, also
 last, in `config/fish/conf.d/00-env.fish` (tested by `config/fish/tests/env-path.test.fish`). A running Roam keeps the PATH it started with: restart the agent after a
-change (`launchctl kickstart -k gui/$(id -u)/dev.mise.com.megadots.roam-host`).
+change (`launchctl kickstart -k gui/$(id -u)/dev.mise.com.megadots.roam-host`; on megabookpro `….pi-mega`, where the
+app stops Roam and starts it again).
 
 ## Add a plugin later
 
@@ -203,6 +204,9 @@ mise/scripts/roam-host plugin list
 A plugin is code that runs as you. Read it and pin a version or commit first.
 
 ## Stop, start, remove
+
+This is workbookpro's agent; on megabookpro read `dev.mise.com.megadots.pi-mega` for `dev.mise.com.megadots.roam-host`
+and `com.megadots.pi-mega` for `com.megadots.roam-host` ("PiMega on megabookpro").
 
 ```sh
 launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host        # stop until the next login
@@ -249,7 +253,56 @@ mise run setup:pi-mega        # builds and signs ~/Applications/PiMega.app
 - **It replaces the bundle only when it knows nothing runs from it.** One install runs at a time (a lock in
   `~/.local/state/pi-mega`), and a process list it cannot read counts as "may be running": both refuse and change
   nothing. A new step that touches the installed bundle keeps this.
-- **It starts nothing.** No LaunchAgent declares PiMega yet; the install only puts the app in place.
+- **It starts nothing.** The install only puts the app in place. megabookpro's `com.megadots.pi-mega` agent starts
+  it when Seth logs in ("PiMega on megabookpro"); workbookpro declares no agent for it.
+- **What it does.** `pimega run` starts `~/.dotfiles/mise/scripts/roam-host serve`, keeps it up, watches port 18850
+  and shows the state in its menu. Every rule above stays in the script; the app replaces only launchd's part.
+  Roam writes straight into the app's own output, `~/Library/Logs/roam-host.log` under the agent, and the app reads
+  that file's tail to show what `serve` is waiting for, so the agent keeps both log paths on it (another path needs
+  `pimega run --log <path>`). The owner link is hidden by `serve` alone, as before. When the app is terminated
+  (SIGTERM, SIGINT, SIGHUP: `launchctl bootout`, `kickstart -k`) it stops Roam's process group, SIGKILL after 5 s.
+  `pimega ctl ~/.local/state/pi-mega/control.sock status|start|stop|restart|quit` talks to the running app.
+
+## PiMega on megabookpro
+
+megabookpro has no Blood and no `~/code/pi-mega`, so it does not build the app: it gets the bundle built and signed on
+workbookpro. The order matters: **the bundle is copied and verified first, then the commit that puts
+`com.megadots.pi-mega` into megabookpro's overlay lands**, so `mise run up` there never loads an agent whose program
+is missing (launchd gives up on it, exit 78).
+
+Copy, from workbookpro. Both `cat`s must print the commit pinned in `mise/scripts/setup-pi-mega`; when workbookpro's
+does not, run `mise run setup:pi-mega` there first.
+
+```sh
+codesign --verify --strict ~/Applications/PiMega.app && cat ~/Applications/PiMega.app/Contents/Resources/commit
+rsync -a --delete ~/Applications/PiMega.app/ megabookpro:Applications/PiMega.app/
+ssh megabookpro 'codesign --verify --strict ~/Applications/PiMega.app && cat ~/Applications/PiMega.app/Contents/Resources/commit'
+```
+
+A later copy (the pin moved) is the same three lines, with PiMega stopped on megabookpro around them:
+`launchctl bootout gui/$(id -u)/dev.mise.com.megadots.pi-mega` before, and
+`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.com.megadots.pi-mega.plist` after.
+
+Then the switch, on megabookpro, once the commit is on `main` and pulled. Its Roam is off in `hosts`, so nothing is
+lost; the old agent only idles. mise never unloads an agent that left the config, so it goes by hand:
+
+```sh
+launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host
+mv ~/Library/LaunchAgents/dev.mise.com.megadots.roam-host.plist ~/Library/LaunchAgents/dev.mise.com.megadots.roam-host.plist.off
+mise bootstrap macos launchd-agents apply
+tail -1 ~/Library/Logs/roam-host.log     # "megabookpro is not the Mac that runs the standing Roam ...; not starting"
+```
+
+The Roam item is in the menu bar, and Roam stays off until the move ("Two Macs"). The way back: boot out
+`dev.mise.com.megadots.pi-mega`, move its plist out of `~/Library/LaunchAgents`, rename the `.off` plist back and
+`launchctl bootstrap` it, and revert the commit before the next `mise run up`.
+
+Day to day under PiMega:
+
+- Stop, Start, Restart and Quit are in its menu. Quit exits 0, and the agent restarts only a failure, so it stays
+  quit until the next login or `launchctl kickstart gui/$(id -u)/dev.mise.com.megadots.pi-mega`.
+- A crashed app (or `kill -9`) leaves Roam running; launchd starts the app again, and it takes that Roam (or a
+  `roam-host serve` still waiting) over by its recorded pid instead of starting a second one.
 
 ## Test
 

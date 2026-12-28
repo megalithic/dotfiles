@@ -64,17 +64,25 @@ keep_alive = true
 stdout_path = "~/Library/Logs/caddy.log"
 stderr_path = "~/Library/Logs/caddy.log"
 
-# Pi Roam, the hub (tools/roam-host/README.md): one standing Roam on 127.0.0.1:18850, its
-# data in ~/.local/share/roam-host. Loading this agent does not start Roam here:
-# `roam-host serve` idles until tools/roam-host/hosts turns this Mac on, which is the move
-# (README, "Two Macs"). Until then its log says which Mac is on.
-[bootstrap.macos.launchd.agents."com.megadots.roam-host"]
-program = "~/.dotfiles/mise/scripts/roam-host"
-args = ["serve"]
+# PiMega.app, the menu bar app that runs Pi Roam, the hub (tools/roam-host/README.md,
+# "PiMega.app"): `pimega run` starts `mise/scripts/roam-host serve`, keeps it up and shows
+# its state; every rule of Roam stays in that script. Roam is one standing Roam on
+# 127.0.0.1:18850, its data in ~/.local/share/roam-host. Loading this agent does not start
+# Roam here: `roam-host serve` idles until tools/roam-host/hosts turns this Mac on, which is
+# the move (README, "Two Macs"). Until then its log says which Mac is on. The app is not
+# built here: copy it from workbookpro first (README, "PiMega on megabookpro"; launchd gives
+# up on a missing program). Quit from PiMega's menu exits 0, so it stays quit until the next
+# login or `launchctl kickstart gui/$(id -u)/dev.mise.com.megadots.pi-mega`; a crash is
+# restarted. To really stop it, Roam with it:
+# `launchctl bootout gui/$(id -u)/dev.mise.com.megadots.pi-mega`.
+[bootstrap.macos.launchd.agents."com.megadots.pi-mega"]
+program = "~/Applications/PiMega.app/Contents/MacOS/pimega"
+args = ["run"]
 run_at_load = true
-keep_alive = true
+keep_alive_on_failure = true
 throttle_interval = 10
 # Directly in ~/Library/Logs: launchd creates the file but not a missing folder.
+# Keep both on roam-host.log: the app reads its tail for the menu (another path needs `--log <path>`).
 stdout_path = "~/Library/Logs/roam-host.log"
 stderr_path = "~/Library/Logs/roam-host.log"
 

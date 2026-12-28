@@ -1144,7 +1144,7 @@ run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/caddy-build"
 description = "Point macshot's S3 uploads at the DO Spaces caps bucket (1Password via fnox)"
 run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-macshot"
 
-# Run at the Mac, not over ssh (codesign). Starts nothing; no agent declares PiMega yet.
+# Run at the Mac, not over ssh (codesign). Starts nothing itself; megabookpro's com.megadots.pi-mega agent runs the app (copied there).
 [tasks."setup:pi-mega"]
 description = "Build and sign ~/Applications/PiMega.app from the pinned ~/code/pi-mega commit (quit PiMega first)"
 run = "${DOTFILES_DIR:-$HOME/.dotfiles}/mise/scripts/setup-pi-mega"
