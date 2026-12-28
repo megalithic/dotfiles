@@ -248,24 +248,36 @@ pin_mark() {
 }
 
 # Whether the Roam path on a command line is in this pin: $1 pid, $2 the line up to
-# "node_modules/", $3 the pin folder itself. The path may hold spaces, so every
-# absolute ending of the line that is a folder is asked. A relative one is asked
-# against the process's working folder; when that cannot be read it counts as ours.
+# "node_modules/", $3 the pin folder itself. The path may hold spaces and may be
+# relative, so every ending of the line that starts a word is asked, as it stands
+# when absolute and against the process's working folder when not. A relative path
+# whose working folder cannot be read counts as ours, unless an ending named
+# another folder.
 in_pin() {
-  local head="$2" cand cwd
+  local head="$2" cand cwd="" elsewhere="" last="${2##* }"
+  # Only a path whose last word is not absolute can be relative.
+  if [[ $last != /* ]]; then
+    cwd="$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | /usr/bin/sed -n 's/^n//p' | head -1)" || cwd=""
+  fi
   while :; do
     cand="${2:${#head}}"
     cand="${cand# }"
-    [[ $cand != /* || ! -d $cand || "$(physical "$cand")" != "$3" ]] || return 0
+    if [[ -z $cand ]]; then
+      # Nothing before node_modules/ in its word: the working folder itself.
+      [[ -n $head && $head != *" " ]] || cand="$cwd"
+    elif [[ $cand != /* ]]; then
+      [[ -z $cwd ]] || cand="$cwd/$cand"
+    fi
+    if [[ $cand == /* && -d $cand ]]; then
+      [[ "$(physical "$cand")" != "$3" ]] || return 0
+      elsewhere=1
+    fi
     [[ $head == *" "* ]] || break
     head="${head% *}"
   done
-  cand="${2##* }"
-  [[ $cand != /* ]] || return 1
-  cwd="$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | /usr/bin/sed -n 's/^n//p' | head -1)" || cwd=""
-  # No working folder: gone since the list was read, or not ours to ask.
-  [[ -n $cwd ]] || { ps -p "$1" >/dev/null 2>&1 && return 0 || return 1; }
-  [[ -d $cwd/$cand && "$(physical "$cwd/$cand")" == "$3" ]]
+  # A relative path and no working folder to read it against (the process is gone
+  # since the list was read, or is not ours to ask): ours while it lives.
+  [[ $last != /* && -z $cwd && -z $elsewhere ]] && ps -p "$1" >/dev/null 2>&1
 }
 
 pin_running() {
@@ -359,7 +371,7 @@ cmd_plugin() {
 
 cmd_install() {
   load_env
-  local pinned running f to tmp
+  local pinned running starting f to tmp
   [[ -f $pin/package-lock.json ]] || die "no package-lock.json in $pin"
   pinned="$(jq -r '.packages["node_modules/@earendil-works/pi-roam"].version // empty' "$pin/package-lock.json" 2>/dev/null)" || pinned=""
   [[ $pinned == "$version" ]] ||
@@ -370,11 +382,11 @@ cmd_install() {
   pin_mark install
   running="$(pin_pids install)"
   [[ -z $running ]] || die "another roam-host install runs in $pin (pid ${running//$'\n'/ }); try again when it is done"
+  # Starts are asked at once: one that marks itself from here on sees this install
+  # and waits, so it is not asked again after the slower look at the process list.
+  starting="$(pin_pids start)"
   running="$(pin_running)" || exit 1
-  running="$({
-    pin_pids start
-    tr ' ' '\n' <<<"$running"
-  } | awk 'NF && !seen[$0]++' | paste -sd' ' -)"
+  running="$(tr ' ' '\n' <<<"$starting $running" | awk 'NF && !seen[$0]++' | paste -sd' ' -)"
   if [[ -z $running ]]; then
     (cd "$pin" && npm ci --ignore-scripts --no-audit --no-fund)
   elif [[ -n $is_standing ]]; then

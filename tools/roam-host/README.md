@@ -81,8 +81,9 @@ ROAM_HOST_DIR=~/roam-trial ROAM_HOST_PORT=18851 mise/scripts/roam-host serve    
   to the folder it was started in. When the list cannot be read, `install` stops.
 - **Markers in the pin folder.** A `serve` that is still waiting (for Tailscale, for the other Mac) has no Roam yet.
   So `serve` and `link` leave `.roam-host-start.<pid>` in the pin folder and then look for an install; `install`
-  leaves `.roam-host-install.<pid>` and then looks for starts. Whoever comes second sees the other: `install`
-  refuses under a pending start, `serve` waits for a running install, `link` refuses, and a second `install` refuses.
+  leaves `.roam-host-install.<pid>` and then looks for starts. Whoever comes second sees the other: under a pending
+  start `install` runs no `npm ci` (it refuses, or for a trial uses the install that is there), `serve` waits for a
+  running install, `link` refuses, and a second `install` refuses.
 
 Never run `npm ci` or `npm install` in a pin folder by hand, and never delete its `node_modules/`, while a Roam runs
 from it: nothing checks that.

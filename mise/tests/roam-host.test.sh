@@ -708,6 +708,13 @@ mkdir "$root/with space"
 ln -s "$pin" "$root/with space/the pin"
 hold "$root/with space/the pin"
 refused "through a link with spaces"
+(
+  cd "$root"
+  exec "./with space/the pin/node_modules/.bin/held" server
+) &
+held=$!
+sleep 0.3
+refused "through a relative link with spaces"
 cd "$pin"
 node_modules/.bin/held server &
 held=$!
