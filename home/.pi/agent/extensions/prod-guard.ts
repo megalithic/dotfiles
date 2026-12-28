@@ -6,25 +6,39 @@ import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 
 // INVARIANT: every tool call is checked against Warden's `confirm` command rules before it runs, unless the tool is
-// named below. A call whose input matches asks first, and is blocked on a no, without a UI, and whenever the rules
-// cannot be read. A tool nobody listed (a new package, a new version of one, an MCP server) is therefore checked, not
-// trusted: the check reads every string in the input, so it needs no knowledge of which field holds the command.
+// named below. A call whose input matches asks first, showing the whole input, and is blocked on a no, without a UI,
+// whenever the rules cannot be read, and when the input is too large to match or to show in full. A tool nobody listed
+// (a new package, a new version of one, an MCP server) is therefore checked, not trusted: the check reads every string
+// in the input, so it needs no knowledge of which field holds the command.
+//
+// The question shows the complete input with its field names, never only the text that matched: the model chooses
+// every field and their order, so a harmless matching label must not stand in for the command beside it.
 //
 // A tool is exempt only for one of these reasons, read in its source, never because its prompts are noisy:
 // - Warden itself extracts the tool's command and applies the same rules, and `action.tools` in its config names the
 //   tool. Checked on every call, so removing the tool from Warden's list puts it back under this guard.
-// - The tool reads, writes or searches files and no input of it reaches a command or a process.
+// - The tool reads, writes or searches files, and its input is never run as a command or as code (`grep` and `find`
+//   pass theirs to `rg` and `fd` as arguments).
 //
-// What this cannot see: commands a tool builds itself, and commands run by a child agent that loads no extensions.
+// Child agents: `dispatch`, `workflow` and the council tools start agents inside this process that load none of the
+// user's extensions, so neither Warden nor a `tool_call` handler registered here sees their calls. Their shared runtime
+// loads every factory in a process-wide map into each child; this guard registers itself there. A child has no
+// Warden, so nothing is left to Warden there, and no UI, so a matching command in a child is blocked.
+//
+// What this cannot see: a command a tool builds itself, and what code does once it runs (a `workflow` script, an
+// `elixir_eval`); only their text is matched.
 const WARDEN_EXTRACTS = ['bash', 'powershell'];
 
 const FILE_TOOLS = ['read', 'write', 'edit', 'ls', 'grep', 'find'];
 
-// One of Warden's rules takes quadratic time on text it does not match (about 1 s at this size), so larger input is
-// not matched: it asks, as if it had matched.
+// One of Warden's rules takes quadratic time on text it does not match (about 1 s at this size).
 const MAX_CHECKED_CHARS = 50_000;
 
-const MAX_SHOWN_CHARS = 2_000;
+// A question that cuts the input short would approve what it does not show.
+const MAX_SHOWN_CHARS = 4_000;
+
+// The key under which the child-agent runtime (`@nicknisi/pi-shared`, `childExtensions()`) keeps its factories.
+const CHILD_EXTENSIONS = Symbol.for('@nicknisi/pi-shared/child-extensions');
 
 const configSchema = Type.Object({
   action: Type.Object({
@@ -45,7 +59,7 @@ const scalarSchema = Type.Union([Type.String(), Type.Number(), Type.Boolean(), T
 
 const objectSchema = Type.Record(Type.String(), Type.Unknown());
 
-export default function (pi: ExtensionAPI) {
+function guard(pi: ExtensionAPI, child: boolean) {
   pi.on('tool_call', async (event, ctx) => {
     const tool = event.toolName;
 
@@ -64,7 +78,7 @@ export default function (pi: ExtensionAPI) {
         return { block: true, reason: `prod-guard: invalid production rules in ${configPath}.` };
       }
 
-      if (WARDEN_EXTRACTS.includes(tool) && config.action.tools.includes(tool)) return;
+      if (!child && WARDEN_EXTRACTS.includes(tool) && config.action.tools.includes(tool)) return;
 
       // Every key and primitive value of the input, in order: a command can sit in any field, or be split over an array.
       const texts: string[] = [];
@@ -84,45 +98,57 @@ export default function (pi: ExtensionAPI) {
         }
       }
 
+      if (texts.reduce((sum, text) => sum + text.length, 0) > MAX_CHECKED_CHARS) {
+        return { block: true, reason: `prod-guard: ${tool}: input too large to check for production access.` };
+      }
+
       // The parts joined catch a command split over fields or an argv array; each part alone keeps rules anchored to
       // the start of a command working.
       const candidates = [...new Set([...texts, texts.join(' ')])];
-      let names: string;
-      let shown: string;
 
-      if (texts.reduce((sum, text) => sum + text.length, 0) > MAX_CHECKED_CHARS) {
-        names = 'input too large to check';
-        shown = texts.join(' ');
-      } else {
-        // Warden enforces its other severities on bash; this guard only asks.
-        const matches = config.action.commandRules.flatMap((rule) => {
-          if (rule.severity !== 'confirm') return [];
+      // Warden enforces its other severities on bash; this guard only asks.
+      const names = config.action.commandRules
+        .filter((rule) => {
+          if (rule.severity !== 'confirm') return false;
           const pattern = new RegExp(rule.pattern, rule.caseSensitive ? '' : 'i');
-          const text = candidates.find((candidate) => pattern.test(candidate));
 
-          return text === undefined ? [] : [{ id: rule.id, text }];
-        });
+          return candidates.some((candidate) => pattern.test(candidate));
+        })
+        .map((rule) => rule.id)
+        .join(', ');
 
-        if (matches.length === 0) return;
-        names = matches.map((match) => match.id).join(', ');
-        shown = matches[0].text;
-      }
+      if (names === '') return;
 
       if (!ctx.hasUI) {
         return { block: true, reason: `prod-guard: ${tool}: ${names} requires explicit approval; no UI is available.` };
       }
 
-      const allowed = await ctx.ui.confirm(
-        `Allow production access from ${tool}? (${names})`,
-        shown.length > MAX_SHOWN_CHARS ? `${shown.slice(0, MAX_SHOWN_CHARS)}…` : shown,
-      );
+      // Input that JSON cannot show throws, and is blocked below.
+      const shown = JSON.stringify(event.input, null, 2);
+
+      if (shown.length > MAX_SHOWN_CHARS) {
+        return {
+          block: true,
+          reason: `prod-guard: ${tool}: ${names} requires explicit approval, and the input is too long to show in full. Make the call shorter.`,
+        };
+      }
 
       // Anything but an explicit yes is a no.
-      if (allowed !== true) {
+      if ((await ctx.ui.confirm(`Allow production access from ${tool}? (${names})`, shown)) !== true) {
         return { block: true, reason: `prod-guard: user declined ${tool}: ${names}. Do not retry without approval.` };
       }
     } catch {
       return { block: true, reason: `prod-guard: could not verify production approval using ${configPath}.` };
     }
   });
+}
+
+export default function (pi: ExtensionAPI) {
+  guard(pi, false);
+
+  // SAFETY: the runtime's own declaration of this slot; a Map of extension factories, created by whoever comes first.
+  const registry = globalThis as { [CHILD_EXTENSIONS]?: Map<string, (pi: ExtensionAPI) => void> };
+
+  registry[CHILD_EXTENSIONS] ??= new Map();
+  registry[CHILD_EXTENSIONS].set('prod-guard', (childPi) => guard(childPi, true));
 }

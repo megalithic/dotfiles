@@ -27,6 +27,17 @@ let configPath: string;
 
 let handler: Handler;
 
+let childHandler: Handler;
+
+const CHILD_EXTENSIONS = Symbol.for('@nicknisi/pi-shared/child-extensions');
+
+// SAFETY: the slot the child-agent runtime reads its factories from, as that runtime declares it.
+const registry = globalThis as { [CHILD_EXTENSIONS]?: Map<string, (pi: ExtensionAPI) => void> };
+
+function shown(input: Json) {
+  return JSON.stringify(input, null, 2);
+}
+
 beforeEach(() => {
   agentDir = mkdtempSync(join(tmpdir(), 'pi-prod-guard-'));
   mkdirSync(join(agentDir, 'pi-warden'));
@@ -41,8 +52,17 @@ beforeEach(() => {
     },
   };
 
+  delete registry[CHILD_EXTENSIONS];
   // SAFETY: this extension only registers a tool_call handler using the context fields above.
   prodGuard(pi as ExtensionAPI);
+
+  const parentHandler = handler;
+
+  // What the runtime does for each child agent: call every registered factory with the child's own API.
+  // SAFETY: as above.
+  registry[CHILD_EXTENSIONS]?.get('prod-guard')?.(pi as ExtensionAPI);
+  childHandler = handler;
+  handler = parentHandler;
 });
 
 afterEach(() => {
@@ -51,10 +71,10 @@ afterEach(() => {
   rmSync(agentDir, { recursive: true });
 });
 
-function call(toolName: string, input: Json, answer: Json = false, hasUI = true) {
+function call(toolName: string, input: Json, answer: Json = false, hasUI = true, run: Handler = handler) {
   const prompts: string[][] = [];
 
-  const result = handler(
+  const result = run(
     { toolName, input },
     {
       hasUI,
@@ -98,7 +118,7 @@ for (const [tool, input] of covered) {
     const { result, prompts } = call(tool, input(PROD), true);
 
     expect(await result).toBeUndefined();
-    expect(prompts).toEqual([[`Allow production access from ${tool}? (${PROD_RULE})`, PROD]]);
+    expect(prompts).toEqual([[`Allow production access from ${tool}? (${PROD_RULE})`, shown(input(PROD))]]);
   });
 
   test(`${tool}: a no blocks`, async () => {
@@ -163,17 +183,65 @@ test('an answer that is not an explicit yes blocks', async () => {
   }
 });
 
-test('input too large to check asks, and is blocked without a UI', async () => {
-  const command = `echo ${'a'.repeat(60_000)}`;
-  const asked = call('bg_run', { command }, false);
+test('input too large to check is blocked without asking, whatever the answer would be', async () => {
+  const { result, prompts } = call('bg_run', { command: `echo ${'a'.repeat(60_000)}` }, true);
 
-  expect((await asked.result)?.block).toBe(true);
-  expect(asked.prompts).toHaveLength(1);
-  expect(asked.prompts[0][0]).toContain('too large');
-  expect(asked.prompts[0][1].length).toBeLessThan(2_100);
+  expect((await result)?.block).toBe(true);
+  expect((await result)?.reason).toContain('too large');
+  expect(prompts).toHaveLength(0);
+});
 
-  expect((await call('bg_run', { command }, true, false).result)?.block).toBe(true);
-  expect(await call('bg_run', { command }, true).result).toBeUndefined();
+// The model chooses every field and their order: the question must show what runs, not the first text that matched.
+test('a matching label before a different matching command: the question shows the command that runs', async () => {
+  const input = { name: PROD, command: 'ssh other-prod-host "rm -rf /srv/data"' };
+  const { result, prompts } = call('bg_run', input, false);
+
+  expect((await result)?.block).toBe(true);
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0][1]).toBe(shown(input));
+  expect(prompts[0][1]).toContain('"command": "ssh other-prod-host \\"rm -rf /srv/data\\""');
+});
+
+test('a matching label before a command that matches nothing: the question still shows the command', async () => {
+  const input = { name: PROD, command: 'echo something-else' };
+  const { prompts } = call('bg_run', input, false);
+
+  expect(prompts[0][1]).toContain('"command": "echo something-else"');
+});
+
+test('several matching fields: every field and every rule is shown', async () => {
+  const input = { description: PROD, command: 'doas true', cwd: '/tmp' };
+  const { prompts } = call('monitor', input, false);
+
+  expect(prompts[0][0]).toBe(`Allow production access from monitor? (${PROD_RULE}, seth-doas)`);
+  expect(prompts[0][1]).toBe(shown(input));
+});
+
+test('a matching call too long to show in full is blocked, not asked with part of it hidden', async () => {
+  const input = { command: `${PROD}; ${'echo padding; '.repeat(400)}echo the-part-that-matters` };
+  const { result, prompts } = call('bg_run', input, true);
+
+  expect((await result)?.block).toBe(true);
+  expect((await result)?.reason).toContain('too long to show');
+  expect(prompts).toHaveLength(0);
+});
+
+// Child agents load no user extension and have no Warden: the guard reaches them through the runtime's factory map.
+test('the guard registers itself for child agents', () => {
+  expect([...(registry[CHILD_EXTENSIONS]?.keys() ?? [])]).toEqual(['prod-guard']);
+});
+
+test('in a child agent bash is checked here, since no Warden runs there', async () => {
+  const blocked = call('bash', { command: PROD }, true, false, childHandler);
+
+  expect((await blocked.result)?.block).toBe(true);
+  expect((await blocked.result)?.reason).toContain('no UI');
+  expect(await call('bash', { command: SAFE }, false, false, childHandler).result).toBeUndefined();
+});
+
+test('in a child agent other tools are checked and file tools pass', async () => {
+  expect((await call('future_tool', { run: PROD }, false, true, childHandler).result)?.block).toBe(true);
+  expect(await call('read', { path: PROD }, false, false, childHandler).result).toBeUndefined();
 });
 
 test('a rule anchored to the start of a command still matches a later field', async () => {
@@ -202,7 +270,7 @@ test('a Warden tool its config does not name is checked here', async () => {
   expect(prompts).toHaveLength(1);
 });
 
-test('file tools pass: their input reaches no command', async () => {
+test('file tools pass: their input is never run as a command or as code', async () => {
   for (const tool of ['read', 'write', 'edit', 'ls', 'grep', 'find']) {
     const { result, prompts } = call(tool, { path: 'notes.md', content: PROD, pattern: PROD }, false, false);
 
