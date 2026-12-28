@@ -67,9 +67,10 @@ stderr_path = "~/Library/Logs/caddy.log"
 # PiMega.app, the menu bar app that runs Pi Roam, the hub (tools/roam-host/README.md,
 # "PiMega.app"): `pimega run` starts `mise/scripts/roam-host serve`, keeps it up and shows
 # its state; every rule of Roam stays in that script. Roam is one standing Roam on
-# 127.0.0.1:18850, its data in ~/.local/share/roam-host. Loading this agent does not start
-# Roam here: `roam-host serve` idles until tools/roam-host/hosts turns this Mac on, which is
-# the move (README, "Two Macs"). Until then its log says which Mac is on. The app is not
+# 127.0.0.1:18850, its data in ~/.local/share/roam-host. tools/roam-host/hosts turns this
+# Mac on since the move (README, "Moving the standing Roam to megabookpro"), so loading this
+# agent starts Roam here once the data folder is this Mac's; otherwise `roam-host serve`
+# idles and its log says why. The app is not
 # built here: copy it from workbookpro first (README, "PiMega on megabookpro"; launchd gives
 # up on a missing program). Quit from PiMega's menu exits 0, so it stays quit until the next
 # login or `launchctl kickstart gui/$(id -u)/dev.mise.com.megadots.pi-mega`; a crash is

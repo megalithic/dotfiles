@@ -348,7 +348,9 @@ Public address settings, which travel in the store. The vault key folder's name 
 # megabookpro: stop PiMega and Roam with it, and take the route away (workbookpro's serve waits while it answers)
 launchctl bootout gui/$(id -u)/dev.mise.com.megadots.pi-mega
 mise/scripts/roam-host route off
-# revert the move commit, land it, pull on both Macs
+# the revert on main (a branch that runs `git revert <the move commit>` and lands), then on BOTH Macs, before
+# anything below: until its checkout has it, workbookpro idles and refuses the route, and megabookpro would start again
+git -C ~/.dotfiles pull --ff-only
 # workbookpro: take its own folder back and start
 echo workbookpro >~/.local/share/roam-host/roam-host-owner
 launchctl kickstart -k gui/$(id -u)/dev.mise.com.megadots.roam-host
