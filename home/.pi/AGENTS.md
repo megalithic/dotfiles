@@ -55,6 +55,31 @@ The `pi` and `work-tickets` wrappers live in `home/.local/bin/`.
   `before_agent_start`. Returning `systemPrompt` forces the whole prompt and
   drops changes from extensions that load later.
 
+## Production check
+
+A command that reaches production asks Seth first. The rules are the `confirm` entries of `action.commandRules` in
+`agent/pi-warden/config.json`; two things enforce them:
+
+- **Warden** on the tools it can extract a command from and that `action.tools` names (`bash`).
+- **`extensions/prod-guard.ts`** on every other tool call. It matches the rules against every string in the call's
+  input, so it needs no list of command-running tools: a tool from a new package, a new version or an MCP server is
+  checked from its first call. A match asks; a no, a missing UI, unreadable rules or input too large to match block.
+
+Invariants, also at the top of `prod-guard.ts`:
+
+- Adding a package or a tool needs no change here. Exempting a tool does: only when Warden extracts its command (its
+  `commandOf` in `dist/tools.js`, checked against the installed version) or when no input of it reaches a command or
+  process, read in its source. Never exempt a tool because it asks too often; fix the rule.
+- Naming a tool in Warden's `action.tools` is not enough for Warden to cover it: Warden ignores tools it cannot extract
+  a command from. Such a tool stays under `prod-guard.ts`.
+- The check sees the text of a call, not what the tool does with it. A command a tool builds itself, and commands run
+  by a child agent started without extensions (`dispatch`, `workflow`, `secondlook`, `llm_council`), are not checked;
+  only the prompt handed to the child is.
+- Packages in `settings.json` are unversioned, so a sweep of what each tool does holds for the installed versions
+  only. The check does not depend on that sweep; the exempt list does.
+
+Tests: `tests/prod-guard.test.ts`.
+
 ## Applying
 
 ```sh
