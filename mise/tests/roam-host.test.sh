@@ -16,6 +16,10 @@ root="$(mktemp -d)"
 held=""
 cleanup() {
   [[ -z $held ]] || kill "$held" 2>/dev/null || true
+  # A failure must not leave a slow npm, or what waits on it, behind.
+  rm -f "$root/npm-slow"
+  # shellcheck disable=SC2046
+  kill $(jobs -p) 2>/dev/null || true
   if [ -x /usr/bin/trash ]; then /usr/bin/trash "$root"; else trash "$root"; fi
 }
 trap cleanup EXIT
@@ -766,7 +770,15 @@ touch "$root/npm-slow"
 "$script" install >"$root/log" 2>&1 &
 ipid=$!
 sleep 1.5
-"$script" install >"$root/log.2" 2>&1 && fail "a second install should refuse while one runs"
+# Without the refusal the second would sit in the slow npm too: give it 10 s to refuse.
+"$script" install >"$root/log.2" 2>&1 &
+second=$!
+for _ in $(seq 100); do
+  kill -0 "$second" 2>/dev/null || break
+  sleep 0.1
+done
+kill -0 "$second" 2>/dev/null && fail "a second install runs beside the first"
+wait "$second" && fail "a second install should refuse while one runs"
 grep -q "another roam-host install runs in $pin (pid $ipid)" "$root/log.2" || fail "second install: $(cat "$root/log.2")"
 "$script" serve >"$root/log.s" 2>&1 &
 pid=$!
