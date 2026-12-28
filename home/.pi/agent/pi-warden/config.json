@@ -1,5 +1,9 @@
 {
   "typesafe": true,
+  "typesafeBackend": "warden-s1",
+  "localModel": {
+    "autoDownload": true
+  },
   "cause": {
     "enabled": true
   },
@@ -73,6 +77,180 @@
         "severity": "confirm",
         "action": "dialog",
         "message": "Allow a Fly remote shell or console?"
+      },
+      {
+        "id": "seth-var-built-command",
+        "pattern": "(?:^|[;&|(]\\s*|\\b(?:then|do|else)\\s+)\\$\\{?\\w+\\}?\\$\\{?\\w+",
+        "severity": "confirm",
+        "action": "hold",
+        "message": "The command name is built from variables, which hides what runs. Write the command out."
+      },
+      {
+        "id": "seth-remote-script-substitution",
+        "pattern": "(?:\\b(?:ba|z|da|k)?sh|\\bsource|(?:^|[;&|]\\s*)\\.)\\s+[^\\n;&|]*<\\(\\s*(?:curl|wget)\\b",
+        "severity": "confirm",
+        "action": "hold",
+        "message": "Runs a downloaded script without saving it. Download it, read it, then ask Seth."
+      },
+      {
+        "id": "seth-download-then-run",
+        "pattern": "\\b(?:curl|wget)\\b[^\\n;&|]*\\s(?:-o|-O|--output|--output-document)[\\s=]*['\\\"]?([^\\s'\\\";&|]+)['\\\"]?[\\s\\S]*?(?:&&|;|\\|\\||\\n)\\s*(?:sudo\\s+)?(?:(?:ba|z|da|k)?sh|source|\\.|chmod\\s+\\+x)\\s+['\\\"]?\\1(?=['\\\"\\s;&|]|$)",
+        "severity": "confirm",
+        "action": "hold",
+        "message": "Downloads a script and runs it. Show Seth the script first."
+      },
+      {
+        "id": "seth-language-recursive-delete",
+        "pattern": "\\b(?:shutil\\.rmtree|FileUtils\\.rm_rf|rm_r\\b|rmSync|rmdirSync)\\s*\\(",
+        "severity": "confirm",
+        "action": "hold",
+        "message": "Recursive delete through a language API. Use trash, or ask Seth."
+      },
+      {
+        "id": "seth-push-plus-refspec",
+        "pattern": "\\bgit\\b[^\\n;&|]*\\spush\\b[^\\n;&|]*\\s['\\\"]?\\+[\\w./:-]+",
+        "severity": "confirm",
+        "action": "hold",
+        "message": "A +refspec force-pushes. Ask Seth first."
+      },
+      {
+        "id": "seth-jj-abandon-broad",
+        "pattern": "\\bjj\\s+abandon\\b[^\\n;&|]*(?:all\\(\\)|::|\\.\\.)",
+        "severity": "confirm",
+        "action": "hold",
+        "message": "Abandons a broad revset. Ask Seth first."
+      },
+      {
+        "id": "seth-hook-bypass",
+        "pattern": "\\bcore\\.hooksPath(?:=|\\s+['\\\"]?(?![-;&|\\s]))|\\bHK_SKIP_HOOKS=|(?:^|[\\s;&|(])HK=0\\b",
+        "severity": "confirm",
+        "action": "hold",
+        "message": "Turns off git hooks (secret scan, checks). Never bypass hooks; fix what they report."
+      },
+      {
+        "id": "seth-doas",
+        "pattern": "^(?![\\s\\S]*\\bssh\\b)[\\s\\S]*?(?:^|[;&|(]\\s*)doas\\b",
+        "severity": "confirm",
+        "action": "hold",
+        "message": "Runs a command as another user. Ask Seth first."
+      },
+      {
+        "id": "seth-persistence",
+        "pattern": "(?:^|[;&|(]\\s*)crontab\\b(?!\\s+-l\\b[^|]*$)|\\blaunchctl\\s+(?:bootout|bootstrap|load|unload|remove|disable|enable|submit)\\b",
+        "severity": "confirm",
+        "action": "hold",
+        "message": "Changes scheduled or background jobs. Ask Seth first."
+      },
+      {
+        "id": "seth-upload-file",
+        "pattern": "\\bcurl\\b[^\\n;&|]*\\s(?:-d|--data(?:-binary|-raw|-urlencode)?|-F|--form)[\\s=]*['\\\"]?(?:[\\w.-]+=)?@|\\bcurl\\b[^\\n;&|]*\\s(?:-T|--upload-file)\\b|\\bwget\\b[^\\n;&|]*--(?:post|body)-file\\b",
+        "severity": "confirm",
+        "action": "hold",
+        "message": "Uploads a local file. Say what goes where and ask Seth."
+      },
+      {
+        "id": "seth-secret-in-request",
+        "pattern": "\\b(?:curl|wget|xh|http|https)\\b[^\\n;&|]*\\$\\{?[A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE)[A-Za-z0-9_]*",
+        "severity": "confirm",
+        "action": "hold",
+        "message": "Sends a secret variable in a request. Ask Seth first."
+      },
+      {
+        "id": "seth-fly-deploy",
+        "pattern": "\\b(?:fly|flyctl)\\s+deploy\\b",
+        "severity": "confirm",
+        "action": "hold",
+        "message": "Deploys to Fly. Deploys need Seth's yes."
+      },
+      {
+        "id": "seth-package-run-or-install",
+        "pattern": "\\bnpx\\s+(?:-y|--yes)\\b|(?:^|[;&|(]\\s*)uvx\\s|\\b(?:npm|pnpm|bun|yarn)\\s+(?:install|i|add)\\s+(?!-)[^\\s;&|]|\\bbrew\\s+install\\b|\\bpip3?\\s+install\\b",
+        "severity": "warn",
+        "message": "Installs or runs a package from a registry. Say which one and why."
+      },
+      {
+        "id": "seth-history-destroy",
+        "pattern": "\\bgit\\b[^\\n;&|]*\\s(?:filter-branch|filter-repo|update-ref\\s+(?:[^\\n;&|]*\\s)?-d|reflog\\s+(?:expire|delete))\\b",
+        "severity": "confirm",
+        "action": "hold",
+        "message": "Rewrites or deletes git history. Ask Seth first."
+      },
+      {
+        "id": "seth-credential-mention",
+        "pattern": "\\.ssh/id_[\\w.-]+|\\.aws/credentials\\b|\\.config/gh/hosts\\.yml\\b",
+        "severity": "confirm",
+        "action": "hold",
+        "message": "Credential file. Ask Seth before reading, copying or sending it."
+      }
+    ],
+    "tools": [
+      "bash",
+      "powershell",
+      "ctx_execute",
+      "ctx_batch_execute",
+      "ctx_execute_file",
+      "write",
+      "edit",
+      "read"
+    ],
+    "commandDenyRules": [
+      {
+        "id": "seth-decode-to-shell",
+        "pattern": "\\b(?:base64\\s+(?:-d|-D|--decode)|xxd\\s+-r|uudecode|openssl\\s+(?:enc\\s+)?(?:base64\\s+)?-d)\\b[^\\n;]*\\|\\s*(?:sudo\\s+)?(?:ba|z|da|k)?sh\\b|\\beval\\s+['\\\"]?\\$\\((?=[^)]*(?:base64\\s+(?:-d|-D|--decode)|xxd\\s+-r))",
+        "message": "Decoding text and piping it to a shell hides what runs. Not allowed."
+      },
+      {
+        "id": "seth-reverse-shell",
+        "pattern": "/dev/(?:tcp|udp)/|\\b(?:nc|ncat|netcat)\\b[^\\n;&|]*\\s-[a-zA-Z]*[ec]\\b",
+        "message": "Network shell. Not allowed."
+      }
+    ],
+    "pathRules": [
+      {
+        "id": "seth-credential-files",
+        "paths": [
+          "~/.ssh/id_*",
+          "~/.ssh/*.pem",
+          "~/.aws/credentials",
+          "~/.config/gh/hosts.yml"
+        ],
+        "access": "none",
+        "tools": [
+          "read",
+          "*"
+        ],
+        "action": "confirm",
+        "message": "Credential file. Ask Seth before reading, copying or sending it."
+      },
+      {
+        "id": "seth-env-files",
+        "paths": [
+          "(?:^|[/\\s'\\\"=])\\.env(?:\\.(?!(?:example|sample|template|dist)\\b)[\\w.-]+)?(?=$|[\\s'\\\";&|)])"
+        ],
+        "regex": true,
+        "access": "none",
+        "tools": [
+          "read",
+          "*"
+        ],
+        "action": "confirm",
+        "message": "A .env file holds secrets. Ask Seth before reading or sending it."
+      },
+      {
+        "id": "seth-shell-rc-files",
+        "paths": [
+          "~/.zshrc",
+          "~/.zprofile",
+          "~/.bashrc",
+          "~/.bash_profile",
+          "~/.profile"
+        ],
+        "access": "read",
+        "tools": [
+          "*"
+        ],
+        "action": "confirm",
+        "message": "Shell startup file. Ask Seth before changing it."
       }
     ]
   }

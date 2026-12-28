@@ -165,7 +165,8 @@ const rexLabels = (inspect: RexInspect, block: string): { session: string; windo
   const index = windows.findIndex((w) => w.layers?.some((l) => l.blocks?.some((b) => b.block_id === block)));
 
   if (index === -1 || !inspect.label || !SAFE_LABEL.test(inspect.label)) return null;
-  const tab = windows[index]?.label;
+  // config/rex/tab-numbers.lua puts "N: " in front of every tab label.
+  const tab = windows[index]?.label?.replace(/^\d+: /, '');
 
   return { session: inspect.label, window: tab && SAFE_LABEL.test(tab) ? tab : String(index + 1) };
 };

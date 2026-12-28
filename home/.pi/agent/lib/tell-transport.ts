@@ -319,7 +319,8 @@ export const enrichRexTargets = async (inventory: Target[], inspect: InspectRex 
         rex: {
           ...target.rex,
           session: info?.label || session,
-          tab: index < 0 ? undefined : info?.windows?.[index]?.label || String(index + 1),
+          // config/rex/tab-numbers.lua puts "N: " in front of every tab label.
+          tab: index < 0 ? undefined : info?.windows?.[index]?.label?.replace(/^\d+: /, '') || String(index + 1),
         },
       };
     }),
