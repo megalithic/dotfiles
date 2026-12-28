@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # roam-host: installs into a data folder under HOME, starts Roam with the tailnet
 # name and port read at run time, keeps the one-time owner link out of the log,
-# refuses under Funnel, and only touches its own Serve route. HOME is a temp
-# folder; mise, tailscale, npm, curl and pi-roam are stubs. Nothing real is read.
+# refuses under Funnel, and only touches its own Serve route. It installs the
+# version tools/roam-host/hosts gives this Mac, checks Roam's Node floor, and runs
+# the standing Roam only on the one Mac that is on and only while no other listed
+# Mac answers. HOME is a temp folder; hostname, mise, tailscale, npm, node, curl
+# and pi-roam are stubs. Nothing real is read.
 set -euo pipefail
 
 script="$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/roam-host"
@@ -26,9 +29,20 @@ export HOME="$root/home"
 bin="$root/bin" app="$root/app"
 mkdir -p "$HOME" "$bin" "$app/node_modules/.bin"
 cp -R "$plugin_src/plugin" "$app/plugin"
-touch "$app/package-lock.json"
 secret="MADE-UP-OWNER-TOKEN"
 name="mac.example-net.ts.net"
+# A pin as npm writes it: Roam's version and its own Node floor.
+lock() {
+  echo "{\"packages\":{\"node_modules/@earendil-works/pi-roam\":{\"version\":\"$1\",\"engines\":{\"node\":\"$2\"}}}}"
+}
+lock 1.11.0 '>=26.15.1' >"$app/package-lock.json"
+# This Mac is "mac"; "other" is the second Mac. $root/hostname and $root/node-version change them.
+hosts() { printf '%s\n' "# comment" "" "mac $1 $2" "other $3 $4" >"$app/hosts"; }
+hosts 1.11.0 on 1.12.0 off
+echo mac >"$root/hostname"
+echo v26.15.1 >"$root/node-version"
+printf '%s\n' '#!/bin/sh' "cat '$root/hostname'" >"$bin/hostname"
+printf '%s\n' '#!/bin/sh' "[ -s '$root/node-version' ] || exit 127; cat '$root/node-version'" >"$bin/node"
 
 printf '%s\n' '#!/usr/bin/env bash' \
   '[ "$1 $2 $3" = "env -s bash" ] || exit 2' \
@@ -37,17 +51,25 @@ printf '%s\n' '#!/usr/bin/env bash' \
 # `serve status --json` prints $root/serve.json; other calls are recorded.
 printf '%s\n' '#!/bin/sh' \
   'case "$*" in' \
-  "\"status --json\") [ -f '$root/no-tailscale' ] && exit 1; echo '{\"Self\":{\"DNSName\":\"$name.\"}}' ;;" \
+  "\"status --json\") [ -f '$root/no-tailscale' ] && exit 1; cat '$root/tailscale.json' ;;" \
   "\"serve status --json\") cat '$root/serve.json' ;;" \
   "*) echo \"\$*\" >>'$root/tailscale-calls' ;;" \
   'esac' >"$bin/tailscale"
 printf '%s\n' '#!/bin/sh' "echo \"npm \$* in \$PWD\" >>'$root/calls'" >"$bin/npm"
-printf '%s\n' '#!/bin/sh' "echo \"\$*\" >>'$root/curl-calls'; printf 200" >"$bin/curl"
+# curl: the other Mac answers on the tailnet only while $root/peer-up exists.
+printf '%s\n' '#!/bin/sh' "echo \"\$*\" >>'$root/curl-calls'" \
+  'case "$*" in' \
+  "*https://other-2.example-net.ts.net:18850/*) if [ -f '$root/peer-up' ]; then printf 401; else printf 000; exit 7; fi ;;" \
+  '*) printf 200 ;;' \
+  'esac' >"$bin/curl"
+# The tailnet knows the other Mac under a name that is not its hostname plus ours.
+tailnet() { echo "{\"Self\":{\"DNSName\":\"$name.\"},\"Peer\":{\"k\":{\"HostName\":\"$1\",\"DNSName\":\"other-2.example-net.ts.net.\"}}}"; }
+tailnet Other >"$root/tailscale.json"
 # pi-roam: `status` succeeds while $root/running exists; `server` records its
 # arguments and environment and prints an owner link, as the real one does.
 printf '%s\n' '#!/bin/sh' \
   'case "$1" in' \
-  '--version) echo 1.11.0 ;;' \
+  "--version) cat '$root/roam-version' ;;" \
   "status) [ -f '$root/running' ] ;;" \
   "server) echo \"\$* address=\${ROAM_HOST_ADDRESS:-} mise=\${FROM_MISE:-} home=\$HOME\" >>'$root/calls'" \
   "  echo 'Pi Roam on x, port 1. Open http://127.0.0.1:1/_pi-roam/sign-in/owner/#$secret' ;;" \
@@ -57,7 +79,8 @@ printf '%s\n' '#!/bin/sh' \
   "  [ -f '$root/plugin-leaks' ] && echo 'Open http://127.0.0.1:18850/_pi-roam/sign-in/owner/#$secret'; true ;;" \
   'esac' >"$app/node_modules/.bin/pi-roam"
 printf '%s\n' '#!/bin/sh' "echo opened >>'$root/open-calls'" >"$bin/open"
-chmod +x "$bin/mise" "$bin/tailscale" "$bin/npm" "$bin/curl" "$bin/open" "$app/node_modules/.bin/pi-roam"
+echo 1.11.0 >"$root/roam-version"
+chmod +x "$bin"/* "$app/node_modules/.bin/pi-roam"
 export PATH="$bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 export ROAM_HOST_APP="$app" ROAM_HOST_WAIT=0.2
 unset ROAM_HOST_DIR ROAM_HOST_PORT ROAM_HOST_ADDRESS
@@ -196,5 +219,183 @@ kill -0 "$pid" 2>/dev/null || fail "gave up waiting for Tailscale"
 rm "$root/no-tailscale"
 wait "$pid" || fail "serve after Tailscale came up"
 grep -q "address=$name:18850 mise=yes" "$root/calls" || fail "late address: $(cat "$root/calls")"
+
+# --- Two Macs: tools/roam-host/hosts ---------------------------------------
+
+# The real hosts file: the Mac that runs Roam today stays on its version and is the
+# only one on; each listed version has a pin that names it and its Node floor.
+real="$plugin_src/hosts"
+[ "$(awk '!/^[[:space:]]*(#|$)/ && $3 == "on" { print $1, $2 }' "$real")" = "workbookpro 1.11.0" ] ||
+  fail "hosts: workbookpro on 1.11.0 must be the only Mac that is on"
+[ "$(awk '$1 == "megabookpro" { print $2, $3 }' "$real")" = "1.12.0 off" ] || fail "hosts: megabookpro is 1.12.0, off"
+while read -r host want _; do
+  lockfile="$plugin_src/package-lock.json"
+  [ ! -f "$plugin_src/$want/package-lock.json" ] || lockfile="$plugin_src/$want/package-lock.json"
+  entry='.packages["node_modules/@earendil-works/pi-roam"]'
+  [ "$(jq -r "$entry.version" "$lockfile")" = "$want" ] || fail "hosts: $host wants $want but $lockfile pins another"
+  [ "$(jq -r "$entry.engines.node" "$lockfile")" = ">=26.15.1" ] || fail "$lockfile: Node floor changed; read it again"
+  [ "$(jq -r '.dependencies["@earendil-works/pi-roam"]' "$(dirname "$lockfile")/package.json")" = "$want" ] ||
+    fail "$(dirname "$lockfile")/package.json does not pin $want"
+done < <(grep -Ev '^[[:space:]]*(#|$)' "$real")
+# Both overlays declare the same agent: what decides is hosts, not which overlay has it.
+for overlay in workbookpro megabookpro; do
+  grep -A2 -F '[bootstrap.macos.launchd.agents."com.megadots.roam-host"]' \
+    "$plugin_src/../../config/mise/config.$overlay.toml" | grep -q 'args = \["serve"\]' ||
+    fail "config.$overlay.toml should declare roam-host serve"
+done
+
+rm -f "$root/calls" "$root/running" "$root/tailscale-calls" "$root/open-calls"
+echo '{}' >"$root/serve.json"
+
+# install checks the version hosts gives this Mac: a pin for another version is
+# refused before npm runs, and so is an installed pi-roam that is not that version.
+: >"$root/calls"
+hosts 1.12.0 on 1.11.0 off
+"$script" install >"$root/log" 2>&1 && fail "install should refuse a pin that is not this Mac's version"
+grep -q "pins '1.11.0'" "$root/log" || fail "should name the pinned version"
+[ ! -s "$root/calls" ] || fail "npm ran for the wrong version"
+
+# A version with its own pin folder installs there, and never into the other's node_modules.
+mkdir -p "$app/1.12.0/node_modules/.bin"
+lock 1.12.0 '>=26.15.1' >"$app/1.12.0/package-lock.json"
+cp "$app/node_modules/.bin/pi-roam" "$app/1.12.0/node_modules/.bin/pi-roam"
+"$script" install >"$root/log" 2>&1 && fail "install should refuse a pi-roam that is not 1.12.0"
+grep -q 'pi-roam is not 1.12.0' "$root/log" || fail "should say pi-roam is not 1.12.0"
+echo 1.12.0 >"$root/roam-version"
+: >"$root/calls"
+"$script" install >"$root/log" 2>&1 || fail "install 1.12.0"
+[ "$(cat "$root/calls")" = "npm ci --ignore-scripts --no-audit --no-fund in $app/1.12.0" ] ||
+  fail "1.12.0 installs in its own folder: $(cat "$root/calls")"
+grep -q 'Pi Roam 1.12.0 installed' "$root/log" || fail "should report 1.12.0"
+
+# Node floor, read from the pinned Roam's own metadata: below it, install runs no
+# npm and serve starts nothing, and both say what to run. Equal and newer pass,
+# compared as numbers (26.9.0 is older than 26.15.1; 27.0.0 is newer).
+for old in v26.14.0 v26.9.0 v25.99.99 v26.15.0; do
+  echo "$old" >"$root/node-version"
+  : >"$root/calls"
+  "$script" install >"$root/log" 2>&1 && fail "install should refuse Node $old"
+  grep -q "Node ${old#v} is older than 26.15.1, which Pi Roam 1.12.0 needs. Run: mise upgrade node" "$root/log" ||
+    fail "install under Node $old: $(cat "$root/log")"
+  "$script" serve >"$root/log" 2>&1 && fail "serve should refuse Node $old"
+  grep -q "older than 26.15.1" "$root/log" || fail "serve under Node $old: $(cat "$root/log")"
+  [ ! -s "$root/calls" ] || fail "Node $old: something ran: $(cat "$root/calls")"
+done
+: >"$root/node-version"
+"$script" install >"$root/log" 2>&1 && fail "install should refuse without Node"
+grep -q 'no Node on PATH' "$root/log" || fail "should say there is no Node"
+for new in v26.15.1 v26.100.0 v27.0.0; do
+  echo "$new" >"$root/node-version"
+  "$script" install >"$root/log" 2>&1 || fail "install under Node $new"
+done
+# A pin whose floor cannot be read is refused, not treated as no floor.
+lock 1.12.0 '^26' >"$app/1.12.0/package-lock.json"
+"$script" install >"$root/log" 2>&1 && fail "install should refuse an unreadable Node floor"
+grep -q "cannot read Pi Roam's Node floor" "$root/log" || fail "should say the floor is unreadable"
+lock 1.12.0 '>=26.15.1' >"$app/1.12.0/package-lock.json"
+
+# A Mac that is off (megabookpro before the move): serve starts nothing and stays
+# up, so KeepAlive has nothing to restart; it says why once. It does so before
+# anything is installed. link, in a terminal, and route on refuse.
+: >"$root/calls"
+hosts 1.12.0 off 1.11.0 on
+mv "$app/1.12.0/node_modules" "$app/1.12.0/node_modules.away"
+"$script" serve >"$root/log" 2>&1 &
+pid=$!
+sleep 2
+kill -0 "$pid" 2>/dev/null || fail "serve on a Mac that is off should stay up, not exit: $(cat "$root/log")"
+[ ! -s "$root/calls" ] || fail "started Roam on a Mac that is off: $(cat "$root/calls")"
+[ "$(grep -c 'mac is not the Mac that runs the standing Roam' "$root/log")" = 1 ] || fail "should say why, once"
+grep -q 'other is on' "$root/log" || fail "should name the Mac that is on"
+pkill -P "$pid" 2>/dev/null || true
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+mv "$app/1.12.0/node_modules.away" "$app/1.12.0/node_modules"
+touch "$root/running"
+rm -f "$root/tty"
+/usr/bin/script -q "$root/tty" "$script" link >/dev/null 2>&1 && fail "link should refuse on a Mac that is off"
+grep -q 'is not the Mac' "$root/tty" || fail "link on a Mac that is off: $(cat "$root/tty")"
+rm "$root/running"
+"$script" route on >"$root/log" 2>&1 && fail "route on should refuse on a Mac that is off"
+[ ! -s "$root/calls" ] && [ ! -f "$root/tailscale-calls" ] || fail "a Mac that is off reached pi-roam or Serve"
+"$script" status >"$root/log" 2>&1 || fail "status on a Mac that is off"
+grep -q '^host      mac: Pi Roam 1.12.0, standing Roam off$' "$root/log" || fail "status should say off"
+
+# Every Mac off (between stopping one and starting the other): nothing starts.
+hosts 1.12.0 off 1.11.0 off
+"$script" route on >"$root/log" 2>&1 && fail "route on with every Mac off"
+grep -q 'no Mac is on' "$root/log" || fail "should say no Mac is on"
+
+# hosts that would let two run, or that cannot be read, stop every command; a Mac
+# that is not listed has no Roam.
+hosts 1.12.0 on 1.11.0 on
+"$script" serve >"$root/log" 2>&1 && fail "two Macs on should be refused"
+grep -q 'more than one Mac is on' "$root/log" || fail "should say two are on"
+printf '%s\n' "mac 1.12.0 on" "mac 1.12.0 off" >"$app/hosts"
+"$script" serve >"$root/log" 2>&1 && fail "a Mac listed twice should be refused"
+printf '%s\n' "mac 1.12.0 yes" >"$app/hosts"
+"$script" serve >"$root/log" 2>&1 && fail "a malformed hosts line should be refused"
+printf '%s\n' "mac 1.12.0 on extra" >"$app/hosts"
+"$script" status >"$root/log" 2>&1 && fail "a hosts line with a fourth word should be refused"
+hosts 1.12.0 on 1.11.0 off
+echo third >"$root/hostname"
+"$script" serve >"$root/log" 2>&1 && fail "an unlisted Mac should be refused"
+grep -q 'third is not in' "$root/log" || fail "should name the unlisted Mac"
+echo MAC >"$root/hostname" # macOS may report capitals
+"$script" status >"$root/log" 2>&1 || fail "the hostname should match whatever its case"
+echo mac >"$root/hostname"
+mv "$app/hosts" "$app/hosts.away"
+"$script" serve >"$root/log" 2>&1 && fail "no hosts file should be refused"
+mv "$app/hosts.away" "$app/hosts"
+[ ! -s "$root/calls" ] || fail "a refused hosts file reached pi-roam: $(cat "$root/calls")"
+
+# This Mac is on, but the other still answers on the port (its Roam was not
+# stopped, or its checkout still says on): serve waits and starts nothing, then
+# starts once the other is gone. link refuses instead of letting pi-roam start one.
+: >"$root/calls"
+: >"$root/curl-calls"
+touch "$root/peer-up"
+"$script" serve >"$root/log" 2>&1 &
+pid=$!
+sleep 3
+kill -0 "$pid" 2>/dev/null || fail "gave up while the other Mac answered"
+[ ! -s "$root/calls" ] || fail "started a second Roam while the other Mac answered: $(cat "$root/calls")"
+[ "$(grep -c 'other answers on port 18850; waiting' "$root/log")" = 1 ] || fail "should announce the other Mac once"
+grep -q "https://other-2.example-net.ts.net:18850/" "$root/curl-calls" || fail "should ask the other Mac at the name Tailscale has for it"
+touch "$root/running"
+rm -f "$root/tty"
+/usr/bin/script -q "$root/tty" "$script" link >/dev/null 2>&1 && fail "link should refuse while the other Mac answers"
+grep -q 'its Roam must stop first' "$root/tty" || fail "link while the other answers: $(cat "$root/tty")"
+[ ! -s "$root/calls" ] || fail "link reached pi-roam while the other Mac answered"
+rm "$root/running" "$root/peer-up"
+wait "$pid" || fail "serve after the other Mac stopped"
+[ "$(cat "$root/calls")" = "server --dir $data --port 18850 address=$name:18850 mise=yes home=$HOME" ] ||
+  fail "start after the other Mac stopped: $(cat "$root/calls")"
+
+# A listed Mac the tailnet does not know cannot be asked: serve says so in the log.
+: >"$root/calls"
+tailnet stranger >"$root/tailscale.json"
+"$script" serve >"$root/log" 2>&1 || fail "serve with an unknown other Mac"
+grep -q 'the tailnet does not know other' "$root/log" || fail "should say the other Mac could not be asked"
+tailnet Other >"$root/tailscale.json"
+
+# The standing Roam cannot be moved off the port the other Mac asks, and a trial
+# (its own data folder) cannot sit on it. A trial is outside hosts' on/off and asks no other Mac.
+ROAM_HOST_PORT=18851 "$script" status >"$root/log" 2>&1 && fail "the standing Roam should keep port 18850"
+ROAM_HOST_DIR="$HOME/trial" "$script" status >"$root/log" 2>&1 && fail "a trial should need its own port"
+ROAM_HOST_DIR="$data/" ROAM_HOST_PORT=18851 "$script" status >"$root/log" 2>&1 &&
+  fail "the standing folder under another spelling is still the standing Roam"
+ln -s "$data" "$HOME/alias"
+ROAM_HOST_DIR="$HOME/alias" ROAM_HOST_PORT=18851 "$script" status >"$root/log" 2>&1 &&
+  fail "a link to the standing folder is still the standing Roam"
+hosts 1.12.0 off 1.11.0 on
+: >"$root/calls"
+: >"$root/curl-calls"
+touch "$root/peer-up"
+ROAM_HOST_DIR="$HOME/trial" ROAM_HOST_PORT=18851 "$script" install >"$root/log" 2>&1 || fail "trial install"
+ROAM_HOST_DIR="$HOME/trial" ROAM_HOST_PORT=18851 "$script" serve >"$root/log" 2>&1 || fail "trial serve"
+grep -q "^server --dir $HOME/trial --port 18851 address=$name:18851 " "$root/calls" || fail "trial: $(cat "$root/calls")"
+[ ! -s "$root/curl-calls" ] || fail "a trial asked the other Mac"
+rm "$root/peer-up"
 
 echo "roam-host: ok"

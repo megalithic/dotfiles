@@ -37,6 +37,8 @@ stderr_path = "~/Library/Logs/mega.log"
 # with Roam's own sign-in on. Not started by this entry alone: `mise/scripts/roam-host install`
 # first, then apply launchd agents, then `mise/scripts/roam-host route on`. To really stop it:
 # `launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host`.
+# The megabookpro overlay declares the same agent; tools/roam-host/hosts says which Mac's
+# Roam runs, and `serve` idles on the other.
 [bootstrap.macos.launchd.agents."com.megadots.roam-host"]
 program = "~/.dotfiles/mise/scripts/roam-host"
 args = ["serve"]

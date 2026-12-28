@@ -6,7 +6,8 @@ the one small plugin the install needs.
 
 | What | Where |
 | --- | --- |
-| Roam itself | the npm package pinned here (`package.json`, `package-lock.json`: exactly 1.11.0), installed into `node_modules/` here, never globally |
+| Roam itself | the npm package pinned here, one pin per version: 1.11.0 in this folder (`package.json`, `package-lock.json`), 1.12.0 in `1.12.0/`. Each installs into its own `node_modules/`, never globally |
+| Which Mac gets which version, and which one runs | `hosts` ("Two Macs" below) |
 | Everything Roam keeps (stores, sign-ins, plugins, sockets) | `~/.local/share/roam-host`, mode 0700 (`pi-roam --dir`) |
 | Port | `127.0.0.1:18850`, and the same port on the tailnet name |
 | LaunchAgent | `dev.mise.com.megadots.roam-host` (host overlay in `config/mise/`), log `~/Library/Logs/roam-host.log` |
@@ -22,10 +23,60 @@ whole Roam there, so it also reads no plugins from `~/.config/pi/plugins`. **Not
 - The route is Tailscale Serve: tailnet only, never Funnel (`serve` refuses to start and `route on` refuses while
   Funnel is on for the port). Every device your tailnet's access rules let reach this Mac can load the sign-in page;
   Roam's own sign-in is the only gate behind that.
-- Roam 1.11.0 is an early release. The model you sign in reads whatever you show it.
+- Roam 1.11.0 and 1.12.0 are early releases. The model you sign in reads whatever you show it.
 - It answers only while the Mac is awake.
 
+## Two Macs
+
+One repository serves both Macs, and only one of them may run the standing Roam: a Roam that starts takes up
+unfinished work by itself, so two Roams on copies of one data folder would each do it. `hosts` holds both facts, one
+line per Mac:
+
+```text
+<hostname -s>  <Roam version>  on|off
+```
+
+- **Version.** `install` installs the version on this Mac's line, from that version's own pin folder, and refuses
+  when the lockfile there pins another. A Mac never installs the other Mac's version, whatever lands in the
+  repository. An unlisted Mac has no Roam.
+- **On or off.** Both host overlays declare the same LaunchAgent, so `mise run up` loads it on both. On a Mac that is
+  off, `serve` starts nothing and stays up (KeepAlive has nothing to restart); the log says once which Mac is on.
+  `link` and `route on` refuse there. More than one `on`, a Mac listed twice or a malformed line stops every command.
+- **The other Mac is asked too.** Where the Roam may run, `serve` first asks each other listed Mac on port 18850 at
+  the name Tailscale has for it, and waits while one answers; `link` refuses. This covers a Mac whose checkout is
+  older than the edit, or whose Roam nobody stopped. It cannot see a Mac that is asleep or off the tailnet: stop the
+  old Roam before turning the new one on.
+- **The port is part of it.** The standing Roam (the default data folder) always uses 18850, the port the other Mac
+  asks. A trial Roam is one with its own `ROAM_HOST_DIR` and its own `ROAM_HOST_PORT`; it is outside `hosts`' on/off
+  and may run anywhere, on made-up data.
+
+`serve` reads `hosts` once, at its start. Moving the hub, in order:
+
+```sh
+# old Mac: stop Roam and keep it stopped
+launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host
+mise/scripts/roam-host route off
+# in the repository: the old Mac's line off, the new Mac's on; land it, and pull on both Macs
+# new Mac, after the data folder is copied:
+mise/scripts/roam-host install
+launchctl kickstart -k gui/$(id -u)/dev.mise.com.megadots.roam-host
+mise/scripts/roam-host route on
+```
+
+Going back is the same with the Macs swapped; 1.12.0 changes stored formats, so the old Mac goes back to its own
+untouched data folder, never to a copy 1.12.0 has opened.
+
+## Node
+
+Roam names its own minimum Node (`engines.node` in its package, `>=26.15.1` for both pinned versions). `install`,
+`serve` and `link` read it from the pinned lockfile and compare it with the Node mise gives them, before npm or Roam
+runs. Below it they stop and say what to run: `mise upgrade node`, which `mise run up` also does, then
+`roam-host install`. The floor is not a mise pin: `node = "latest"` stays shared by everything else on both Macs, and
+a Mac's installed "latest" only moves when it is upgraded.
+
 ## Activate
+
+On the Mac that `hosts` turns on:
 
 ```sh
 mise/scripts/roam-host install                    # npm ci from the lockfile, data folder, address plugin
@@ -60,6 +111,11 @@ Then sign in one model: Settings → + New → Model provider.
   Tailscale as long as it takes, and `link`, because `pi-roam start` is the only way to ask for an owner link and it
   starts a Roam when none runs. Both refuse under Funnel and pass the address and the port. A new command that may
   start Roam does the same.
+- **The standing Roam runs on one Mac.** Only where `hosts` says on, only on port 18850, and not while another listed
+  Mac answers there ("Two Macs"). `serve` and `link` are the two commands that can start one and both check all
+  three; `route on` checks the first, because a route is what the other Mac sees. A new command that may start Roam
+  or add a route does the same.
+- **Roam's Node floor is met before npm or Roam runs** ("Node").
 
 ## Why a plugin
 
@@ -98,10 +154,15 @@ trash ~/.dotfiles/tools/roam-host/node_modules
 
 ## Upgrade
 
-Change the version in `package.json` and in `mise/scripts/roam-host`, run `npm install --package-lock-only
---ignore-scripts` here, then `roam-host install` and restart the agent. Roam's stored format may change between
+Add a folder named for the new version with a `package.json` that pins it, run `npm install --package-lock-only
+--ignore-scripts` there, and change this Mac's line in `hosts`; then `roam-host install` and restart the agent. Remove
+a version's folder once no line names it. (1.11.0's pin is this folder itself, where it was installed before there
+were two.) Roam's stored format may change between
 releases; nothing here migrates or backs up the data folder.
 
 ## Test
 
-`mise run test:mise` runs `mise/tests/roam-host.test.sh`: a temp `HOME`, stubs for mise, Tailscale, npm and pi-roam.
+`mise run test:mise` runs `mise/tests/roam-host.test.sh`: a temp `HOME`, stubs for hostname, mise, Tailscale, npm,
+node, curl and pi-roam. It also reads the real `hosts` and pins: one Mac on, each version pinned with its Node floor.
+
+What megabookpro still lacks to be the hub: `megabookpro.md`.

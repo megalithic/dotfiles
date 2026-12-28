@@ -5,6 +5,11 @@
 # is in one folder, ~/.local/share/roam-host (`pi-roam --dir`). Roam's own sign-in
 # stays on: Tailscale Serve only carries the page, tailnet only, never Funnel.
 #
+# tools/roam-host/hosts names each Mac's Roam version and the one Mac whose standing
+# Roam may run. Anywhere else `serve` idles and `link` and `route on` refuse; where it
+# may run, it still waits while a listed Mac answers on the port. Two Roams on copies
+# of one data folder would each take up the same unfinished work.
+#
 #   roam-host install       install the pinned Roam, make the data folder, copy the address plugin
 #   roam-host serve         launchd's entry (com.megadots.roam-host): run Roam in the foreground
 #   roam-host route on|off  add or remove the tailnet HTTPS route to it
@@ -24,12 +29,13 @@
 #   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.com.megadots.roam-host.plist
 set -euo pipefail
 
-version="1.11.0"
 app="${ROAM_HOST_APP:-${DOTFILES_DIR:-$HOME/.dotfiles}/tools/roam-host}"
-dir="${ROAM_HOST_DIR:-$HOME/.local/share/roam-host}"
-port="${ROAM_HOST_PORT:-18850}"
+standing_dir="$HOME/.local/share/roam-host"
+standing_port=18850
+dir="${ROAM_HOST_DIR:-$standing_dir}"
+port="${ROAM_HOST_PORT:-$standing_port}"
 wait="${ROAM_HOST_WAIT:-30}"
-roam="$app/node_modules/.bin/pi-roam"
+hosts="$app/hosts"
 
 die() {
   echo "roam-host: $*" >&2
@@ -37,6 +43,45 @@ die() {
 }
 
 [[ $port =~ ^[0-9]{4,5}$ ]] || die "ROAM_HOST_PORT must be a port number"
+
+# The folder itself, whatever path names it: a link or a trailing slash is the same Roam.
+physical() {
+  if [[ -d $1 ]]; then (cd "$1" && pwd -P); else echo "${1%/}"; fi
+}
+
+# The standing Roam is the one in the default data folder, always on the one port
+# the other Mac asks. Any other folder is a trial and keeps off that port.
+is_standing=""
+[[ "$(physical "$dir")" != "$(physical "$standing_dir")" ]] || is_standing=1
+if [[ -n $is_standing ]]; then
+  [[ $port == "$standing_port" ]] ||
+    die "the standing Roam's port is $standing_port; ROAM_HOST_PORT is for a trial with its own ROAM_HOST_DIR"
+else
+  [[ $port != "$standing_port" ]] || die "a trial Roam (ROAM_HOST_DIR) needs its own ROAM_HOST_PORT, not $standing_port"
+fi
+
+# hosts: one line per Mac, "<hostname> <Roam version> on|off". At most one is on.
+me="$(hostname -s | tr '[:upper:]' '[:lower:]')"
+[[ -f $hosts ]] || die "no $hosts"
+bad="$(awk '
+  /^[[:space:]]*(#|$)/ { next }
+  NF != 3 || $1 !~ /^[a-z0-9][a-z0-9-]*$/ || $2 !~ /^[0-9]+[.][0-9]+[.][0-9]+$/ || ($3 != "on" && $3 != "off") {
+    print "line " NR " is not \"<hostname> <version> on|off\""; exit
+  }
+  seen[$1]++ { print $1 " is listed twice"; exit }
+  $3 == "on" && ++on > 1 { print "more than one Mac is on"; exit }
+' "$hosts")"
+[[ -z $bad ]] || die "$hosts: $bad"
+version="$(awk -v h="$me" '!/^[[:space:]]*#/ && $1 == h { print $2 }' "$hosts")"
+standing="$(awk -v h="$me" '!/^[[:space:]]*#/ && $1 == h { print $3 }' "$hosts")"
+peers="$(awk -v h="$me" '!/^[[:space:]]*(#|$)/ && $1 != h { print $1 }' "$hosts")"
+[[ -n $version ]] || die "$me is not in $hosts: no Roam is pinned for this Mac"
+
+# Each version's pin is its own folder; 1.11.0's is tools/roam-host itself, where
+# the Roam installed before there were two lives.
+pin="$app"
+[[ ! -f $app/$version/package-lock.json ]] || pin="$app/$version"
+roam="$pin/node_modules/.bin/pi-roam"
 
 # mise's environment, the PATH a terminal has: Roam's agents run their commands in it.
 load_env() {
@@ -54,6 +99,58 @@ load_env() {
 installed() {
   [[ -x $roam && -f $dir/plugins/roam-host-address/plugin.json ]] ||
     die "not installed; run: mise/scripts/roam-host install"
+}
+
+# True when this Roam may run here: a trial anywhere, the standing one only where hosts says on.
+may_run() { [[ -z $is_standing || $standing == on ]]; }
+
+not_here() {
+  local on
+  on="$(awk '!/^[[:space:]]*#/ && $3 == "on" { print $1 }' "$hosts")"
+  echo "$me is not the Mac that runs the standing Roam ($hosts: ${on:-no Mac} is on)"
+}
+
+# The pinned Roam's own Node floor (its package metadata, in the lockfile) against
+# the Node it would run on. Call after load_env.
+node_floor() {
+  local need have floor='^>=([0-9]+)[.]([0-9]+)[.]([0-9]+)$' is='^v([0-9]+)[.]([0-9]+)[.]([0-9]+)$' n1 n2 n3
+  need="$(jq -r '.packages["node_modules/@earendil-works/pi-roam"].engines.node // empty' "$pin/package-lock.json" 2>/dev/null)" || need=""
+  [[ $need =~ $floor ]] || die "cannot read Pi Roam's Node floor from $pin/package-lock.json (found '$need')"
+  n1="${BASH_REMATCH[1]}" n2="${BASH_REMATCH[2]}" n3="${BASH_REMATCH[3]}"
+  have="$(node --version 2>/dev/null)" || have=""
+  [[ $have =~ $is ]] ||
+    die "no Node on PATH; Pi Roam $version needs $n1.$n2.$n3 or newer. Run: mise install node"
+  if ((10#${BASH_REMATCH[1]} > 10#$n1)) ||
+    ((10#${BASH_REMATCH[1]} == 10#$n1 && 10#${BASH_REMATCH[2]} > 10#$n2)) ||
+    ((10#${BASH_REMATCH[1]} == 10#$n1 && 10#${BASH_REMATCH[2]} == 10#$n2 && 10#${BASH_REMATCH[3]} >= 10#$n3)); then
+    return 0
+  fi
+  die "Node ${have#v} is older than $n1.$n2.$n3, which Pi Roam $version needs. Run: mise upgrade node (mise run up does it too), then: mise/scripts/roam-host install"
+}
+
+http_code() { curl -s -o /dev/null -m 10 -w '%{http_code}' "$@" || true; }
+
+# The first other listed Mac that answers on the standing port over the tailnet,
+# asked now, at the name Tailscale has for it; nothing for a trial. Anything
+# answering there counts, also a route with no Roam behind it. A listed Mac the
+# tailnet does not know cannot be asked: say so, since the check then proves nothing.
+peer_answering() {
+  local peer name code
+  [[ -n $is_standing ]] || return 0
+  for peer in $peers; do
+    name="$(tailscale status --json 2>/dev/null |
+      jq -r --arg p "$peer" 'first(.Peer[]? | select((.HostName // "" | ascii_downcase) == $p) | .DNSName) // empty' 2>/dev/null)" || name=""
+    name="${name%.}"
+    if [[ -z $name ]]; then
+      echo "roam-host: the tailnet does not know $peer; could not ask whether its Roam runs" >&2
+      continue
+    fi
+    code="$(http_code "https://$name:$standing_port/")"
+    if [[ -n $code && $code != 000 ]]; then
+      echo "$peer"
+      return 0
+    fi
+  done
 }
 
 # This Mac's tailnet name, read now and never stored; empty when Tailscale does not answer.
@@ -101,8 +198,13 @@ cmd_plugin() {
 
 cmd_install() {
   load_env
-  [[ -f $app/package-lock.json ]] || die "no package-lock.json in $app"
-  (cd "$app" && npm ci --ignore-scripts --no-audit --no-fund)
+  local pinned
+  [[ -f $pin/package-lock.json ]] || die "no package-lock.json in $pin"
+  pinned="$(jq -r '.packages["node_modules/@earendil-works/pi-roam"].version // empty' "$pin/package-lock.json" 2>/dev/null)" || pinned=""
+  [[ $pinned == "$version" ]] ||
+    die "$hosts gives $me Pi Roam $version, but $pin/package-lock.json pins '${pinned}'"
+  node_floor
+  (cd "$pin" && npm ci --ignore-scripts --no-audit --no-fund)
   [[ "$("$roam" --version)" == "$version" ]] || die "pi-roam is not $version"
   mkdir -p "$dir/plugins/roam-host-address"
   chmod 700 "$dir" "$dir/plugins" "$dir/plugins/roam-host-address"
@@ -111,9 +213,16 @@ cmd_install() {
 }
 
 cmd_serve() {
+  local announced="" host="" peer=""
+  # Not this Mac's to run: stay down without looping under KeepAlive. A change to
+  # hosts is read at the next start (a login, or launchctl kickstart -k), never by itself.
+  if ! may_run; then
+    echo "roam-host: $(not_here); not starting" >&2
+    while :; do sleep "$wait"; done
+  fi
   load_env
   installed
-  local announced="" host=""
+  node_floor
   # A Roam someone started by hand holds the data folder: wait instead of looping under KeepAlive.
   while "$roam" status --dir "$dir" >/dev/null 2>&1; do
     [[ -n $announced ]] || echo "roam-host: this Roam already runs; waiting for it to stop" >&2
@@ -126,6 +235,14 @@ cmd_serve() {
   announced=""
   until host="$(tailnet_host)" && [[ -n $host ]]; do
     [[ -n $announced ]] || echo "roam-host: Tailscale gives no name yet; waiting for it" >&2
+    announced=1
+    sleep "$wait"
+  done
+  # Another listed Mac still answers on the port (its checkout may be older than
+  # this one, or its Roam was never stopped): wait for it to stop.
+  announced=""
+  while peer="$(peer_answering)" && [[ -n $peer ]]; do
+    [[ -n $announced ]] || echo "roam-host: $peer answers on port $standing_port; waiting for its Roam to stop" >&2
     announced=1
     sleep "$wait"
   done
@@ -143,6 +260,8 @@ cmd_route() {
   target="$(route_target "$host")"
   case "${1-}" in
     on)
+      # A route here would answer the other Mac's question "does a Roam run there?".
+      may_run || die "$(not_here); no route"
       funnel_on "$host" && die "Funnel is on for port $port; turn it off first"
       if [[ $target == "http://127.0.0.1:$port" ]]; then
         echo "roam-host: route already there"
@@ -166,13 +285,12 @@ cmd_route() {
   esac
 }
 
-http_code() { curl -s -o /dev/null -m 10 -w '%{http_code}' "$@" || true; }
-
 cmd_status() {
   load_env
   installed
   local host
   host="$(tailnet_host)"
+  echo "host      $me: Pi Roam $version, standing Roam $standing"
   "$roam" status --dir "$dir" || true
   echo "local     $(http_code "http://127.0.0.1:$port/")  http://127.0.0.1:$port/"
   if [[ -z $host ]]; then
@@ -188,14 +306,19 @@ cmd_status() {
 cmd_link() {
   [[ -t 1 ]] || die "link gives a one-time sign-in link: run it in your own terminal"
   load_env
+  may_run || die "$(not_here)"
   installed
-  local host link
+  node_floor
+  local host link peer
   # pi-roam has no way to ask for a link alone: `start` gives one from a running Roam
   # and starts one when none runs, also when it stopped a moment after the check
   # below. So this call meets everything `serve` does before a start: the tailnet
-  # name, no Funnel, the address and the port. A Roam it starts answers on the tailnet.
+  # name, no other listed Mac answering, no Funnel, the address and the port. A Roam
+  # it starts answers on the tailnet.
   host="$(tailnet_host)"
   [[ -n $host ]] || die "Tailscale gave no name for this Mac"
+  peer="$(peer_answering)"
+  [[ -z $peer ]] || die "$peer answers on port $standing_port: its Roam must stop first"
   funnel_on "$host" && die "Funnel is on for port $port; turn it off first"
   export ROAM_HOST_ADDRESS="$host:$port"
   "$roam" status --dir "$dir" >/dev/null 2>&1 || die "this Roam is not running"

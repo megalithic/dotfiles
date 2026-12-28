@@ -1,0 +1,9 @@
+# Which Pi Roam each Mac installs, and the one Mac whose standing Roam may run
+# (README.md, "Two Macs"). mise/scripts/roam-host reads this at each start.
+#
+#   <hostname -s>  <Roam version>  on|off
+#
+# At most one line is on. Moving the hub is this one edit, made after the old
+# Mac's Roam is stopped: its line off, the new Mac's on.
+workbookpro  1.11.0  on
+megabookpro  1.12.0  off

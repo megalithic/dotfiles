@@ -1,0 +1,12 @@
+{
+	"name": "roam-host",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Pins the Pi Roam that mise/scripts/roam-host installs and runs",
+	"engines": {
+		"node": ">=26.15.1"
+	},
+	"dependencies": {
+		"@earendil-works/pi-roam": "1.12.0"
+	}
+}
