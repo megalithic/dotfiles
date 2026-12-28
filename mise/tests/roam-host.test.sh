@@ -53,7 +53,8 @@ printf '%s\n' '#!/bin/sh' \
   'case "$*" in' \
   "\"status --json\") [ -f '$root/no-tailscale' ] && exit 1; cat '$root/tailscale.json' ;;" \
   "\"serve status --json\") cat '$root/serve.json' ;;" \
-  "*) echo \"\$*\" >>'$root/tailscale-calls' ;;" \
+  "*) echo \"\$*\" >>'$root/tailscale-calls'" \
+  "  [ ! -f '$root/handover-during-route' ] || echo other >'$root/home/.local/share/roam-host/roam-host-owner' ;;" \
   'esac' >"$bin/tailscale"
 printf '%s\n' '#!/bin/sh' "echo \"npm \$* in \$PWD\" >>'$root/calls'" >"$bin/npm"
 # curl: the other Mac answers on the tailnet only while $root/peer-up exists.
@@ -73,7 +74,8 @@ printf '%s\n' '#!/bin/sh' \
   "status) [ -f '$root/running' ] ;;" \
   "stop) echo \"\$*\" >>'$root/calls'; [ -f '$root/unstoppable' ] || rm -f '$root/running' ;;" \
   "server) echo \"\$* address=\${ROAM_HOST_ADDRESS:-} mise=\${FROM_MISE:-} home=\$HOME\" >>'$root/calls'" \
-  "  echo 'Pi Roam on x, port 1. Open http://127.0.0.1:1/_pi-roam/sign-in/owner/#$secret' ;;" \
+  "  echo 'Pi Roam on x, port 1. Open http://127.0.0.1:1/_pi-roam/sign-in/owner/#$secret'" \
+  "  if [ -f '$root/server-stays' ]; then touch '$root/running'; while [ -f '$root/running' ]; do sleep 0.1; done; fi ;;" \
   "start) echo \"\$* address=\${ROAM_HOST_ADDRESS:-}\" >>'$root/calls'" \
   "  echo 'Pi Roam on x, port 18850. Open http://127.0.0.1:18850/_pi-roam/sign-in/owner/#$secret' ;;" \
   "*) echo \"\$*\" >>'$root/calls'" \
@@ -389,17 +391,124 @@ tailnet Other >"$root/tailscale.json"
 "$script" handover stranger >"$root/log" 2>&1 && fail "handover to an unlisted Mac should be refused"
 [ "$(cat "$data/roam-host-owner")" = mac ] || fail "a refused handover changed the owner"
 touch "$root/running" "$root/unstoppable"
-"$script" handover other >"$root/log" 2>&1 && fail "handover should fail while Roam will not stop"
+ROAM_HOST_HANDOVER_TRIES=2 "$script" handover other >"$root/log" 2>&1 && fail "handover should fail while Roam will not stop"
 grep -q 'still runs' "$root/log" || fail "should say Roam still runs"
 [ "$(cat "$data/roam-host-owner")" = other ] || fail "handover should give the folder away first"
-rm "$root/running" "$root/unstoppable"
-"$script" handover other >"$root/log" 2>&1 && fail "a folder given away cannot be given again from here"
+# Run again, the same handover finishes; to a third Mac it is refused.
+rm "$root/unstoppable"
+"$script" handover other >"$root/log" 2>&1 || fail "the same handover, run again, should finish: $(cat "$root/log")"
+[ ! -f "$root/running" ] || fail "the repeated handover should stop Roam"
+printf '%s\n' "mac 1.12.0 on" "other 1.11.0 off" "third 1.11.0 off" "legacy-owner mac" >"$app/hosts"
+"$script" handover third >"$root/log" 2>&1 && fail "a folder given away cannot be given to a third Mac from here"
+hosts 1.12.0 on 1.11.0 off
+# A Roam can outlive its install folder. Without the pinned pi-roam, handover cannot
+# tell whether one runs: it gives the folder away and fails.
+echo mac >"$data/roam-host-owner"
+touch "$root/running"
+mv "$app/1.12.0/node_modules" "$app/1.12.0/node_modules.away"
+"$script" handover other >"$root/log" 2>&1 && fail "handover without pi-roam should fail"
+grep -q 'cannot tell whether a Roam still runs' "$root/log" || fail "should say it cannot tell: $(cat "$root/log")"
+[ "$(cat "$data/roam-host-owner")" = other ] || fail "handover without pi-roam should still give the folder away"
+mv "$app/1.12.0/node_modules.away" "$app/1.12.0/node_modules"
+rm "$root/running"
 echo mac >"$data/roam-host-owner"
 touch "$root/running"
 : >"$root/calls"
 "$script" handover other >"$root/log" 2>&1 || fail "handover: $(cat "$root/log")"
 [ "$(cat "$root/calls")" = "stop --dir $data" ] || fail "handover should stop this Roam: $(cat "$root/calls")"
 [ ! -f "$root/running" ] && [ "$(cat "$data/roam-host-owner")" = other ] || fail "handover should leave Roam stopped and the folder given"
+
+# A check of the owner goes stale. A serve that passed it and then waited (here: for
+# a Roam started by hand to stop) must not start after a handover that stopped that Roam.
+echo mac >"$data/roam-host-owner"
+touch "$root/running"
+: >"$root/calls"
+"$script" serve >"$root/log" 2>&1 &
+pid=$!
+sleep 1.5
+grep -q 'already runs; waiting' "$root/log" || fail "serve should be waiting past its owner check: $(cat "$root/log")"
+"$script" handover other >"$root/log.h" 2>&1 || fail "handover under a waiting serve: $(cat "$root/log.h")"
+sleep 1.5
+kill -0 "$pid" 2>/dev/null || fail "the waiting serve should idle after the handover"
+[ "$(cat "$root/calls")" = "stop --dir $data" ] || fail "a serve that waited across a handover started Roam: $(cat "$root/calls")"
+grep -q 'belongs to other' "$root/log" || fail "the waiting serve should say whose folder it is"
+pkill -P "$pid" 2>/dev/null || true
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+# The same while serve waits for Tailscale: handover returns (nothing runs), and
+# the serve it left waiting idles once the name is there.
+echo mac >"$data/roam-host-owner"
+: >"$root/calls"
+touch "$root/no-tailscale"
+"$script" serve >"$root/log" 2>&1 &
+pid=$!
+sleep 1.5
+grep -q 'waiting for it' "$root/log" || fail "serve should be waiting for Tailscale"
+"$script" handover other >"$root/log.h" 2>&1 || fail "handover under a serve waiting for Tailscale: $(cat "$root/log.h")"
+rm "$root/no-tailscale"
+sleep 1.5
+kill -0 "$pid" 2>/dev/null || fail "the serve that waited for Tailscale should idle after the handover"
+[ ! -s "$root/calls" ] || fail "a serve that waited for Tailscale across a handover started Roam: $(cat "$root/calls")"
+pkill -P "$pid" 2>/dev/null || true
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+# The narrowest case: serve is past its last owner check and about to start Roam
+# (held here inside its Funnel question, a pipe nobody has written yet). handover
+# must not return while that start is pending; it returns once it has stopped the
+# Roam that start produced.
+echo mac >"$data/roam-host-owner"
+: >"$root/calls"
+rm "$root/serve.json"
+mkfifo "$root/serve.json"
+touch "$root/server-stays"
+"$script" serve >"$root/log" 2>&1 &
+pid=$!
+sleep 1.5
+"$script" handover other >"$root/log.h" 2>&1 &
+hpid=$!
+sleep 2.5
+kill -0 "$hpid" 2>/dev/null || fail "handover returned while a start it could not see the end of was pending: $(cat "$root/log.h")"
+[ ! -s "$root/calls" ] || fail "nothing should have run yet: $(cat "$root/calls")"
+echo '{}' >"$root/serve.json"
+wait "$hpid" || fail "handover should finish once the late Roam is stopped: $(cat "$root/log.h")"
+wait "$pid" 2>/dev/null || true
+[ "$(tr '\n' ' ' <"$root/calls" | sed -E 's/ address=[^ ]* mise=[^ ]* home=[^ ]*//')" = "server --dir $data --port 18850 stop --dir $data " ] ||
+  fail "the late start should be stopped by handover: $(cat "$root/calls")"
+[ ! -f "$root/running" ] || fail "handover returned with a Roam running"
+rm "$root/server-stays"
+# link, held at the same place: handover waits for it, and link, asking the folder
+# again before pi-roam start, refuses.
+echo mac >"$data/roam-host-owner"
+: >"$root/calls"
+touch "$root/running"
+rm -f "$root/tty"
+/usr/bin/script -q "$root/tty" "$script" link >/dev/null 2>&1 &
+pid=$!
+sleep 1.5
+touch "$root/unstoppable"
+ROAM_HOST_HANDOVER_TRIES=3 "$script" handover other >"$root/log.h" 2>&1 &
+hpid=$!
+sleep 1
+kill -0 "$hpid" 2>/dev/null || fail "handover returned while a link was pending"
+echo '{}' >"$root/serve.json"
+wait "$pid" && fail "a link that waited across a handover should refuse"
+wait "$hpid" 2>/dev/null || true
+grep -q '^start' "$root/calls" && fail "link reached pi-roam start after a handover: $(cat "$root/calls")"
+grep -q 'belongs to other' "$root/tty" || fail "late link: $(cat "$root/tty")"
+rm "$root/serve.json" "$root/running" "$root/unstoppable"
+echo '{}' >"$root/serve.json"
+# route on, with the handover landing while the route is added: it is removed again.
+echo mac >"$data/roam-host-owner"
+rm -f "$root/tailscale-calls"
+touch "$root/handover-during-route"
+"$script" route on >"$root/log" 2>&1 && fail "route on across a handover should fail"
+rm "$root/handover-during-route"
+[ "$(tr '\n' '|' <"$root/tailscale-calls")" = "serve --bg --https=18850 http://127.0.0.1:18850|serve --https=18850 off|" ] ||
+  fail "a route added across a handover should be removed: $(cat "$root/tailscale-calls")"
+rm "$root/tailscale-calls"
+[ -z "$(find "$data" -name 'roam-host-pending.*')" ] || fail "markers left behind: $(ls "$data")"
+: >"$root/calls"
+
 # From now on this Mac starts nothing on that folder, although its own hosts file
 # still says on (a checkout older than the move) and the other Mac cannot be reached
 # (asleep, off the tailnet, no route): the two-Mac case no probe can settle.

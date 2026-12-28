@@ -47,8 +47,11 @@ line per Mac:
   whatever that Mac's `hosts` says and whether or not the Macs can reach each other. A new folder becomes the Mac's
   that first starts on it. A folder that holds Roam's data and no such file is from before the file existed and
   belongs to `legacy-owner` in `hosts` on every Mac alike, so an unmarked copy of it starts nowhere else.
-  `roam-host handover <Mac>`, run on the owner, renames the owner and then stops the Roam running there; under
-  KeepAlive `serve` comes back and idles. This is what keeps two Roams off one set of data: an old checkout, a
+  `roam-host handover <Mac>`, run on the owner, renames the owner, then stops the Roam running there and waits out
+  every command that was already allowed to start one; under KeepAlive `serve` comes back and idles. When it
+  exits 0, no Roam runs on the folder there and none starts again. When it fails (a Roam that will not stop, no
+  pinned `pi-roam` to ask), the folder is already given away and the copy must wait: fix what it names and run it
+  again. This is what keeps two Roams off one set of data: an old checkout, a
   sleeping Mac or a missing route cannot undo it.
 - **The other Mac is asked too.** Where the Roam may run, `serve` also asks each other listed Mac on port 18850 at
   the name Tailscale has for it, and waits while one answers; `link` refuses. This is a second check, not the
@@ -126,7 +129,13 @@ Then sign in one model: Settings → + New → Model provider.
 - **A data folder runs on one Mac.** Only on the Mac its `roam-host-owner` names; the standing Roam also only where
   `hosts` says on, only on port 18850, and not while another listed Mac answers there ("Two Macs"). `serve` and
   `link` are the two commands that can start one and both check all four; `route on` checks the owner and `hosts`,
-  because a route is what the other Mac sees. Nothing but `handover` and a first start writes the owner file. A new command that may start Roam
+  because a route is what the other Mac sees. Nothing but `handover` and a first start writes the owner file.
+- **An owner check is never the last word before a start.** `handover` can land between a command's check and what
+  it then does. So `serve`, `link` and `route on` leave `roam-host-pending.<pid>` in the data folder before their
+  final check, and `handover` writes the owner first and then waits until no marked process lives: a command that
+  checked before the write is waited for and its Roam stopped, one that checks after it is refused. `serve` checks
+  again after its waits, `link` again just before `pi-roam start`, and `route on` removes a route it added across a
+  handover. A new command that may start Roam or add a route marks itself the same way. A new command that may start Roam
   or add a route does the same.
 - **Roam's Node floor is met before npm or Roam runs** ("Node").
 

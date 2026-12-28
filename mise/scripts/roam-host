@@ -120,7 +120,7 @@ owner() {
     read -r name <"$owner_file" || true
     [[ $name =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "$owner_file does not name a Mac; it must hold one hostname"
     echo "$name"
-  elif [[ -d $dir && -n "$(find "$dir" -mindepth 1 -maxdepth 1 ! -name plugins ! -name 'roam-host-owner*' -print -quit)" ]]; then
+  elif [[ -d $dir && -n "$(find "$dir" -mindepth 1 -maxdepth 1 ! -name plugins ! -name 'roam-host-*' -print -quit)" ]]; then
     [[ -n $legacy ]] || die "$dir holds data and no roam-host-owner, and $hosts names no legacy-owner"
     echo "$legacy"
   fi
@@ -142,10 +142,36 @@ claim() {
     echo "the data folder $dir belongs to ${name:-nobody} (roam-host handover, run on the Mac that owns it, gives it away)"
 }
 
+# A check of the owner goes stale: handover may rename the owner between a command's
+# check and what it then does. So a command that may start Roam or add its route
+# first leaves a marker named for its pid, then checks; handover first writes the
+# owner, then waits until no marked process lives. Whoever checked before the write
+# is seen by handover; whoever checks after it is refused. `serve` execs Roam, which
+# keeps the pid, so its marker stands for the running Roam too.
+marker=""
+alive() {
+  [[ $1 =~ ^[0-9]+$ ]] && kill -0 "$1" 2>/dev/null && ps -p "$1" -o command= 2>/dev/null | grep -q roam
+}
+pending_pids() {
+  local f
+  for f in "$dir"/roam-host-pending.*; do
+    [[ -e $f ]] || continue
+    if alive "${f##*.}"; then echo "${f##*.}"; else rm -f "$f"; fi
+  done
+}
+# $1 = keep: the marker outlives this shell (serve, which execs Roam).
+pending() {
+  pending_pids >/dev/null
+  marker="$dir/roam-host-pending.$$"
+  : >"$marker"
+  [[ ${1-} == keep ]] || trap 'rm -f "$marker"' EXIT
+}
+
 # Stay down without looping under KeepAlive. What made us idle is read again only at
 # the next start (a login, or launchctl kickstart -k), never by itself.
 idle() {
   echo "roam-host: $1; not starting" >&2
+  [[ -z $marker ]] || rm -f "$marker"
   while :; do sleep "$wait"; done
 }
 
@@ -292,6 +318,10 @@ cmd_serve() {
     announced=1
     sleep "$wait"
   done
+  # The waits above can outlast a handover: mark this start, then ask the folder again.
+  pending keep
+  why="$(claim)" || exit 1
+  [[ -z $why ]] || idle "$why"
   funnel_on "$host" && die "Funnel is on for port $port; refusing to start (tailscale funnel --https=$port off)"
   export ROAM_HOST_ADDRESS="$host:$port"
   # Roam prints a one-time owner link at each start: keep it out of the log.
@@ -308,6 +338,7 @@ cmd_route() {
     on)
       # A route here would answer the other Mac's question "does a Roam run there?".
       may_run || die "$(not_here); no route"
+      pending
       target_owner="$(owner)" || exit 1
       [[ -z $target_owner || $target_owner == "$me" ]] || die "the data folder $dir belongs to $target_owner; no route"
       funnel_on "$host" && die "Funnel is on for port $port; turn it off first"
@@ -316,6 +347,11 @@ cmd_route() {
       else
         route_taken "$host" && die "port $port already has a Serve route that is not ours; left alone"
         tailscale serve --bg --https="$port" "http://127.0.0.1:$port" >/dev/null
+        target_owner="$(owner)" || target_owner="?"
+        if [[ -n $target_owner && $target_owner != "$me" ]]; then
+          tailscale serve --https="$port" off >/dev/null
+          die "the data folder $dir was given to $target_owner meanwhile; route removed again"
+        fi
         echo "roam-host: tailnet https on :$port -> 127.0.0.1:$port"
       fi
       ;;
@@ -358,6 +394,7 @@ cmd_link() {
   installed
   node_floor
   local host link peer why
+  pending
   why="$(claim)" || exit 1
   [[ -z $why ]] || die "$why"
   # pi-roam has no way to ask for a link alone: `start` gives one from a running Roam
@@ -372,6 +409,8 @@ cmd_link() {
   funnel_on "$host" && die "Funnel is on for port $port; turn it off first"
   export ROAM_HOST_ADDRESS="$host:$port"
   "$roam" status --dir "$dir" >/dev/null 2>&1 || die "this Roam is not running"
+  why="$(claim)" || exit 1
+  [[ -z $why ]] || die "$why"
   link="$("$roam" start --dir "$dir" --port "$port" | grep -Eo "http://127\.0\.0\.1:$port/[^[:space:]]*sign-in/owner/[^[:space:]]+" | head -1)" || link=""
   [[ -n $link ]] || die "Roam gave no owner link"
   if [[ ${1-} == --open ]]; then
@@ -384,26 +423,41 @@ cmd_link() {
 }
 
 # Give the data folder to another listed Mac, then stop the Roam that runs on it
-# here. From the first step on, no Roam starts on it here again (under KeepAlive
-# `serve` comes back and idles), and a copy made afterwards runs only there.
+# here and wait out every command that was allowed to start one. When it returns 0,
+# no Roam runs on the folder here and none starts again (under KeepAlive `serve`
+# comes back and idles); a copy made afterwards runs only there.
 cmd_handover() {
   local to="${1-}" name
   [[ -n $to ]] || die "usage: roam-host handover <hostname>"
   grep -qx "$to" <<<"$peers" || die "$to is not another Mac in $hosts"
   [[ -d $dir ]] || die "no data folder $dir"
   name="$(owner)" || exit 1
-  [[ -z $name || $name == "$me" ]] || die "the data folder $dir belongs to $name, not to this Mac"
+  # Again to the same Mac is allowed: a handover that could not finish is run again.
+  [[ -z $name || $name == "$me" || $name == "$to" ]] || die "the data folder $dir belongs to $name, not to this Mac"
   echo "$to" >"$owner_file.new"
   mv -f "$owner_file.new" "$owner_file"
   echo "roam-host: $dir now belongs to $to; no Roam starts on it here"
   load_env
-  [[ -x $roam ]] || return 0
-  if "$roam" status --dir "$dir" >/dev/null 2>&1; then
-    "$roam" stop --dir "$dir" >/dev/null 2>&1 || true
-    ! "$roam" status --dir "$dir" >/dev/null 2>&1 ||
-      die "the Roam on it here still runs: stop it before copying the folder (launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host)"
-    echo "roam-host: stopped the Roam that ran on it here"
-  fi
+  # Whatever was allowed to start before that line was written is marked: stop the
+  # Roam here until none runs and no marked command is left that could start one.
+  local tries=0 stopped="" busy
+  # Without the pinned pi-roam nothing here can say whether a Roam still runs (one
+  # can outlive its install folder): the folder is given away, the handover is not done.
+  [[ -x $roam ]] ||
+    die "cannot tell whether a Roam still runs on it here: $roam is missing. Run: mise/scripts/roam-host install, then this handover again"
+  while :; do
+    busy="$(pending_pids)"
+    if "$roam" status --dir "$dir" >/dev/null 2>&1; then
+      "$roam" stop --dir "$dir" >/dev/null 2>&1 || true
+      stopped=1
+    elif [[ -z $busy ]]; then
+      break
+    fi
+    ((++tries < ${ROAM_HOST_HANDOVER_TRIES:-60})) ||
+      die "a Roam on it here still runs or is still starting: stop it before copying the folder (launchctl bootout gui/$(id -u)/dev.mise.com.megadots.roam-host)"
+    sleep 1
+  done
+  [[ -z $stopped ]] || echo "roam-host: stopped the Roam that ran on it here"
 }
 
 case "${1-}" in
