@@ -74,9 +74,18 @@ ROAM_HOST_DIR=~/roam-trial ROAM_HOST_PORT=18851 mise/scripts/roam-host install  
 ROAM_HOST_DIR=~/roam-trial ROAM_HOST_PORT=18851 mise/scripts/roam-host serve     # in the foreground; Ctrl-C stops it
 ```
 
+`install` asks two things before `npm ci`, and runs it only when both say the folder is free:
+
+- **The process list.** Any process whose command names a path under this pin's `node_modules/` (Roam itself and its
+  workers), whatever data folder it serves and however the path is spelled: through a link, with spaces, or relative
+  to the folder it was started in. When the list cannot be read, `install` stops.
+- **Markers in the pin folder.** A `serve` that is still waiting (for Tailscale, for the other Mac) has no Roam yet.
+  So `serve` and `link` leave `.roam-host-start.<pid>` in the pin folder and then look for an install; `install`
+  leaves `.roam-host-install.<pid>` and then looks for starts. Whoever comes second sees the other: `install`
+  refuses under a pending start, `serve` waits for a running install, `link` refuses, and a second `install` refuses.
+
 Never run `npm ci` or `npm install` in a pin folder by hand, and never delete its `node_modules/`, while a Roam runs
-from it. `install` finds such a Roam in the process list by the path it was started from (Roam itself and its
-workers), whatever data folder it serves.
+from it: nothing checks that.
 
 What the owner file cannot stop: someone editing or deleting it by hand, or running `pi-roam` on a copy without
 this wrapper.
@@ -157,12 +166,13 @@ Then sign in one model: Settings → + New → Model provider.
   or add a route does the same.
 - **Roam's Node floor is met before npm or Roam runs** ("Node").
 - **Nothing rewrites what a running Roam runs from.** `npm ci` deletes the pin folder's `node_modules/` first, so
-  `install` runs it only when no process was started from that folder ("A trial beside the standing Roam"), and stops
-  when it cannot list processes. What `install` writes into a data folder (the address plugin) it writes only when it
-  differs, each file replaced in one step. Everything else that changes a running Roam's data goes through the pinned
-  `pi-roam` itself (`plugin`, `handover`'s stop); the wrapper's own files there are `roam-host-owner` and
-  `roam-host-pending.*`, which Roam does not read. A new command that writes into a pin folder or a data folder
-  keeps this.
+  `install` runs it only when no process runs from that folder and no start is pending there, and a start waits for
+  an install ("A trial beside the standing Roam"). What `install` writes into a data folder (the address plugin) it
+  writes only when it differs, each file through a temporary file of its own, replaced in one step. Everything else
+  that changes a running Roam's data goes through the pinned `pi-roam` itself (`plugin`, `handover`'s stop); the
+  wrapper's own files there are `roam-host-owner` and `roam-host-pending.*`, which Roam does not read. A new command
+  that writes into a pin folder or a data folder keeps this, and a new command that may start Roam marks its start in
+  the pin folder as `serve` and `link` do.
 
 ## Why a plugin
 
