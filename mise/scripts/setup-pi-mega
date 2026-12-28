@@ -22,7 +22,7 @@ if [[ -z ${PI_MEGA_LOCKED-} ]]; then
   exit "$status"
 fi
 
-commit="${PI_MEGA_COMMIT:-c75268d1d3e2425c8500edcf5225bf57724a55ac}"
+commit="${PI_MEGA_COMMIT:-4cea85136d918f5ee9ac189fec50c225847194bf}"
 blood_version="${PI_MEGA_BLOOD_VERSION:-0.0.25}"
 repo="${PI_MEGA_REPO:-$HOME/code/pi-mega}"
 app="${PI_MEGA_APP:-$HOME/Applications/PiMega.app}"
