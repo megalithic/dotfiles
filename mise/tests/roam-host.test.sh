@@ -13,7 +13,9 @@ plugin_src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../tools/roam-host" && pwd)"
 real_home="$HOME"
 root="$(mktemp -d)"
 [[ -n $root && -d $root ]] || exit 1
+held=""
 cleanup() {
+  [[ -z $held ]] || kill "$held" 2>/dev/null || true
   if [ -x /usr/bin/trash ]; then /usr/bin/trash "$root"; else trash "$root"; fi
 }
 trap cleanup EXIT
@@ -654,5 +656,70 @@ ROAM_HOST_DIR="$HOME/trial" ROAM_HOST_PORT=18851 "$script" serve >"$root/log" 2>
 grep -q "^server --dir $HOME/trial --port 18851 address=$name:18851 " "$root/calls" || fail "trial: $(cat "$root/calls")"
 [ ! -s "$root/curl-calls" ] || fail "a trial asked the other Mac"
 rm "$root/peer-up"
+
+# --- install under a running Roam -------------------------------------------
+
+# npm ci deletes the pin's node_modules and fills it again. While anything runs
+# from that folder (here a real process started from it, as Roam and its workers
+# are), install runs no npm: the standing install refuses and names the pid, a
+# trial install uses what is there and only makes its data folder.
+pin="$app/1.12.0"
+printf '%s\n' '#!/bin/sh' 'while :; do sleep 0.2; done' >"$pin/node_modules/.bin/held"
+chmod +x "$pin/node_modules/.bin/held"
+hold() {
+  "$1/node_modules/.bin/held" server --dir "$HOME/elsewhere" &
+  held=$!
+  sleep 0.3
+}
+release() {
+  kill "$held" 2>/dev/null || true
+  wait "$held" 2>/dev/null || true
+}
+hold "$pin"
+: >"$root/calls"
+echo changed >"$data/plugins/roam-host-address/plugin.ts"
+"$script" install >"$root/log" 2>&1 && fail "install should refuse while a Roam runs from its pin folder"
+grep -q "a Roam runs from $pin (pid $held)" "$root/log" || fail "should name the pin and the pid: $(cat "$root/log")"
+grep -q 'launchctl bootout' "$root/log" || fail "should say how to stop it"
+[ ! -s "$root/calls" ] || fail "npm ran under a running Roam: $(cat "$root/calls")"
+[ "$(cat "$data/plugins/roam-host-address/plugin.ts")" = changed ] || fail "a refused install changed the data folder"
+rm -rf "$HOME/trial2"
+ROAM_HOST_DIR="$HOME/trial2" ROAM_HOST_PORT=18852 "$script" install >"$root/log" 2>&1 ||
+  fail "a trial install under a running Roam should use the install that is there: $(cat "$root/log")"
+grep -q 'its install is used as it is, no npm ci' "$root/log" || fail "trial under a running Roam: $(cat "$root/log")"
+[ ! -s "$root/calls" ] || fail "npm ran for a trial under a running Roam: $(cat "$root/calls")"
+cmp -s "$plugin_src/plugin/server.ts" "$HOME/trial2/plugins/roam-host-address/server.ts" || fail "the trial's data folder was not made"
+# The same pin folder reached through a link is the same folder.
+ln -s "$app" "$root/app-link"
+ROAM_HOST_APP="$root/app-link" "$script" install >"$root/log" 2>&1 && fail "install should refuse through a link to the pin folder"
+[ ! -s "$root/calls" ] || fail "npm ran through a link: $(cat "$root/calls")"
+# A trial with nothing installed cannot borrow what is not there.
+mv "$pin/node_modules/.bin/pi-roam" "$pin/node_modules/.bin/pi-roam.away"
+ROAM_HOST_DIR="$HOME/trial2" ROAM_HOST_PORT=18852 "$script" install >"$root/log" 2>&1 && fail "a trial should not pass without pi-roam"
+mv "$pin/node_modules/.bin/pi-roam.away" "$pin/node_modules/.bin/pi-roam"
+[ ! -s "$root/calls" ] || fail "npm ran: $(cat "$root/calls")"
+release
+# Not running: both install, npm ci in the pin folder, and the plugin is put right.
+"$script" install >"$root/log" 2>&1 || fail "install once nothing runs from the pin folder: $(cat "$root/log")"
+ROAM_HOST_DIR="$HOME/trial2" ROAM_HOST_PORT=18852 "$script" install >"$root/log" 2>&1 || fail "trial install once nothing runs"
+[ "$(grep -c "^npm ci --ignore-scripts --no-audit --no-fund in $pin\$" "$root/calls")" = 2 ] || fail "npm ci: $(cat "$root/calls")"
+cmp -s "$plugin_src/plugin/plugin.ts" "$data/plugins/roam-host-address/plugin.ts" || fail "install should put the plugin right"
+[ -z "$(find "$data/plugins" -name '*.new')" ] || fail "install left a half-written plugin file"
+# Another version's Roam runs from its own folder (the upgrade: the old one keeps
+# running while the new one is installed beside it): that does not stop this install.
+cp "$pin/node_modules/.bin/held" "$app/node_modules/.bin/held"
+hold "$app"
+: >"$root/calls"
+"$script" install >"$root/log" 2>&1 || fail "another pin folder's Roam should not stop this install: $(cat "$root/log")"
+[ "$(cat "$root/calls")" = "npm ci --ignore-scripts --no-audit --no-fund in $pin" ] || fail "npm ci beside another pin: $(cat "$root/calls")"
+release
+# A process list that cannot be read is no answer.
+printf '%s\n' '#!/bin/sh' 'exit 1' >"$bin/ps"
+chmod +x "$bin/ps"
+: >"$root/calls"
+"$script" install >"$root/log" 2>&1 && fail "install should refuse when it cannot list processes"
+grep -q 'cannot list processes' "$root/log" || fail "should say it cannot list processes: $(cat "$root/log")"
+[ ! -s "$root/calls" ] || fail "npm ran without a process list"
+rm "$bin/ps"
 
 echo "roam-host: ok"
