@@ -48,7 +48,10 @@ load_env() {
   # Roam outlives pin bumps, and `mise env` names each pinned tool's versioned
   # install folder: drop swifties' and resolve them through the shims, last on PATH.
   PATH="$(tr ':' '\n' <<<"$PATH" | grep -Ev '/mise/installs/(aeroplay|avwatchd|miccheckd|notiwatchd|pidewaved|shade|sup|handoffd)/' | paste -sd: -)"
-  export PATH="$PATH:$HOME/.local/share/mise/shims"
+  PATH="$PATH:$HOME/.local/share/mise/shims"
+  # Tools mise does not manage, only when installed, after the shims: they shadow nothing.
+  [[ -d $HOME/.blood/bin ]] && PATH="$PATH:$HOME/.blood/bin"
+  export PATH
 }
 
 installed() {
