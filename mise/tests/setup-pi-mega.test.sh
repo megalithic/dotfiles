@@ -30,7 +30,8 @@ cat >"$HOME/.blood/bin/blood" <<EOF
 #!/usr/bin/env bash
 case "\$1" in
   --version) echo "blood \$(cat "$root/blood-version") (store vintage #test)" ;;
-  build) echo build >>"$root/builds"; mkdir -p "\$(dirname "\$3")"; cp src.txt "\$3" ;;
+  build) echo build >>"$root/builds"; mkdir -p "\$(dirname "\$3")"; cp src.txt "\$3"
+    while [[ -f "$root/build-waits" ]]; do sleep 0.1; done ;;
 esac
 EOF
 echo 0.0.25 >"$root/blood-version"
@@ -52,6 +53,7 @@ EOF
 # The process list: $root/ps holds the running executables.
 cat >"$bin/ps" <<EOF
 #!/usr/bin/env bash
+[[ ! -f "$root/ps-fails" ]] || exit 1
 cat "$root/ps" 2>/dev/null || true
 EOF
 chmod +x "$HOME/.blood/bin/blood" "$bin"/*
@@ -111,6 +113,14 @@ out="$(PI_MEGA_COMMIT="$(g rev-parse HEAD)" "$script" 2>&1)" && fail "replaced a
 [[ "$(wc -l <"$root/builds")" -eq 1 ]] || fail "built while running"
 : >"$root/ps"
 
+# A ps that fails cannot say the app is stopped: refused, the bundle untouched.
+touch "$root/ps-fails"
+out="$(PI_MEGA_COMMIT="$(g rev-parse HEAD)" "$script" 2>&1)" && fail "installed without knowing whether the app runs"
+[[ $out == *"cannot list processes"* ]] || fail "ps failure message: $out"
+[[ "$(cd "$app" && find . -type f -exec shasum {} + | sort)" == "$before" ]] || fail "touched after a failed ps"
+[[ "$(wc -l <"$root/builds")" -eq 1 ]] || fail "built after a failed ps"
+rm "$root/ps-fails"
+
 # Another Blood: refused, nothing installed.
 trash "$app"
 echo 0.0.26 >"$root/blood-version"
@@ -124,5 +134,23 @@ out="$(PI_MEGA_COMMIT=0123456789012345678901234567890123456789 "$script" 2>&1)" 
 [[ $out == *"has no commit 0123456789012345678901234567890123456789"* ]] || fail "commit message: $out"
 [[ ! -e $app ]] || fail "installed without the commit"
 [[ "$(wc -l <"$root/builds")" -eq 1 ]] || fail "built on a refusal"
+
+# Two installs at once: the second is refused while the first builds, and the first
+# installs one whole bundle.
+touch "$root/build-waits"
+"$script" >"$root/first.log" 2>&1 &
+first=$!
+for _ in $(seq 50); do
+  [[ "$(wc -l <"$root/builds")" -eq 2 ]] && break
+  sleep 0.1
+done
+[[ "$(wc -l <"$root/builds")" -eq 2 ]] || fail "the first install never reached its build: $(cat "$root/first.log")"
+out="$("$script" 2>&1)" && fail "a second install ran beside the first"
+[[ $out == *"another setup-pi-mega is running"* ]] || fail "second install message: $out"
+rm "$root/build-waits"
+wait "$first" || fail "the first install failed: $(cat "$root/first.log")"
+[[ "$(cat "$app/Contents/Resources/commit")" == "$pinned" ]] || fail "commit stamp after two installs"
+[[ ! -e $app/PiMega.app ]] || fail "a bundle nested inside the bundle"
+[[ "$(wc -l <"$root/builds")" -eq 2 ]] || fail "the refused install built"
 
 echo "setup-pi-mega: ok"

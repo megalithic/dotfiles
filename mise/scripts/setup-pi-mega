@@ -11,6 +11,17 @@
 # It installs only; nothing here starts the app.
 set -euo pipefail
 
+# One install at a time: two would remove and move the same bundle under each other. The
+# whole script runs again under the lock, which is held until it ends.
+if [[ -z ${PI_MEGA_LOCKED-} ]]; then
+  lock="${PI_MEGA_LOCK:-$HOME/.local/state/pi-mega/install.lock}"
+  mkdir -p "$(dirname "$lock")"
+  status=0
+  PI_MEGA_LOCKED=1 /usr/bin/lockf -k -s -t 0 "$lock" "$0" "$@" || status=$?
+  [[ $status -ne 75 ]] || echo "setup-pi-mega: another setup-pi-mega is running; wait for it to end" >&2
+  exit "$status"
+fi
+
 commit="${PI_MEGA_COMMIT:-67e1dc536737a606aa2aae7d342150e28f445b53}"
 blood_version="${PI_MEGA_BLOOD_VERSION:-0.0.25}"
 repo="${PI_MEGA_REPO:-$HOME/code/pi-mega}"
@@ -24,13 +35,16 @@ if [[ -f "$installed" && "$(cat "$installed")" == "$commit" ]] && codesign --ver
   exit 0
 fi
 
-# ps prints each process's executable path; the app runs when one is the installed binary.
-# pgrep matches patterns, not one exact path. grep reads all of ps (no -q): an early exit
-# would SIGPIPE ps, and pipefail would then report "not running".
-# shellcheck disable=SC2009
-running() { ps -axo comm= | grep -Fx "$exe" >/dev/null; }
+# ps prints each process's executable path; the app runs when one is the installed binary
+# (pgrep matches patterns, not one exact path). A ps that fails says nothing about whether
+# it runs, so that refuses too.
 refuse_running() {
-  if running; then
+  local list
+  if ! list="$(ps -axo comm=)"; then
+    echo "setup-pi-mega: cannot list processes (ps failed), so cannot tell whether PiMega runs; nothing changed" >&2
+    exit 1
+  fi
+  if grep -Fxq "$exe" <<<"$list"; then
     echo "setup-pi-mega: PiMega is running from $app; quit PiMega from its menu first" >&2
     exit 1
   fi
