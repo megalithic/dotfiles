@@ -45,7 +45,7 @@ const configSchema = Type.Object({
     tools: Type.Array(Type.String()),
     commandRules: Type.Array(
       Type.Object({
-        id: Type.String(),
+        id: Type.String({ minLength: 1 }),
         pattern: Type.String(),
         severity: Type.String(),
         caseSensitive: Type.Optional(Type.Boolean()),
@@ -107,17 +107,18 @@ function guard(pi: ExtensionAPI, child: boolean) {
       const candidates = [...new Set([...texts, texts.join(' ')])];
 
       // Warden enforces its other severities on bash; this guard only asks.
-      const names = config.action.commandRules
-        .filter((rule) => {
-          if (rule.severity !== 'confirm') return false;
-          const pattern = new RegExp(rule.pattern, rule.caseSensitive ? '' : 'i');
+      const matches = config.action.commandRules.filter((rule) => {
+        if (rule.severity !== 'confirm') return false;
 
-          return candidates.some((candidate) => pattern.test(candidate));
-        })
-        .map((rule) => rule.id)
-        .join(', ');
+        const pattern = new RegExp(rule.pattern, rule.caseSensitive ? '' : 'i');
 
-      if (names === '') return;
+        return candidates.some((candidate) => pattern.test(candidate));
+      });
+
+      // Whether anything matched is decided on the rules, never on the text shown for them.
+      if (matches.length === 0) return;
+
+      const names = matches.map((rule) => rule.id).join(', ');
 
       if (!ctx.hasUI) {
         return { block: true, reason: `prod-guard: ${tool}: ${names} requires explicit approval; no UI is available.` };

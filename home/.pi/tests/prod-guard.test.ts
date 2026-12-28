@@ -279,6 +279,21 @@ test('file tools pass: their input is never run as a command or as code', async 
   }
 });
 
+// A rule without a name is still a rule: matching must not be decided on the names shown.
+test('a rule with an empty id makes the rules invalid, so everything checked is blocked, in a child too', async () => {
+  writeFileSync(
+    configPath,
+    JSON.stringify({ action: { tools: [], commandRules: [{ id: '', pattern: 'MATCH_ME', severity: 'confirm' }] } }),
+  );
+
+  for (const run of [handler, childHandler]) {
+    const { result, prompts } = call('bg_run', { command: 'echo MATCH_ME' }, true, false, run);
+
+    expect((await result)?.block).toBe(true);
+    expect(prompts).toHaveLength(0);
+  }
+});
+
 test('unreadable or invalid rules block every checked tool, matching command or not', async () => {
   for (const content of ['not json', '{}', JSON.stringify({ action: { tools: [], commandRules: [] } })]) {
     writeFileSync(configPath, content);
