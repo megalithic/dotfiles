@@ -148,6 +148,15 @@ launcher reads from Tailscale at each start and passes in `ROAM_HOST_ADDRESS` (`
 and makes it the Pi's public address. It changes nothing about sign-in. `install` copies it to
 `~/.local/share/roam-host/plugins/roam-host-address`; it is the only plugin installed.
 
+## The PATH Roam's agents get
+
+Roam's agents run their commands in the environment `roam-host` builds at start (`load_env`), not in a login
+shell's: a fixed base (`/opt/homebrew/bin`, `/usr/local/bin`, the system folders), then what `mise env` puts in front
+of it, without the versioned install folders of the swifties tools, then the mise shims, then `~/.blood/bin` when that
+folder exists. Blood is not installed by mise; it goes last so it shadows nothing. Fish adds the same folder, also
+last, in `config/fish/conf.d/00-env.fish` (tested by `config/fish/tests/env-path.test.fish`). A running Roam keeps the PATH it started with: restart the agent after a
+change (`launchctl kickstart -k gui/$(id -u)/dev.mise.com.megadots.roam-host`).
+
 ## Add a plugin later
 
 ```sh

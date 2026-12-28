@@ -55,6 +55,46 @@ The `pi` and `work-tickets` wrappers live in `home/.local/bin/`.
   `before_agent_start`. Returning `systemPrompt` forces the whole prompt and
   drops changes from extensions that load later.
 
+## Production check
+
+A command that reaches production asks Seth first. The rules are the `confirm` entries of `action.commandRules` in
+`agent/pi-warden/config.json`; two things enforce them:
+
+- **Warden** on the tools it can extract a command from and that `action.tools` names (`bash`).
+- **`extensions/prod-guard.ts`** on every other tool call. It matches the rules against every string in the call's
+  input, so it needs no list of command-running tools: a tool from a new package, a new version or an MCP server is
+  checked from its first call. A match asks; a no, a missing UI, unreadable rules, and input too large to match or to
+  show in full block.
+
+Invariants, also at the top of `prod-guard.ts`:
+
+- Adding a package or a tool needs no change here. Exempting a tool does: only when Warden extracts its command (its
+  `commandOf` in `dist/tools.js`, checked against the installed version), or when the tool only reads, writes or
+  searches files and its input is never run as a command or as code, read in its source. Never exempt a tool because
+  it asks too often; fix the rule.
+- Naming a tool in Warden's `action.tools` is not enough for Warden to cover it: Warden ignores tools it cannot extract
+  a command from. Such a tool stays under `prod-guard.ts`.
+- The question shows the whole input with its field names, never only the text that matched, and never a shortened
+  one. The model picks every field and their order; a harmless label that matches must not stand in for the command
+  next to it.
+- Child agents are checked too. `dispatch` and the council tools run agents inside Pi's process that load
+  none of these extensions and no Warden. Their shared runtime loads every factory in a process-wide map
+  (`Symbol.for('@nicknisi/pi-shared/child-extensions')`) into each child, and `prod-guard.ts` registers itself there.
+  In a child it also checks `bash`, and a child has no UI, so a matching command there is blocked. A package that
+  starts child agents another way needs its own answer before it is enabled: check how its children load extensions.
+  (`subagent` and `btw` start a full Pi with all of this loaded; `secondlook` starts one with read-only tools.)
+- The check sees the text of a call, not what running it does. A command a tool builds itself, and what code does once
+  it runs (`elixir_eval` in the project's VM), are checked only as far as their text matches a rule. The same holds
+  for a file an agent writes and runs later.
+- A tool that runs something stored, named by reference, cannot be checked this way: the call holds the reference, not
+  what runs. `@nicknisi/pi-workflows` is such a tool (saved scripts by name, earlier runs by id with their stored
+  arguments, run inside Pi's own process), and it is not in `settings.json` for that reason (Seth, 2026-12-28). Before
+  enabling it or a tool like it, make the check read what the tool will run.
+- Packages in `settings.json` are unversioned, so what is written here about other packages holds for the installed
+  versions only. The check on a tool's own input does not depend on it; the exempt list and the child-agent hook do.
+
+Tests: `tests/prod-guard.test.ts`.
+
 ## Applying
 
 ```sh
