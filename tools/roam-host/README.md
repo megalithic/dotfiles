@@ -75,7 +75,7 @@ Roam's agents run their commands in the environment `roam-host` builds at start 
 shell's: a fixed base (`/opt/homebrew/bin`, `/usr/local/bin`, the system folders), then what `mise env` puts in front
 of it, without the versioned install folders of the swifties tools, then the mise shims, then `~/.blood/bin` when that
 folder exists. Blood is not installed by mise; it goes last so it shadows nothing. Fish adds the same folder, also
-last, in `config/fish/conf.d/00-env.fish`. A running Roam keeps the PATH it started with: restart the agent after a
+last, in `config/fish/conf.d/00-env.fish` (tested by `config/fish/tests/env-path.test.fish`). A running Roam keeps the PATH it started with: restart the agent after a
 change (`launchctl kickstart -k gui/$(id -u)/dev.mise.com.megadots.roam-host`).
 
 ## Add a plugin later

@@ -20,7 +20,11 @@ if command -sq mise
     end
 end
 
-# Tools mise doesn't manage go last, each only when installed: appended, so
-# they never shadow a mise tool or anything above. Without mise too, like the
-# fish_add_path line at the top.
-test -d ~/.blood/bin; and fish_add_path -gaP ~/.blood/bin
+# Tools mise doesn't manage go last, each only when installed, so they never
+# shadow a mise tool or anything above. Without mise too, like the
+# fish_add_path line at the top. An inherited entry is dropped first:
+# fish_add_path leaves one where it was, and one for a removed folder stays.
+while set -l i (contains -i -- ~/.blood/bin $PATH)
+    set -e PATH[$i]
+end
+test -d ~/.blood/bin; and set -gx PATH $PATH ~/.blood/bin
