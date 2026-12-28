@@ -10,6 +10,11 @@ real_home="$HOME"
 root="$(mktemp -d)"
 [[ -n $root && -d $root ]] || exit 1
 cleanup() {
+  # A failure must not leave an install waiting in its build, or this test waiting on it.
+  rm -f "$root/build-waits"
+  # shellcheck disable=SC2046
+  kill $(jobs -p) 2>/dev/null || true
+  wait 2>/dev/null || true
   if [ -x /usr/bin/trash ]; then /usr/bin/trash "$root"; else trash "$root"; fi
 }
 trap cleanup EXIT
@@ -145,7 +150,16 @@ for _ in $(seq 50); do
   sleep 0.1
 done
 [[ "$(wc -l <"$root/builds")" -eq 2 ]] || fail "the first install never reached its build: $(cat "$root/first.log")"
-out="$("$script" 2>&1)" && fail "a second install ran beside the first"
+# Without the lock the second would build too and wait like the first: give it 10 s to refuse.
+"$script" >"$root/second.log" 2>&1 &
+second=$!
+for _ in $(seq 100); do
+  kill -0 "$second" 2>/dev/null || break
+  sleep 0.1
+done
+kill -0 "$second" 2>/dev/null && fail "a second install is running beside the first"
+wait "$second" && fail "a second install ran beside the first"
+out="$(cat "$root/second.log")"
 [[ $out == *"another setup-pi-mega is running"* ]] || fail "second install message: $out"
 rm "$root/build-waits"
 wait "$first" || fail "the first install failed: $(cat "$root/first.log")"
