@@ -208,6 +208,9 @@ mise run setup:pi-mega        # builds and signs ~/Applications/PiMega.app
 - **Run it at the Mac,** not over ssh: codesign reaches the Developer ID key only from the logged-in session.
 - **Quit PiMega from its menu first.** macOS kills every later start of a binary copied over while it ran, so the
   script refuses while it runs. A rerun at the same pin does nothing, running or not.
+- **It replaces the bundle only when it knows nothing runs from it.** One install runs at a time (a lock in
+  `~/.local/state/pi-mega`), and a process list it cannot read counts as "may be running": both refuse and change
+  nothing. A new step that touches the installed bundle keeps this.
 - **It starts nothing.** No LaunchAgent declares PiMega yet; the install only puts the app in place.
 
 ## Test
