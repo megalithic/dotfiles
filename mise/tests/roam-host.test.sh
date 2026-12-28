@@ -708,12 +708,13 @@ mkdir "$root/with space"
 ln -s "$pin" "$root/with space/the pin"
 hold "$root/with space/the pin"
 refused "through a link with spaces"
-(
-  cd "$root"
-  exec "./with space/the pin/node_modules/.bin/held" server
-) &
+# (Started as a plain background job: an exec'd one is listed under its absolute path.)
+cd "$root"
+"./with space/the pin/node_modules/.bin/held" server &
 held=$!
+cd - >/dev/null
 sleep 0.3
+ps -p "$held" -o command= | grep -q ' \./with space/' || fail "the fixture should be listed under its relative path"
 refused "through a relative link with spaces"
 cd "$pin"
 node_modules/.bin/held server &
