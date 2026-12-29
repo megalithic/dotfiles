@@ -1,9 +1,15 @@
 ---
 name: jam
-description: Record a captioned demo video of the Strive Provider Portal (provider_portal Phoenix dev app) with Tidewave vision mode and upload it to Jam. Use for "record a demo", "make a jam of X", "jam demo", "demo video of the X flow", "record X for stakeholders", "show X in a video", and messages starting with "jam-demo:".
+description: Record a captioned demo video of the work Phoenix app (the dev server of its checkout) with Tidewave vision mode and upload it to Jam. Use for "record a demo", "make a jam of X", "jam demo", "demo video of the X flow", "record X for stakeholders", "show X in a video", and messages starting with "jam-demo:".
 ---
 
 # Jam demo - prompt to captioned jam.dev video
+
+**Read `~/.local/share/shade/jam-demo/app.md` first.** It is private and never goes into a
+repository. It holds what belongs to the app: its name, the Jam folder, the test login, the
+fixture rows and a worked example. If it is missing, stop and tell the user which file is
+missing; do not guess a login or a fixture. Never copy anything from it into a commit, a public
+page or this file.
 
 - **Capture:** Tidewave vision mode records the app iframe to WebM
   (`browser.startRecording` / `stopRecording`). `browser.overlay(text)` burns a
@@ -35,35 +41,16 @@ description: Record a captioned demo video of the Strive Provider Portal (provid
   `mise exec -- jam auth status` must show a login. If not, run
   `mise exec -- jam auth login` through `interactive_shell` (hands-free) and
   have the user approve the OAuth page.
-- Jam folder "Demos (Seth)" has short ID `ymfx`. Pass the ID, not the name;
-  folder names are not unique.
+- The Jam folder's short ID is in the private file (`<folder>` below). Pass the ID, not the
+  name; folder names are not unique.
 
 ## Dev DB fixtures
 
-These rows live in the main checkout's database (`rx_dev`, port 4000). Each
-worktree has its own port, database (`rx_dev` plus a worktree suffix), and
-`tmp/tidewave/recordings/`, so check its fixtures with `project_eval` there and
-ask before changing any rows. In the main checkout, use these rows freely and
-ask before touching any other row.
-
-| Row | State |
-|---|---|
-| User 99 `csv.tester@example.com` / `CsvTester!2345678` | Practice Manager, `onboarding_status: :prescriber_enrollment_submitted`, email verified, pending invitation (provider 23) so `/invitations` renders |
-| Practice 10 "CSV Test Clinic" | `verification_status: :verified`, no `lf_practice_id` |
-| Provider 20 | `:rejected`, note "No active state medical license found for this NPI." |
-| Provider 21 / 22 | `:pending` / `:verified` |
-| Provider 23 | invitation pending, NPI `1626129518` |
-| Provider 24 | practice 1, user 99, invitation pending; Seth approved it for multi-invitation demos |
-
-Accepting on `/invitations` writes:
-- `license_review_consented_at` and `invitation_accepted_at` on each pending
-  provider (23, 24)
-- `users.invitation_accepted_at` for user 99
-- a Physician `user_practice_roles` row for each invited practice (10, 1)
-
-The role rows are outside this scope, so ask first. Afterwards, restore to
-the baseline: user 99 holds only role row 25 (Practice Manager, practice 10),
-and every timestamp above is nil.
+The private file lists the rows a demo may use and their baseline. They live in the main
+checkout's database. Each worktree has its own port, database and
+`tmp/tidewave/recordings/`, so check its fixtures with `project_eval` there and ask before
+changing any rows. In the main checkout, use the listed rows freely and ask before touching any
+other row.
 
 ## Script format (prompt -> script)
 
@@ -85,34 +72,21 @@ const go = async (path) => { await browser.reload(path); await hide(); };
 const step = async (caption, act, hold = 1500) => { await browser.overlay(caption); await browser.wait(1000); await act?.(); await browser.wait(hold); };
 ```
 
-This is the record call behind the proof demo in the "Demos (Seth)" folder.
-Its `db.assert` is
-`Rx.Accounts.Invitations.pending(Rx.Repo.get!(Rx.Accounts.User, 99)) |> Enum.map(& &1.id) == [23]`;
-it has no seed or restore because it submits nothing.
+A record call has this shape. The private file has a full one that was recorded.
 
 ```js
 await browser.resize(1440, 900);
-await go('/invitations');
-await browser.startRecording({ description: 'Enrollment invitation page', sfx: false, narration: false });
-await step('An invited provider opens their Strive Provider Portal enrollment invitation');
-await step('The heading names the practice that sent the invitation', () => browser.zoom(1.8, browser.locator('#invitations-heading')));
-await step('The page shows their login email and the NPI the practice invited', () => browser.zoom(1.8, browser.locator('#practice-invitations')));
-await step('They confirm the details and consent to a license and NPI review', async () => { await browser.zoom(1); await browser.click(browser.locator('input[type="checkbox"][name="user[license_review_consent]"]')); });
-await step('Accepting adds them to CSV Test Clinic as a Physician', () => browser.zoom(1.6, browser.locator('#invitation-accept')));
-await step('Demo stops before submitting, so the invitation stays pending', () => browser.zoom(1), 5000);
+await go('/<start path>');
+await browser.startRecording({ description: '<title>', sfx: false, narration: false });
+await step('<what the viewer sees first>');
+await step('<what this part shows>', () => browser.zoom(1.8, browser.locator('#<heading id>')));
+await step('<what they do>', async () => { await browser.zoom(1); await browser.click(browser.locator('input[name="<field>"]')); });
+await step('<where it ends>', () => browser.zoom(1), 5000);
 await browser.stopRecording();
 ```
 
-A demo that needs a fixture put back in place uses `seed` and `restore`. For
-example, to record the STEP 3 rejected-provider row with a fresh note, then
-return provider 20 to its fixture state:
-
-```yaml
-db:
-  assert: "Rx.Repo.get!(Rx.Providers.Provider, 20).practice_id == 10"
-  seed: "Rx.Repo.get!(Rx.Providers.Provider, 20) |> Ecto.Changeset.change(verification_status: :rejected, verdoc_note: \"License expired 2026-09-30.\") |> Rx.Repo.update!()"
-  restore: "Rx.Repo.get!(Rx.Providers.Provider, 20) |> Ecto.Changeset.change(verification_status: :rejected, verdoc_note: \"No active state medical license found for this NPI.\") |> Rx.Repo.update!()"
-```
+A demo that needs a fixture put back in place uses `assert`, `seed` and `restore`: one Elixir
+expression each, on a row the private file lists. `restore` puts back the baseline written there.
 
 Actions to pass as `act`:
 
@@ -128,10 +102,10 @@ Actions to pass as `act`:
 Rules:
 
 - One caption per action. Write it in the present tense from the viewer's side
-  ("The provider sees…"), in at most ~80 characters so it stays on one line.
+  ("The visitor sees…"), in at most ~80 characters so it stays on one line.
 - Never use an em dash (U+2014) or an en dash (U+2013) in the title, captions
   or description, not even for ranges. Use a plain hyphen `-`: `STEPS 1-3`,
-  `Page 2 - practice details`.
+  `Page 2 - your details`.
 - Each caption stays up 5.0 seconds whatever its length. `overlay()`
   returns at once, and the next `overlay()` waits for the current one to finish,
   so each action runs while its caption is on screen.
@@ -166,7 +140,7 @@ when the page gets a new client (a reload or redirect); then use the new `sid`.
 ### 2. Claim the recorder and turn vision mode on
 
 Only one recording may run at a time across every checkout and worktree.
-All ports share one Helium window and one `_rx_key` login cookie (cookies
+All ports share one Helium window and one login cookie (cookies
 ignore the port). Each Tidewave control page also keeps a single "current"
 recording, and its stop/abort code does not check which session started it.
 `scripts/recording-lock.mjs` (next to this file) holds a global lock in
@@ -180,7 +154,7 @@ call, with the start URL, title and requester written as quoted literals:
 
 ```bash
 me=pi:${HOSTNAME%%.*}:$PI_SESSION_ID
-~/.pi/agent/skills/jam-demo/scripts/recording-lock.mjs acquire "$me" "http://localhost:$(~/.dotfiles/config/mise/tmpls/elixir/scripts/phx-port.sh)/invitations" 'Enrollment invitation page' 'user' \
+~/.pi/agent/skills/jam-demo/scripts/recording-lock.mjs acquire "$me" "http://localhost:$(~/.dotfiles/config/mise/tmpls/elixir/scripts/phx-port.sh)/<start path>" '<title>' 'user' \
   && ~/.pi/agent/skills/jam-demo/scripts/vision-mode.sh on
 ```
 
@@ -214,7 +188,7 @@ for it to change. Each worktree has its own tab and switch.
 
 Send these two calls in the same turn:
 
-- `mcp__tidewave__project_eval` with `db.assert` and `db.seed`, using `Rx.Repo`
+- `mcp__tidewave__project_eval` with `db.assert` and `db.seed`, using the app's Repo
   and `Ecto.Changeset.change/2`. If the seed changes what the rehearsal will
   see, run it first instead. Before rehearsing a step that writes data, capture
   the "before" values of every row it changes so `db.restore` can put them back.
@@ -224,21 +198,10 @@ Send these two calls in the same turn:
   does not match exactly one element throws after `element_timeout` (5 s), so a
   clean run confirms every locator.
 
-If the log shows `page: /login`, log in with one `eval` call, then rehearse
-again:
-
-- Fill `input[name="user[email]"]` and `input[name="user[password]"]`, then
-  click `#login-form-wrapper button[type="submit"]`.
-- The login POST is a full-page redirect and can drop the Tidewave client
-  ("Tidewave" in `~/.ultimate/AGENTS.md`): run `tw session new` and continue.
-- On `/login/verify`, fill `input[aria-label="Digit N of 6"]` for N = 1..6 with
-  `123456`. It auto-submits on the sixth digit.
-- `/testing/setup/login/:user_id` does not work (ActionClauseError).
-- Updating user 99's row logs the browser session out, so log in again after
-  DB edits to that user.
-- To switch users, log out first. A `browser.eval` that sends DELETE `/logout`
-  throws "page navigation" when the logout redirects; wait 1 s, then
-  `go('/login')`.
+If the log shows the login page, log in with one `eval` call, then rehearse again. The private
+file has the login, its field selectors, the second step's code, and what logs the browser out.
+The login POST is a full-page redirect and can drop the Tidewave client ("Tidewave" in
+`~/.ultimate/AGENTS.md`): run `tw session new` and continue.
 
 If the rehearsal wrote data, run `db.restore` (and `db.seed` again when the
 take needs it). Client-only state needs no undo: the record call starts with
@@ -247,7 +210,7 @@ take needs it). Client-only state needs no undo: the record call starts with
 ### 4. Record
 
 One `eval` call with `action_inputs.timeout` as an **integer** (for example
-`60000`): the helpers, then the script, as in the proof demo above.
+`60000`): the helpers, then the script, as in the record call above.
 
 - The recording calls resolve to `undefined` and report through console logs.
   Read the file path from `Video recorded: tmp/tidewave/recordings/<name>.webm`.
@@ -306,7 +269,7 @@ Ask the user with `ask_user_question`:
 
 - Question: `Upload the recorded demo(s) to Jam?`
 - Header: `Upload to Jam?`
-- `Yes`: upload with the Jam CLI into the "Demos (Seth)" folder.
+- `Yes`: upload with the Jam CLI into the private file's Jam folder.
 - `No`: keep the local MP4s only and skip the upload.
 
 If the original prompt explicitly asks to upload, such as "record and upload",
@@ -327,20 +290,20 @@ stops the upload if the title is empty or any text has an em or en dash:
 ```bash
 jq -n \
   --arg v "$PWD/tmp/tidewave/recordings/recording-<timestamp>.mp4" \
-  --arg t 'Enrollment invitation page' \
-  --arg u "http://localhost:$(~/.dotfiles/config/mise/tmpls/elixir/scripts/phx-port.sh)/invitations" \
+  --arg t '<title>' \
+  --arg u "http://localhost:$(~/.dotfiles/config/mise/tmpls/elixir/scripts/phx-port.sh)/<start path>" \
   --arg d "$(gh pr list --head "$(git branch --show-current)" --state all --json url --jq '.[0].url // empty' | sed 's/^/PR: /')" \
   '{kind: "video", videoPath: $v, title: $t, url: $u, screenDimensions: {width: <w>, height: <h>}, micEnabled: false} + (if $d == "" then {} else {description: $d} end)' \
   > /tmp/jam-payload.json
 jq -e '(.title | length > 0) and ([.title, (.description // "")] | all(test("[\u2013\u2014]") | not))' /tmp/jam-payload.json \
-  && mise exec -- jam --json create jam @/tmp/jam-payload.json --folder ymfx
+  && mise exec -- jam --json create jam @/tmp/jam-payload.json --folder <folder>
 ```
 
 - Each receipt carries an `id` and `url`.
 - Don't pipe `jam` output into `jq` or `rg`: it prints "Update available" on
   stderr, which breaks the parse and looks like a failed upload. Before
   retrying an upload that seems to have failed, check
-  `mise exec -- jam list jams --query '<title>' --folder ymfx` (at most 8
+  `mise exec -- jam list jams --query '<title>' --folder <folder>` (at most 8
   words); retrying a finished upload makes a duplicate.
 - `micEnabled: false` tells Jam there is no narration, so it skips the
   transcript.
